@@ -53,6 +53,17 @@ class ValidateTests(unittest.TestCase):
         )
         self.assertIsNone(validate.mac_list(" , "))
         self.assertFalse(validate.profile_value("hidden", "none"))
+
+    def test_width(self):
+        for value, expected in (("auto", "auto"), ("WIDE", "wide"), ("20", "20"), ("none", "auto")):
+            self.assertEqual(validate.profile_value("width", value), expected)
+        with self.assertRaises(UsageError):
+            validate.profile_value("width", "80")
+
+    def test_width_defaults_to_auto_in_existing_files(self):
+        self.assertEqual(model.normalize({"ssid": "Old"})["width"], "auto")
+        self.assertEqual(model.normalize({"width": 20})["width"], "20")  # hand-edited number
+        self.assertEqual(model.normalize({"width": "bogus"})["width"], "auto")
         self.assertIsNone(validate.profile_value("allowed_macs", ""))
 
     def test_profile_value(self):

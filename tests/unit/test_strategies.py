@@ -26,9 +26,10 @@ def ctx(ap_sta=True, supports_ap=True, sta_ssid="Home", allow=False):
     )
 
 
-def wide_ctx(**kw):
+def wide_ctx(width="wide", **kw):
     """A Wi-Fi 6 card on 5 GHz channel 149 with room for 80 MHz."""
     c = ctx(**kw)
+    c.width = width
     c.channel = Channel(149, "a")
     c.capability.ap_frequencies = [5745, 5765, 5785, 5805]
     c.capability.bands = {"a": BandCapability(ht40=True, short_gi=(20, 40, 80), vht=True, he=True, he80=True)}
@@ -199,7 +200,7 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
 
-    def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n"):
+    def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n", width="wide", **changes):
         """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
         sh = ap_mode_shell(self)
         sh.on("hostapd_cli", stdout=status)
@@ -212,8 +213,11 @@ class HostapdStrategyTests(unittest.TestCase):
             self.tried.append(paths.HOSTAPD_CONF.read_text())
             return enabled(self.tried[-1])
 
+        c = wide_ctx(width)
+        for name, value in changes.items():
+            setattr(c, name, value)
         with mock.patch("twinfi_cli.net.hostapd.wait_enabled", wait), Transaction() as tx:
-            state = strategies.HostapdStrategy().start(wide_ctx(), tx)
+            state = strategies.HostapdStrategy().start(c, tx)
             tx.commit()
         return state
 
@@ -222,6 +226,7 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertEqual(len(self.tried), 1)
         self.assertIn("he_oper_chwidth=1", self.tried[0])
         self.assertEqual(state.width, 80)
+        self.assertTrue(state.fast)
         self.assertIn("Speed: 80 MHz wide channel, Wi-Fi 6.", state.notes)
 
     def test_steps_down_when_hostapd_lacks_wifi6(self):
@@ -231,10 +236,27 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(any("Wi-Fi 6." in n for n in state.notes))
 
     def test_steps_down_to_plain_20mhz(self):
-        self.start_wide(lambda conf: "ht_capab" not in conf)
+        self.assertFalse(self.start_wide(lambda conf: "ht_capab" not in conf).fast)
         self.assertEqual(len(self.tried), 3)
         self.assertNotIn("oper_chwidth", paths.HOSTAPD_CONF.read_text())
         self.assertEqual(self.sup.started, ["hostapd"] * 3 + ["dnsmasq"])
+
+    def test_unproven_card_keeps_20mhz_and_says_how_to_try(self):
+        state = self.start_wide(lambda conf: True, width="auto")
+        self.assertNotIn("ht_capab", self.tried[0])
+        self.assertFalse(state.fast)
+        self.assertTrue(any("set width to wide" in n for n in state.notes))
+
+    def test_width_20_is_the_plain_config_without_advice(self):
+        state = self.start_wide(lambda conf: True, width="20")
+        self.assertEqual(len(self.tried), 1)
+        self.assertNotIn("ht_capab", self.tried[0])
+        self.assertFalse(any("set width" in n for n in state.notes))
+
+    def test_out_of_time_for_fast_attempts(self):
+        self.start_wide(lambda conf: True, fast_until=0.0)
+        self.assertEqual(len(self.tried), 1)
+        self.assertNotIn("ht_capab", self.tried[0])
 
     def test_refuses_a_wide_channel_that_moved_the_hotspot(self):
         # hostapd may swap the two halves of a 40 MHz channel; the WiFi's channel must be kept.
