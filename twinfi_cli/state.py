@@ -27,6 +27,7 @@ class HotspotState:
     sta_ssid_at_start: Optional[str] = None
     started_at: str = ""
     width: Optional[int] = None  # channel width in MHz, as the driver reports it
+    fast: bool = False  # uses more than the plain 20 MHz settings
     # hostapd and p2p strategies
     subnet: Optional[str] = None
     gateway: Optional[str] = None

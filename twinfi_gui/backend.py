@@ -92,9 +92,11 @@ class TwinfiBackend:
 
     # ── privileged ────────────────────────────────────────────────────────────
 
-    def privileged(self, *args: str, stdin: Optional[str] = None, success: str = "Done.") -> Result:
+    def privileged(
+        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+    ) -> Result:
         try:
-            proc = _run(["pkexec", self.twinfi, *args], stdin=stdin)
+            proc = _run(["pkexec", self.twinfi, *args], stdin=stdin, timeout=timeout)
         except FileNotFoundError:
             return Result(False, "pkexec not found; install polkit.")
         except subprocess.TimeoutExpired:
@@ -109,7 +111,7 @@ class TwinfiBackend:
 
     def start(self, allow_disconnect: bool = False) -> Result:
         args = ["start"] + (["--allow-disconnect"] if allow_disconnect else [])
-        return self.privileged(*args, success="Hotspot started.")
+        return self.privileged(*args, success="Hotspot started.", timeout=180)  # it may try several methods
 
     def stop(self) -> Result:
         return self.privileged("stop", success="Hotspot stopped.")
@@ -133,6 +135,7 @@ class TwinfiBackend:
         hidden: bool = False,
         method: str = "auto",
         channel: str = "auto",
+        width: str = "auto",
     ) -> Result:
         args = ["config", "--set", f"ssid={ssid}", "--set", f"band={band}", "--set", f"interface={interface or 'auto'}"]
         args += [
@@ -142,6 +145,8 @@ class TwinfiBackend:
             f"method={method}",
             "--set",
             f"channel={channel}",
+            "--set",
+            f"width={width}",
         ]
         if password:
             args.append("--password-stdin")

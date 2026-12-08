@@ -34,6 +34,7 @@ class StartOptions:
     allow_disconnect: bool = False
     wait_sta: float = 0.0
     interface: Optional[str] = None
+    basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
 
 
 @dataclass
@@ -217,6 +218,9 @@ def build_context(config: dict, opts: StartOptions, method: str = "auto") -> Sta
     )
     plan = choice.plan
     output.dbg("Channel plan", channel=plan.channel.number, band=plan.channel.band, reason=plan.reason)
+    notes = list(choice.notes)
+    if opts.basic_radio:
+        notes.append("Using the most compatible speed settings, because the connection dropped with faster ones.")
     return StartContext(
         base=base,
         capability=cap,
@@ -230,8 +234,9 @@ def build_context(config: dict, opts: StartOptions, method: str = "auto") -> Sta
         hidden=bool(config.get("hidden")),
         allowed_macs=list(config.get("allowed_macs") or []),
         channel_problem=choice.problem,
-        notes=choice.notes,
+        notes=notes,
         sta_channel=sta_channel,
+        width="20" if opts.basic_radio else config["width"],
     )
 
 
@@ -335,6 +340,7 @@ def status() -> dict:
             "ssid": config["ssid"],
             "band": config["band"],
             "channel": config["channel"],
+            "width": config["width"],
             "method": config["method"],
             "interface": config["interface"],
             "hidden": config["hidden"],

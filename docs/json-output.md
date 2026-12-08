@@ -27,6 +27,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "channel": 6,
     "band": "bg",
     "width": 20,
+    "fast": false,
     "same_channel_required": true,
     "sta_ssid_at_start": "Home",
     "started_at": "2026-10-05T09:12:44.120931+00:00",
@@ -55,6 +56,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "ssid": "MyHotspot",
     "band": "bg",
     "channel": "auto",
+    "width": "auto",
     "method": "auto",
     "interface": null
   }
@@ -65,11 +67,11 @@ Current hotspot, connected devices and configuration. Works without root.
 | ------------- | ------- |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
-| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
+| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
 | `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `channel` and `method` may be `auto`. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `channel`, `width` and `method` may be `auto`. |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.

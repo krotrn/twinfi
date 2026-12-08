@@ -4,7 +4,7 @@ Shape on disk (config.json, world-readable)::
 
     {
       "active_profile": "default",
-      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "method": ...,
+      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ..., "method": ...,
                                "interface": ..., "hidden": false, "allowed_macs": null}}
     }
 
@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from ..core.errors import UsageError
 from . import validate
 
-PROFILE_KEYS = ("ssid", "password", "band", "channel", "method", "interface", "hidden", "allowed_macs")
+PROFILE_KEYS = ("ssid", "password", "band", "channel", "width", "method", "interface", "hidden", "allowed_macs")
 
 DEFAULT_PROFILE: Dict[str, Any] = {
     "ssid": "twinfi-hotspot",
@@ -30,6 +30,7 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     "band": "bg",
     # Used when the hotspot isn't tied to the WiFi's channel; "auto" = least crowded nearby.
     "channel": "auto",
+    "width": "auto",  # or "wide" (fastest the card can do), "20" (MHz, most compatible)
     "method": "auto",  # or force one: hostapd, nmcli, p2p, nmcli-single
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
@@ -56,7 +57,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", "allowed_macs", "channel", "method"):
+        if key in ("hidden", "allowed_macs", "channel", "width", "method"):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -67,7 +68,7 @@ def _coerce(key: str, val):
     try:
         if key == "hidden":
             return val if isinstance(val, bool) else validate.flag(str(val))
-        if key in ("channel", "method"):
+        if key in ("channel", "width", "method"):
             return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
         if isinstance(val, list):
             val = ",".join(str(v) for v in val)

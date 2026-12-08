@@ -7,6 +7,7 @@ with :data:`BASIC`, a 20 MHz channel with no optional features.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, replace
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple, TypeVar
 
@@ -31,6 +32,14 @@ class RadioMode:
 
 
 BASIC = RadioMode()
+
+# (method, driver) pairs where the faster settings have been tested on real hardware.
+PROVEN = frozenset({("p2p", "iwlwifi")})
+
+
+def go_fast(setting: str, method: str, driver: str) -> bool:
+    """Does the ``width`` setting allow more than :data:`BASIC` here?"""
+    return setting == "wide" or (setting == "auto" and (method, driver) in PROVEN)
 
 
 def _widest(channel: Channel, cap: BandCapability, frequencies: Iterable[int]) -> RadioMode:
@@ -67,9 +76,16 @@ def modes(channel: Channel, cap: Optional[BandCapability], frequencies: Iterable
     return [*tries, BASIC]
 
 
-def first_working(candidates: Sequence[RadioMode], attempt: Callable[[RadioMode], T]) -> Tuple[RadioMode, T]:
-    """Run ``attempt`` with each mode until one doesn't raise :class:`SetupError`; the last error propagates."""
+def first_working(
+    candidates: Sequence[RadioMode], attempt: Callable[[RadioMode], T], deadline: float = float("inf")
+) -> Tuple[RadioMode, T]:
+    """Run ``attempt`` with each mode until one doesn't raise :class:`SetupError`; the last error propagates.
+
+    Once ``deadline`` (``time.monotonic``) has passed, only the last mode is tried.
+    """
     for mode in candidates[:-1]:
+        if time.monotonic() >= deadline:
+            break
         try:
             return mode, attempt(mode)
         except SetupError as exc:

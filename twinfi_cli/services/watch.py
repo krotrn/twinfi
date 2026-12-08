@@ -9,9 +9,14 @@ Every few seconds the watcher checks that:
 * on single-channel radios, the WiFi connection hasn't been lost for long —
   the AP may be what blocks NetworkManager from reconnecting elsewhere.
 
+* the WiFi connection survives the first minutes of a hotspot with faster
+  radio settings, on every radio.
+
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
-:mod:`.guard`). The decision logic is the pure function :func:`decide`.
+:mod:`.guard`). Trouble soon after a start with faster radio settings is
+blamed on them: from then on this watcher starts it with the plain ones. The
+decision logic is the pure function :func:`decide`.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import signal
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Optional
 
 from .. import state as state_store
@@ -34,6 +40,7 @@ from . import hotspot
 
 POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
+TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the speed settings
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
 
 
@@ -42,11 +49,29 @@ class Observation:
     state_present: bool
     alive: bool
     sta_channel: Optional[channels.Channel]
+    age: float = float("inf")  # seconds since the hotspot started
 
 
 @dataclass
 class Memory:
     sta_lost_since: Optional[float] = None
+
+
+def _on_trial(st: HotspotState, obs: Observation) -> bool:
+    return st.fast and obs.age < TRIAL_SECONDS
+
+
+def blames_speed(st: Optional[HotspotState], obs: Observation) -> bool:
+    """Given that a restart is needed: is it likely because of the faster radio settings?"""
+    return st is not None and _on_trial(st, obs) and (not obs.alive or obs.sta_channel is None)
+
+
+def age(st: HotspotState) -> float:
+    """Seconds since ``st`` started, by the wall clock so that time asleep counts."""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(st.started_at)).total_seconds()
+    except (TypeError, ValueError):
+        return float("inf")
 
 
 def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory) -> Optional[str]:
@@ -55,12 +80,12 @@ def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory
         return "exit"
     if not obs.alive:
         return "the hotspot went down"
-    if not st.same_channel_required:
+    if not st.same_channel_required and not _on_trial(st, obs):
         mem.sta_lost_since = None
         return None
     if obs.sta_channel is not None:
         mem.sta_lost_since = None
-        if obs.sta_channel.number != st.channel:
+        if st.same_channel_required and obs.sta_channel.number != st.channel:
             return f"WiFi moved to channel {obs.sta_channel.number}"
         return None
     if st.sta_ssid_at_start:
@@ -75,7 +100,7 @@ def observe(st: Optional[HotspotState]) -> Observation:
     if st is None:
         return Observation(False, False, None)
     link = interfaces.sta_link(st.base_interface)
-    return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None)
+    return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None, age(st))
 
 
 class Watcher:
@@ -140,12 +165,16 @@ class Watcher:
         mem = Memory()
         while not self.stop_event.wait(self.poll):
             st = state_store.load()
-            action = decide(st, observe(st), time.monotonic(), mem)
+            obs = observe(st)
+            action = decide(st, obs, time.monotonic(), mem)
             if action == "exit":
                 output.info("Hotspot was stopped; exiting.")
                 return 0
             if action:
                 output.warn(f"Restarting the hotspot: {action}.")
+                if blames_speed(st, obs):
+                    output.info("Using the most compatible speed settings from now on.")
+                    self.opts = dataclasses.replace(self.opts, basic_radio=True)
                 hotspot.stop()
                 if not self._start_with_retry():
                     break
