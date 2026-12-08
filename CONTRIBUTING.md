@@ -17,6 +17,11 @@ add a regression test (`tests/fixtures/iw/`).
 To test a checkout on real hardware, `sudo scripts/hardware_check.sh` starts
 the hotspot, keeps it up while you join from a phone, stops it, checks the
 system was restored, and writes `/tmp/twinfi-hardware-report.txt` to attach.
+It ends with a PASS/FAIL summary: channel width, whether your WiFi stayed
+connected, whether the hotspot stayed up, and cleanup. `BAND=a WIDTH=80` tests
+80 MHz on 5 GHz, and `IPERF=1` adds a speed test (options are at the top of
+the script). The report contains network names and MAC addresses; remove them
+if you'd rather not share them.
 `sudo METHOD=p2p scripts/hardware_check.sh` tests the Wi-Fi Direct method on
 its own; reports from cards and distributions not yet listed in
 [docs/wifi-direct.md](docs/wifi-direct.md) are especially welcome.
