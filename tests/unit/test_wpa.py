@@ -6,6 +6,7 @@ from tests.support import FakeBus, FakeWpaSupplicant, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import wpa
+from twinfi_cli.net.radio import RadioMode
 
 
 class ControlSocketTests(unittest.TestCase):
@@ -52,6 +53,17 @@ class ControlSocketTests(unittest.TestCase):
             self.sup.add_group_network("Cafe", "secret123")
         self.assertIn("psk", raised.exception.message)
         self.assertEqual(self.wpa.commands[-1], "REMOVE_NETWORK 0")
+
+    def test_group_start_asks_for_width_and_wifi6(self):
+        network = self.sup.add_group_network("Cafe", "secret123")
+        for mode, flags in (
+            (RadioMode(width=80, secondary=1, center=155, ax=True), " ht40 vht he"),
+            (RadioMode(width=80, secondary=1, center=155), " ht40 vht"),
+            (RadioMode(width=40, secondary=1), " ht40"),
+            (RadioMode(ax=True), " he"),
+        ):
+            self.sup.start_group(network, 5745, mode)
+            self.assertEqual(self.wpa.commands[-1], f"P2P_GROUP_ADD persistent=0 freq=5745{flags}")
 
     def test_group_start_and_removal(self):
         network = self.sup.add_group_network("Cafe", "secret123")

@@ -1,9 +1,10 @@
 import unittest
 import unittest.mock as mock
 
-from tests.support import FakeShell, FakeWpaSupplicant, isolate_paths
+from tests.support import FakeBus, FakeShell, FakeWpaSupplicant, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError, UsageError
+from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import strategies
@@ -23,6 +24,15 @@ def ctx(ap_sta=True, supports_ap=True, sta_ssid="Home", allow=False):
         sta_ssid=sta_ssid,
         allow_disconnect=allow,
     )
+
+
+def wide_ctx(**kw):
+    """A Wi-Fi 6 card on 5 GHz channel 149 with room for 80 MHz."""
+    c = ctx(**kw)
+    c.channel = Channel(149, "a")
+    c.capability.ap_frequencies = [5745, 5765, 5785, 5805]
+    c.capability.bands = {"a": BandCapability(ht40=True, short_gi=(20, 40, 80), vht=True, he=True, he80=True)}
+    return c
 
 
 class FakeSup:
@@ -189,6 +199,58 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
 
+    def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n"):
+        """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
+        sh = ap_mode_shell(self)
+        sh.on("hostapd_cli", stdout=status)
+        sh.on("iw", "dev", "wlo1_ap", "info", stdout="Interface x\n\tssid Cafe\n\ttype AP\n\tchannel 149, width: 80 MHz\n")
+        self.tried = []
+
+        def wait(ap, *args, **kwargs):
+            self.tried.append(paths.HOSTAPD_CONF.read_text())
+            return enabled(self.tried[-1])
+
+        with mock.patch("twinfi_cli.net.hostapd.wait_enabled", wait), Transaction() as tx:
+            state = strategies.HostapdStrategy().start(wide_ctx(), tx)
+            tx.commit()
+        return state
+
+    def test_uses_80mhz_wifi6_when_it_works(self):
+        state = self.start_wide(lambda conf: True)
+        self.assertEqual(len(self.tried), 1)
+        self.assertIn("he_oper_chwidth=1", self.tried[0])
+        self.assertEqual(state.width, 80)
+        self.assertIn("Speed: 80 MHz wide channel, Wi-Fi 6.", state.notes)
+
+    def test_steps_down_when_hostapd_lacks_wifi6(self):
+        state = self.start_wide(lambda conf: "ieee80211ax" not in conf)
+        self.assertEqual(len(self.tried), 2)
+        self.assertIn("vht_oper_chwidth=1", paths.HOSTAPD_CONF.read_text())
+        self.assertFalse(any("Wi-Fi 6." in n for n in state.notes))
+
+    def test_steps_down_to_plain_20mhz(self):
+        self.start_wide(lambda conf: "ht_capab" not in conf)
+        self.assertEqual(len(self.tried), 3)
+        self.assertNotIn("oper_chwidth", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(self.sup.started, ["hostapd"] * 3 + ["dnsmasq"])
+
+    def test_refuses_a_wide_channel_that_moved_the_hotspot(self):
+        # hostapd may swap the two halves of a 40 MHz channel; the WiFi's channel must be kept.
+        self.start_wide(lambda conf: True, status="state=ENABLED\nchannel=153\n")
+        self.assertNotIn("HT40", paths.HOSTAPD_CONF.read_text())
+
+    def test_all_modes_failing_rolls_back(self):
+        with self.assertRaises(SetupError):
+            self.start_wide(lambda conf: False)
+        self.assertFalse(paths.HOSTAPD_CONF.exists())
+        self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
+
+    def test_wait_gives_up_early_when_hostapd_exited(self):
+        ap_mode_shell(self, ap_up=False)
+        with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep:
+            self.assertFalse(strategies.hostapd.wait_enabled("wlo1_ap", alive=lambda: False))
+        sleep.assert_not_called()
+
     def test_daemons_running(self):
         st = mock.Mock(supervisor="fake")
         self.assertTrue(strategies.HostapdStrategy.daemons_running(st))
@@ -225,6 +287,28 @@ class NmStrategyTests(unittest.TestCase):
         self.assertTrue(sh.called("nmcli", "connection", "delete", "id", "twinfi-hotspot"))
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
 
+    def start_wide(self, sh):
+        with Transaction() as tx:
+            state = strategies.NmVirtualStrategy().start(wide_ctx(), tx)
+            tx.commit()
+        return state, (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
+
+    def test_asks_for_80mhz(self):
+        _, keyfile = self.start_wide(ap_mode_shell(self))
+        self.assertIn("channel-width=80", keyfile)
+
+    def test_steps_down_to_20mhz_when_activation_fails(self):
+        sh = ap_mode_shell(self)
+
+        def up(argv):
+            wide = "channel-width" in (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
+            return strategies.shell.Result(argv, 4 if wide else 0, "", "Error: activation failed")
+
+        sh.on("nmcli", "--wait", fn=up)
+        _, keyfile = self.start_wide(sh)
+        self.assertNotIn("channel-width", keyfile)
+        self.assertEqual(len(sh.matching("nmcli", "--wait")), 2)
+
     def test_single_uses_base_interface(self):
         sh = ap_mode_shell(self)
         with Transaction() as tx:
@@ -242,6 +326,17 @@ class NmStrategyTests(unittest.TestCase):
             with self.assertRaises(SetupError):
                 with Transaction() as tx:
                     strategies.NmVirtualStrategy().start(ctx(), tx)
+
+
+class WifiDirectOverDBusWidthTests(unittest.TestCase):
+    def test_tried_once_because_the_bus_has_no_width_option(self):
+        isolate_paths(self)
+        FakeShell(["dnsmasq"]).install(self)
+        bus = FakeBus().install(self)
+        with mock.patch.object(strategies, "_wait_for_group", return_value=None), self.assertRaises(SetupError):
+            with Transaction() as tx:
+                strategies.P2pStrategy().start(wide_ctx(), tx)
+        self.assertEqual(bus.members().count("GroupAdd"), 1)
 
 
 if __name__ == "__main__":

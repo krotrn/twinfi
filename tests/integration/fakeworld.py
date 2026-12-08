@@ -209,6 +209,8 @@ def hostapd(w, a):
     if w["hostapd_fails"]:
         fail("nl80211: Could not configure driver mode", 1)
     conf = Path(a[-1]).read_text()
+    if any(option in conf for option in w.get("hostapd_rejects", [])):
+        fail("Line 12: unknown configuration item", 1)
     iface = re.search(r"^interface=(.+)$", conf, re.M).group(1)
     w["hostapd_conf"] = conf
     if not w.get("hostapd_never_enables"):  # e.g. NetworkManager holding the interface

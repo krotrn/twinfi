@@ -1,5 +1,6 @@
 """End-to-end: the real CLI against the simulated network stack."""
 
+import itertools
 import json
 import os
 import stat
@@ -153,6 +154,28 @@ class FallbackTests(FakeWorldTestCase):
         self.assertIn("Could not start", err)
 
 
+class WideChannelTests(FakeWorldTestCase):
+    """WiFi on 5 GHz channel 149, where the whole 80 MHz block may host."""
+
+    link = {"ssid": "Home", "freq": 5745}
+
+    def test_80mhz_wifi6(self):
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        conf = self.world["hostapd_conf"]
+        self.assertIn("channel=149\n", conf)
+        self.assertIn("he_oper_centr_freq_seg0_idx=155\n", conf)
+        self.twinfi("stop")
+
+    def test_hostapd_built_without_wifi6_still_gets_80mhz(self):
+        self.update_world(hostapd_rejects=["ieee80211ax"])
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().method, "hostapd")
+        self.assertIn("vht_oper_chwidth=1\n", self.world["hostapd_conf"])
+        self.twinfi("stop")
+
+
 class HostapdNeverEnablesTests(FakeWorldTestCase):
     """hostapd runs but can't bring the AP up (NetworkManager held the interface on a real
     Intel card). twinfi must not report success; it should fall back to NetworkManager."""
@@ -164,7 +187,7 @@ class HostapdNeverEnablesTests(FakeWorldTestCase):
 
         with (
             mock.patch("twinfi_cli.net.hostapd.time.sleep"),
-            mock.patch("twinfi_cli.net.hostapd.time.monotonic", side_effect=[0, 0, 100, 100, 100]),
+            mock.patch("twinfi_cli.net.hostapd.time.monotonic", side_effect=itertools.count(0, 100)),
         ):
             code, out, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
@@ -179,7 +202,7 @@ class HostapdNeverEnablesTests(FakeWorldTestCase):
 
         with (
             mock.patch("twinfi_cli.net.hostapd.time.sleep"),
-            mock.patch("twinfi_cli.net.hostapd.time.monotonic", side_effect=[0, 0, 100, 100, 100]),
+            mock.patch("twinfi_cli.net.hostapd.time.monotonic", side_effect=itertools.count(0, 100)),
         ):
             code, _, err = self.twinfi("start", "--method", "hostapd")
         self.assertEqual(code, 1)
@@ -265,7 +288,7 @@ class WifiDirectTests(WifiDirectWorld):
         st = self.state()
         self.assertEqual((st.method, st.ap_interface, st.channel, st.band), ("p2p", "p2p-wlo1-0", 6, "bg"))
         self.assertFalse(st.same_channel_required)  # the watcher must not chase the WiFi's channel
-        self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437", self.wpa.commands)
+        self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437 he", self.wpa.commands)
         self.assertIn("SET_NETWORK 0 mode 3", self.wpa.commands)
         self.assertEqual(len(self.world["iptables"]), 6)
         password = self.twinfi_json("config", "--json", "--show-password")["password"]
@@ -291,6 +314,15 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertIn("REMOVE_NETWORK 0", self.wpa.commands)
         self.assertEqual(self.world["iptables"], [])
         self.assertIsNone(self.state())
+
+    def test_wpa_supplicant_without_wifi6_gets_a_plain_group(self):
+        answer = self.answer
+        self.wpa.handler = lambda c: "FAIL\n" if c.startswith("P2P_GROUP_ADD") and c.endswith(" he") else answer(c)
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().method, "p2p")
+        self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437", self.wpa.commands)
+        self.twinfi("stop")
 
     def test_group_that_never_appears_is_rolled_back(self):
         self.no_group = True
@@ -380,7 +412,7 @@ class ChoicesTests(WifiDirectWorld):
         self.assertEqual(code, 0, err)
         st = self.state()
         self.assertEqual((st.method, st.channel, st.band), ("p2p", 157, "a"))
-        self.assertIn("P2P_GROUP_ADD persistent=0 freq=5785", self.wpa.commands)
+        self.assertIn("P2P_GROUP_ADD persistent=0 freq=5785 ht40 vht he", self.wpa.commands)
         self.assertIn("Method p2p: chosen in your settings.", out)
         self.assertIn("Channel 157 (5 GHz): your channel setting.", out)
         self.assertIn("they share its speed", out)
