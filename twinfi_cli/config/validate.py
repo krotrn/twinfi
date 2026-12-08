@@ -12,7 +12,8 @@ _PROFILE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 _TRUE, _FALSE = ("yes", "true", "on", "1"), ("no", "false", "off", "0")
-BANDS = ("bg", "a")
+# "auto": 5 GHz where the card may host a hotspot there, else 2.4 GHz.
+BANDS = ("auto", "bg", "a")
 # "auto" picks the best method; the rest name a strategy (see net.strategies).
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
@@ -40,8 +41,9 @@ def password(value: str) -> str:
 
 
 def band(value: str) -> str:
+    value = value.strip().lower()
     if value not in BANDS:
-        raise UsageError("band must be 'bg' (2.4 GHz) or 'a' (5 GHz).")
+        raise UsageError("band must be 'auto', 'bg' (2.4 GHz) or 'a' (5 GHz).")
     return value
 
 
@@ -126,7 +128,7 @@ def profile_value(key: str, value: Optional[str]):
     if key not in VALIDATORS:
         raise UsageError(f"Unknown profile key: {key}")
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):
-        if key in ("ssid", "band"):
-            raise UsageError(f"{key} cannot be empty.")
-        return {"hidden": False, "channel": "auto", "method": "auto", "width": "auto"}.get(key)
+        if key == "ssid":
+            raise UsageError("ssid cannot be empty.")
+        return {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto"}.get(key)
     return VALIDATORS[key](value)

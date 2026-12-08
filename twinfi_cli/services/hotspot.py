@@ -158,7 +158,11 @@ def choose_channel(
     elif method in OWN_CHANNEL_METHODS:
         # Forced to a method with its own channel: keep the WiFi's channel only
         # when it is what the settings ask for anyway (no radio switching then).
-        if wanted not in (None, "auto") or tied.band != band:
+        # "auto" is happy on the WiFi's band, unless the WiFi drops anyway.
+        wanted_band = band
+        if band == "auto":
+            wanted_band = tied.band if method == "p2p" else channels.pick_band(wanted, allowed)
+        if wanted not in (None, "auto") or tied.band != wanted_band:
             plan = own_channel()
         else:
             plan = channels.ChannelPlan(tied, "the same as your WiFi's, so the radio doesn't have to switch")
@@ -175,7 +179,7 @@ def _sharing_notes(
     cap: capability.HardwareCapability, tied: channels.Channel, band: str, wanted: Optional[str]
 ) -> List[str]:
     """Settings the hotspot can't follow because it shares the WiFi's channel."""
-    if tied.band != band:
+    if band not in ("auto", tied.band):
         hint = (
             "To always use your band, set method to p2p (Wi-Fi Direct; shares the radio's speed)."
             if cap.p2p_go_own_channel
@@ -190,9 +194,10 @@ def _sharing_notes(
     return []
 
 
-def _hardware(
-    config: dict, opts: StartOptions
-) -> Tuple[interfaces.WifiInterface, capability.HardwareCapability, Optional[interfaces.StaLink]]:
+Hardware = Tuple[interfaces.WifiInterface, capability.HardwareCapability, Optional[interfaces.StaLink]]
+
+
+def _hardware(config: dict, opts: StartOptions) -> Hardware:
     """The interface to host on, what it can do, and its WiFi connection (waiting for it if asked)."""
     base = select_interface(config, opts.interface)
     cap = capability.probe(base.name)
@@ -205,8 +210,8 @@ def _hardware(
     return base, cap, link
 
 
-def build_context(config: dict, opts: StartOptions, method: str = "auto") -> StartContext:
-    base, cap, link = _hardware(config, opts)
+def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardware) -> StartContext:
+    base, cap, link = hardware
     sta_channel = channels.from_freq(link.freq) if link else None
     choice = choose_channel(
         cap,
@@ -247,31 +252,19 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         config = store.load()
         generated = ensure_password(config)
         method = resolve_method(config, opts)
-        ctx = build_context(config, opts, method)
+        hardware = _hardware(config, opts)
+        ctx = build_context(config, opts, method, hardware)
+        methods = candidates if candidates is not None else strategies.candidates(method)
 
-        skipped: Dict[str, str] = {}
-        failures: List[str] = []
-        for strategy in candidates if candidates is not None else strategies.candidates(method):
-            reason = strategy.unavailable(ctx)
-            if reason:
-                skipped[strategy.name] = reason
-                output.dbg("Strategy unavailable", strategy=strategy.name, reason=reason)
-                continue
-            output.info(f"Using {strategy.description}")
-            if not strategy.keeps_wifi and ctx.sta_ssid:
-                output.warn(f"Your WiFi connection to '{ctx.sta_ssid}' will drop while the hotspot runs.")
-            try:
-                with Transaction() as tx:
-                    st = strategy.start(ctx, tx)
-                    st.notes = _decision_notes(method, strategy, ctx, skipped, failures) + st.notes
-                    state_store.save(st)
-                    tx.commit()
-            except SetupError as exc:
-                output.warn(f"{strategy.name}: {exc.message}")
-                failures.append(f"{strategy.name}: {exc.message}")
-                continue
-            log.event("info", "hotspot_started", method=st.method, channel=st.channel, notes=st.notes)
-            return StartResult(st, strategy, generated, skipped)
+        result, skipped, failures = _try_methods(ctx, method, methods)
+        if result is None and failures and _may_change_band(config, ctx):
+            output.warn("The hotspot didn't start on 5 GHz. Trying 2.4 GHz.")
+            ctx = build_context({**config, "band": "bg"}, opts, method, hardware)
+            ctx.notes.insert(0, "The hotspot didn't start on 5 GHz, so it uses 2.4 GHz.")
+            result, skipped, failures = _try_methods(ctx, method, methods)
+        if result is not None:
+            result.generated_password = generated
+            return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
         if ctx.channel_problem is not None:
@@ -280,6 +273,46 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             tried = [h for h in hints if h.startswith(("p2p:", "nmcli-single:"))]
             raise HardwareError(problem.message, hints=problem.hints + tried)
         raise TwinfiError("Could not start the hotspot.", hints=hints)
+
+
+def _may_change_band(config: dict, ctx: StartContext) -> bool:
+    """Was 5 GHz twinfi's own pick, not the user's setting or the WiFi's channel?"""
+    return (
+        config["band"] == "auto"
+        and config["channel"] == "auto"
+        and ctx.channel.band == "a"
+        and ctx.channel != ctx.sta_channel
+    )
+
+
+def _try_methods(
+    ctx: StartContext, method: str, candidates: Sequence[Strategy]
+) -> Tuple[Optional[StartResult], Dict[str, str], List[str]]:
+    """Start with the first method that works: (result or None, why others were skipped, what failed)."""
+    skipped: Dict[str, str] = {}
+    failures: List[str] = []
+    for strategy in candidates:
+        reason = strategy.unavailable(ctx)
+        if reason:
+            skipped[strategy.name] = reason
+            output.dbg("Strategy unavailable", strategy=strategy.name, reason=reason)
+            continue
+        output.info(f"Using {strategy.description}")
+        if not strategy.keeps_wifi and ctx.sta_ssid:
+            output.warn(f"Your WiFi connection to '{ctx.sta_ssid}' will drop while the hotspot runs.")
+        try:
+            with Transaction() as tx:
+                st = strategy.start(ctx, tx)
+                st.notes = _decision_notes(method, strategy, ctx, skipped, failures) + st.notes
+                state_store.save(st)
+                tx.commit()
+        except SetupError as exc:
+            output.warn(f"{strategy.name}: {exc.message}")
+            failures.append(f"{strategy.name}: {exc.message}")
+            continue
+        log.event("info", "hotspot_started", method=st.method, channel=st.channel, notes=st.notes)
+        return StartResult(st, strategy, skipped=skipped), skipped, failures
+    return None, skipped, failures
 
 
 def _decision_notes(

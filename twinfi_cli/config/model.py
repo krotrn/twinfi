@@ -27,7 +27,7 @@ PROFILE_KEYS = ("ssid", "password", "band", "channel", "width", "method", "inter
 DEFAULT_PROFILE: Dict[str, Any] = {
     "ssid": "twinfi-hotspot",
     "password": None,  # generated randomly on first start; never a shared default
-    "band": "bg",
+    "band": "auto",  # or "bg" (2.4 GHz), "a" (5 GHz)
     # Used when the hotspot isn't tied to the WiFi's channel; "auto" = least crowded nearby.
     "channel": "auto",
     "width": "auto",  # or "wide" (fastest the card can do), "20" (MHz, most compatible)
@@ -57,7 +57,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", "allowed_macs", "channel", "width", "method"):
+        if key in ("hidden", "allowed_macs", "band", "channel", "width", "method"):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -68,7 +68,7 @@ def _coerce(key: str, val):
     try:
         if key == "hidden":
             return val if isinstance(val, bool) else validate.flag(str(val))
-        if key in ("channel", "width", "method"):
+        if key in ("band", "channel", "width", "method"):
             return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
         if isinstance(val, list):
             val = ",".join(str(v) for v in val)
