@@ -33,6 +33,10 @@ from .transaction import Transaction
 
 logger = logging.getLogger(__name__)
 
+# No new attempt with faster settings later than this into a start: each can
+# take seconds to fail, and the other methods still have to get their turn.
+FAST_ATTEMPTS_SECONDS = 15.0
+
 
 @dataclass
 class StartContext:
@@ -50,9 +54,24 @@ class StartContext:
     channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
+    width: str = "auto"  # the profile's width setting
+    fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
-    def radio_modes(self) -> List[RadioMode]:
-        """Channel widths and Wi-Fi generations to try, best first."""
+    def radio_modes(self, method: str) -> List[RadioMode]:
+        """Channel widths and Wi-Fi generations to try with ``method``, best first."""
+        if not radio.go_fast(self.width, method, self.capability.driver):
+            return [radio.BASIC]
+        return self._supported_modes()
+
+    def speed_held_back(self, method: str) -> bool:
+        """Could the card go faster, if "auto" didn't wait for proof that it works?"""
+        return (
+            self.width == "auto"
+            and not radio.go_fast(self.width, method, self.capability.driver)
+            and len(self._supported_modes()) > 1
+        )
+
+    def _supported_modes(self) -> List[RadioMode]:
         cap = self.capability
         return radio.modes(self.channel, cap.bands.get(self.channel.band), cap.ap_frequencies)
 
@@ -78,9 +97,15 @@ class Strategy(ABC):
     def stop(self, state: HotspotState) -> None:
         """Best-effort teardown; must tolerate partially-gone resources."""
 
-    def _base_state(self, ctx: StartContext, ap_iface: str, wifi6: bool = False) -> HotspotState:
+    def _base_state(self, ctx: StartContext, ap_iface: str, mode: RadioMode, wifi6: bool = False) -> HotspotState:
         width = iface.channel_width(ap_iface)
         speed = ([f"{width} MHz wide channel"] if width else []) + (["Wi-Fi 6"] if wifi6 else [])
+        notes = [f"Speed: {', '.join(speed)}."] if speed else []
+        if ctx.speed_held_back(self.name):
+            notes.append(
+                "Your card may support a faster hotspot, but that isn't tested on this setup yet. "
+                "To try it, set width to wide."
+            )
         return HotspotState(
             method=self.name,
             base_interface=ctx.base.name,
@@ -93,7 +118,8 @@ class Strategy(ABC):
             sta_ssid_at_start=ctx.sta_ssid if self.keeps_wifi else None,
             started_at=_now(),
             width=width,
-            notes=[f"Speed: {', '.join(speed)}."] if speed else [],
+            fast=mode != radio.BASIC,
+            notes=notes,
         )
 
 
@@ -209,8 +235,8 @@ class HostapdStrategy(Strategy):
             if mode.width > 20 and hostapd.current_channel(ap) not in (None, ctx.channel.number):
                 raise SetupError("hostapd moved the hotspot to another channel.")
 
-        mode, _ = radio.first_working(ctx.radio_modes(), run_hostapd)
-        state = self._base_state(ctx, ap, wifi6=mode.ax)
+        mode, _ = radio.first_working(ctx.radio_modes(self.name), run_hostapd, ctx.fast_until)
+        state = self._base_state(ctx, ap, mode, wifi6=mode.ax)
         share_connection(ap, tx, state)
         state.allowed_macs = list(ctx.allowed_macs)
         return state
@@ -300,11 +326,11 @@ class P2pStrategy(Strategy):
                 raise SetupError(f"wpa_supplicant didn't start the Wi-Fi Direct group on channel {ctx.channel.number}.")
             return name
 
-        modes = ctx.radio_modes() if supplicant.takes_radio_mode else [radio.BASIC]
-        _, ap = radio.first_working(modes, run_group)
+        modes = ctx.radio_modes(self.name) if supplicant.takes_radio_mode else [radio.BASIC]
+        mode, ap = radio.first_working(modes, run_group, ctx.fast_until)
         nm.set_managed(ap, False)  # NetworkManager must not run DHCP or a hotspot of its own on it
 
-        state = self._base_state(ctx, ap)
+        state = self._base_state(ctx, ap, mode)
         # The group keeps its channel wherever the WiFi goes: nothing to follow.
         state.same_channel_required = False
         state.p2p_backend = supplicant.kind
@@ -356,7 +382,7 @@ class _NmStrategy(Strategy):
             ap, mac = ctx.base.name, None
 
         # NetworkManager only takes a width; it decides about Wi-Fi 6 itself.
-        width = ctx.radio_modes()[0].width
+        width = ctx.radio_modes(self.name)[0].width
         modes = [RadioMode(width=width), radio.BASIC] if width > 20 else [radio.BASIC]
         connection_uuid = str(uuid.uuid4())  # the same for every attempt: they replace each other
         tx.on_rollback("delete NM connection", nm.remove_connection)
@@ -374,14 +400,15 @@ class _NmStrategy(Strategy):
                     width=mode.width,
                 )
             )
-            nm.up(timeout=30 if mode == radio.BASIC else 15)
-            if not iface.wait_for_broadcast(ap, timeout=10):
+            basic = mode == radio.BASIC
+            nm.up(timeout=30 if basic else 10)
+            if not iface.wait_for_broadcast(ap, timeout=10 if basic else 5):
                 raise SetupError(f"NetworkManager reported success but {ap} is not broadcasting.")
 
         tx.on_rollback("deactivate NM connection", nm.down)
-        radio.first_working(modes, activate)
+        mode, _ = radio.first_working(modes, activate, ctx.fast_until)
 
-        state = self._base_state(ctx, ap)
+        state = self._base_state(ctx, ap, mode)
         state.connection_id = nm.CONNECTION_ID
         return state
 

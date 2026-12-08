@@ -146,6 +146,9 @@ the app's Settings:
   hotspot always uses your band and channel).
 - **Band and channel**: `auto` picks the least crowded channel; a number
   picks that channel.
+- **Width** (*Speed* in the app): `auto` uses faster settings where they have
+  been tested, `wide` always tries them, and `20` never does. Choose `20` if
+  devices can't join or keep dropping.
 
 Some things can't be overridden: radar channels, channels the card's firmware
 forbids, and the one-channel rule of a normal hotspot. When a setting can't

@@ -9,6 +9,7 @@ from ..helpers import (
     AUTOSTART_INITS,
     BANDS,
     METHODS,
+    WIDTHS,
     capability_rows,
     channel_options,
     index_of,
@@ -45,6 +46,10 @@ class SettingsPage:
         self.channel.set_model(self.channel_model)
         self._channels: list = []
         self._fill_channels()
+        self.speed = Adw.ComboRow(title="Speed")
+        self.speed.set_model(Gtk.StringList.new([label for _, label, _ in WIDTHS]))
+        self.speed.connect("notify::selected", lambda *_: self._describe_speed())
+        self._describe_speed()
         self.method = Adw.ComboRow(title="Method")
         self.method.set_model(Gtk.StringList.new([label for _, label, _ in METHODS]))
         self.method.connect("notify::selected", lambda *_: self._describe_method())
@@ -61,6 +66,7 @@ class SettingsPage:
             self.password.widget,
             self.band,
             self.channel,
+            self.speed,
             self.method,
             self.iface,
             self.hidden_row,
@@ -135,6 +141,10 @@ class SettingsPage:
         self.channel_model.splice(0, self.channel_model.get_n_items(), [label for _, label in self._channels])
         self.channel.set_selected(index_of(self._channels, keep))
 
+    def _describe_speed(self) -> None:
+        index = self.speed.get_selected()
+        self.speed.set_subtitle(WIDTHS[index][2] if index < len(WIDTHS) else "")
+
     def _describe_method(self) -> None:
         index = self.method.get_selected()
         self.method.set_subtitle(METHODS[index][2] if index < len(METHODS) else "")
@@ -157,6 +167,8 @@ class SettingsPage:
             self._sync("band", self.band.get_selected(), band_index, self.band.set_selected)
             channel_index = index_of(self._channels, config.get("channel") or "auto")
             self._sync("channel", self.channel.get_selected(), channel_index, self.channel.set_selected)
+            speed_index = index_of(WIDTHS, config.get("width") or "auto")
+            self._sync("width", self.speed.get_selected(), speed_index, self.speed.set_selected)
             method_index = index_of(METHODS, config.get("method") or "auto")
             self._sync("method", self.method.get_selected(), method_index, self.method.set_selected)
 
@@ -210,12 +222,13 @@ class SettingsPage:
         band = self._band()
         channel = self._channels[self.channel.get_selected()][0] if self._channels else "auto"
         method = METHODS[self.method.get_selected()][0] if self.method.get_selected() < len(METHODS) else "auto"
+        width = WIDTHS[self.speed.get_selected()][0] if self.speed.get_selected() < len(WIDTHS) else "auto"
         index = self.iface.get_selected()
         iface = self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else ""
         hidden = self.hidden.get_active()
 
         def work():
-            result = self.window.backend.save_config(ssid, password, band, iface, hidden, method, channel)
+            result = self.window.backend.save_config(ssid, password, band, iface, hidden, method, channel, width)
             if result.ok:
                 self._synced.clear()
             return result

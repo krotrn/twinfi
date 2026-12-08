@@ -96,6 +96,12 @@ order (`radio.first_working`) inside their transaction. hostapd may swap the
 halves of a wide channel to match a neighbour; that attempt is refused,
 because the hotspot has to stay on the WiFi's channel.
 
+With `width=auto` only the (method, driver) pairs in `radio.PROVEN` get more
+than plain 20 MHz; add a pair once it has passed `scripts/hardware_check.sh`.
+No fast attempt begins later than `FAST_ATTEMPTS_SECONDS` into a start, so
+the remaining methods get their turn. When a fast hotspot or the WiFi drops
+within `watch.TRIAL_SECONDS`, the watcher restarts with `basic_radio=True`.
+
 ### Settings, decisions and notes
 
 Whatever twinfi decides on its own, the user can set instead, and whatever it

@@ -8,13 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Faster hotspots: twinfi now uses 80 MHz channels (40 MHz where 80 doesn't
-  fit) on 5 GHz, the short guard interval, and Wi-Fi 6 when the card supports
-  them for a hotspot. Before, every hotspot ran on a 20 MHz channel. If the
+- Faster hotspots: twinfi can now use 80 MHz channels (40 MHz where 80
+  doesn't fit) on 5 GHz, the short guard interval, and Wi-Fi 6 when the card
+  supports them for a hotspot. Before, every hotspot ran on a 20 MHz channel.
+  It's on by default for Wi-Fi Direct on Intel cards, where it has been
+  tested. On other setups, turn it on with
+  `sudo twinfi config --set width=wide`, and please report how it goes. If the
   driver or hostapd refuses, twinfi steps down, in the end to the settings it
   used before. 2.4 GHz stays at 20 MHz, because wider channels there collide
   with the neighbours. Wi-Fi Direct over D-Bus (Fedora, openSUSE, Alpine,
   Void) also stays at 20 MHz: wpa_supplicant has no option for it there.
+- The `width` setting (*Speed* in the app): `auto`, `wide` (the fastest the
+  card can do) or `20` (the settings used before, the most compatible).
+- If the hotspot or your WiFi drops within two minutes of a start with faster
+  settings, the watcher restarts the hotspot with the compatible ones. This
+  needs systemd or the boot service (`twinfi enable`).
 - `twinfi status` says how wide the hotspot's channel is, and in hostapd mode
   whether it uses Wi-Fi 6. `status --json` has `hotspot.width`, and
   `detect --json` has `capability.bands`.

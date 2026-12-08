@@ -15,6 +15,8 @@ _TRUE, _FALSE = ("yes", "true", "on", "1"), ("no", "false", "off", "0")
 BANDS = ("bg", "a")
 # "auto" picks the best method; the rest name a strategy (see net.strategies).
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
+# "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
+WIDTHS = ("auto", "wide", "20")
 
 
 def ssid(value: str) -> str:
@@ -57,6 +59,13 @@ def method(value: str) -> str:
         value = "nmcli-single"
     if value not in METHODS:
         raise UsageError(f"method must be one of: {', '.join(METHODS)}.")
+    return value
+
+
+def width(value: str) -> str:
+    value = value.strip().lower()
+    if value not in WIDTHS:
+        raise UsageError("width must be 'auto', 'wide' (fastest the card can do) or '20' (MHz, most compatible).")
     return value
 
 
@@ -106,6 +115,7 @@ VALIDATORS = {
     "band": band,
     "channel": channel,
     "method": method,
+    "width": width,
     "interface": interface,
     "hidden": flag,
     "allowed_macs": mac_list,
@@ -118,5 +128,5 @@ def profile_value(key: str, value: Optional[str]):
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):
         if key in ("ssid", "band"):
             raise UsageError(f"{key} cannot be empty.")
-        return {"hidden": False, "channel": "auto", "method": "auto"}.get(key)
+        return {"hidden": False, "channel": "auto", "method": "auto", "width": "auto"}.get(key)
     return VALIDATORS[key](value)

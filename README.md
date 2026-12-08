@@ -72,9 +72,9 @@ Verdict
   setups) and nftables. Picks a hotspot subnet that doesn't clash with your
   networks. DNS goes through your normal resolver, so captive portals and VPN
   DNS keep working.
-- **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 when your card supports
-  them, with a fallback when the driver refuses, and the right regulatory
-  country code.
+- **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 if your card supports
+  them: automatic for Wi-Fi Direct on Intel cards, `width=wide` elsewhere. It
+  steps down when the driver refuses.
 - **Client management** (hostapd mode): list, kick, block, and rate-limit
   clients, or let only the devices you list join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
@@ -188,6 +188,7 @@ Settings:
 | `ssid`, `password` | | The network's name and password |
 | `band` | `bg` (2.4 GHz), `a` (5 GHz) | Used whenever the hotspot has a channel of its own |
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
+| `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |

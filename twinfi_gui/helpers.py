@@ -42,6 +42,12 @@ METHODS = [
     ("p2p", "Wi-Fi Direct", "Own channel; shares the radio's speed"),
     ("nmcli-single", "Hotspot only", "Wi-Fi disconnects while it runs"),
 ]
+# The ``width`` setting: (value, label, what it means).
+WIDTHS = [
+    ("auto", "Automatic", "Fast where it's known to work"),
+    ("wide", "Fastest", "Wide channel and Wi-Fi 6 if the card can"),
+    ("20", "Most compatible", "20 MHz channel; try this if devices drop"),
+]
 # Channels people can pick; the card may still forbid some (twinfi then says so).
 CHANNELS = {
     "bg": [str(n) for n in range(1, 14)],
