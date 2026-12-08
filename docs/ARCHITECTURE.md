@@ -115,6 +115,11 @@ can't follow, it explains:
   the reason in words ("the least crowded nearby", "your channel setting")
   and `notes` for anything asked for but not granted (a channel on the wrong
   band, or one the card may not start a network on).
+- **Band**: `auto` is resolved by `channels.pick_band()`: the band of a fixed
+  channel, else 5 GHz if the card is known to host on a channel without radar
+  checks, else 2.4 GHz. If every method fails on a 5 GHz channel twinfi picked
+  itself, `hotspot.start()` tries once more on 2.4 GHz. Profiles that already
+  store `bg` or `a` keep it.
 - `hotspot.build_context()` adds notes the planner can't know: the band
   setting differs from a channel the hotspot must share with the WiFi, or the
   WiFi's channel can't host at all. Methods with a channel of their own

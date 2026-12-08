@@ -7,7 +7,7 @@
 #   sudo METHOD=p2p scripts/hardware_check.sh    # test one method (here Wi-Fi Direct)
 #
 # More settings, given the same way as METHOD:
-#   BAND=a          use this band for the test (a: 5 GHz, bg: 2.4 GHz), then restore yours
+#   BAND=a          use this band for the test (auto, a: 5 GHz, bg: 2.4 GHz), then restore yours
 #   CHANNEL=149     use this channel if the hotspot has one of its own, then restore yours
 #   WIDTH=80        ask for the fastest settings, and fail unless the channel is this wide (MHz)
 #   IPERF=1         run an iperf3 server on the hotspot, to measure speed from a device

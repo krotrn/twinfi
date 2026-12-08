@@ -154,14 +154,15 @@ flowchart TD
 You can also choose it: `sudo twinfi config --set method=p2p` (or *Settings →
 Method → Wi-Fi Direct* in the app; `twinfi start --method p2p` for one run).
 Then your `band` and `channel` settings are always followed. With
-`channel=auto` and WiFi already on that band, the group stays on the WiFi's
+`channel=auto` and WiFi already on that band (or `band=auto`), the group stays on the WiFi's
 channel at full speed and simply keeps it if the WiFi moves later.
 
 The channel for the group comes from the same planner as hostapd mode: your
 `band` and `channel` settings, otherwise the least crowded of 1/6/11
 (2.4 GHz) or 36–48 and 149–165 (5 GHz), and only channels the card may start
 a network on. Intel cards often block 36–48 but allow 149–165, so with
-`band=a` the group usually lands on 149–165. If a setting can't be followed,
+`band=a` or `auto` the group usually lands on 149–165. With `band=auto`, twinfi
+tries 2.4 GHz if the group doesn't start on 5 GHz. If a setting can't be followed,
 the notes in `twinfi status` and the app say why.
 
 Once it runs, the [watcher](5ghz-wifi.md#when-the-network-switches-band-while-the-hotspot-is-running)
