@@ -33,7 +33,7 @@ def tray_icons_installed(environ: Optional[dict] = None) -> bool:
     return all(any((root / "hicolor/symbolic/apps" / f"{name}.svg").is_file() for root in roots) for name in TRAY_ICONS)
 
 
-BANDS = [("bg", "2.4 GHz"), ("a", "5 GHz")]
+BANDS = [("auto", "Automatic"), ("bg", "2.4 GHz"), ("a", "5 GHz")]
 # The ``method`` setting: (value, label, what it means).
 METHODS = [
     ("auto", "Automatic", "Best for your card and network"),
@@ -53,6 +53,7 @@ CHANNELS = {
     "bg": [str(n) for n in range(1, 14)],
     "a": ["36", "40", "44", "48", "149", "153", "157", "161", "165"],
 }
+CHANNELS["auto"] = CHANNELS["bg"] + CHANNELS["a"]
 
 
 def channel_options(band: str) -> list:
@@ -98,7 +99,7 @@ def qr_pixels(payload: str, scale: int = 10, border: int = 2) -> Optional[Tuple[
 
 
 def band_label(band: Optional[str]) -> str:
-    return "5 GHz" if band == "a" else "2.4 GHz"
+    return dict(BANDS).get(band or "bg", "2.4 GHz")
 
 
 def format_rate(kbps: Optional[int]) -> str:
@@ -242,10 +243,11 @@ def tray_status(data: dict, busy: bool = False, hide_when_off: bool = False) -> 
 
 
 def band_change(config: dict, band: str) -> dict:
-    """Settings to save for a band switch; a fixed channel the new band lacks becomes automatic."""
+    """Settings to save for a band switch; a fixed channel that doesn't fit it becomes automatic."""
     changes = {"band": band}
     channel = config.get("channel") or "auto"
-    if channel != "auto" and channel not in CHANNELS.get(band, []):
+    # With an automatic band, a fixed channel would decide the band.
+    if channel != "auto" and (band == "auto" or channel not in CHANNELS.get(band, [])):
         changes["channel"] = "auto"
     return changes
 

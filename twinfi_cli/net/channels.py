@@ -92,6 +92,13 @@ def valid_for_band(number: int, band: str) -> bool:
     return from_freq(5000 + 5 * number) == Channel(number, "a")
 
 
+def pick_band(configured_channel: Optional[str], allowed: Optional[FrozenSet[Channel]]) -> str:
+    """The band for "auto": the configured channel's, else 5 GHz if the card is known to host there."""
+    if configured_channel and configured_channel.isdigit():
+        return "bg" if valid_for_band(int(configured_channel), "bg") else "a"
+    return "a" if any(Channel(number, "a") in (allowed or ()) for number in SAFE_5G) else "bg"
+
+
 def plan(
     sta: Optional[Channel],
     same_channel_required: bool,
@@ -105,8 +112,8 @@ def plan(
     On single-channel radios the AP *must* share the STA's channel; anything
     else either fails with EBUSY or knocks the STA off its network. Otherwise
     the configured channel wins when the card may use it, then the least
-    crowded safe channel. Anything asked for but not granted is explained in
-    ``notes``.
+    crowded safe channel. ``band`` may be "auto" (see :func:`pick_band`).
+    Anything asked for but not granted is explained in ``notes``.
     """
     if sta is not None and same_channel_required:
         _require_can_host(sta, allowed)
@@ -154,6 +161,13 @@ def _own_channel(
 ) -> ChannelPlan:
     """A channel of the hotspot's own: the configured one if allowed, else the least crowded."""
     notes: List[str] = []
+    if band == "auto":
+        band = pick_band(configured_channel, allowed)
+        if band == "a" and configured_channel in (None, "auto"):
+            notes.append(
+                "The hotspot is on 5 GHz because it's faster. Devices without 5 GHz can't see it: "
+                "set band to bg (2.4 GHz) for those."
+            )
     if allowed is not None and not any(c.band == band for c in allowed):
         notes.append(f"This card can't start a network on {Channel(1, band).label}, so the hotspot uses 2.4 GHz.")
         band = "bg"  # e.g. all of 5 GHz is "no IR" on this card
@@ -166,10 +180,14 @@ def _own_channel(
             return ChannelPlan(Channel(wanted, band), "your channel setting", tuple(notes))
         notes.append(refusal)
 
+    scan = list(scan)
     picked = least_congested(band, scan, usable)
     if picked is not None:
         return ChannelPlan(Channel(picked, band), "the least crowded nearby", tuple(notes))
-    return ChannelPlan(Channel(_default(band, usable), band), "the default (no scan available)", tuple(notes))
+    default = _default(band, usable)
+    free = scan and default not in {number for number, _ in scan}
+    reason = "no network nearby uses it" if free else "the default (no scan available)"
+    return ChannelPlan(Channel(default, band), reason, tuple(notes))
 
 
 def _refusal(wanted: int, band: str, usable: Optional[FrozenSet[int]]) -> Optional[str]:

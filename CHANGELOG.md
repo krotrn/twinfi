@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
   doesn't fit) on 5 GHz, the short guard interval, and Wi-Fi 6 when the card
   supports them for a hotspot. Before, every hotspot ran on a 20 MHz channel.
   On an Intel laptop, downloads to a phone went from 86 to 414 Mbit/s. The
-  wide channels need 5 GHz: `sudo twinfi config --set band=a`. They're on by
+  wide channels need 5 GHz (see the `band` setting below). They're on by
   default for Wi-Fi Direct on Intel cards, where this has been tested. On other
   setups, turn them on with
   `sudo twinfi config --set width=wide`, and please report how it goes. If the
@@ -20,6 +20,11 @@ All notable changes to this project are documented here. The format follows
   used before. 2.4 GHz stays at 20 MHz, because wider channels there collide
   with the neighbours. Wi-Fi Direct over D-Bus (Fedora, openSUSE, Alpine,
   Void) also stays at 20 MHz: wpa_supplicant has no option for it there.
+- `band=auto` (*Automatic* in the app), the default for new installs: 5 GHz
+  when the hotspot has a channel of its own and the card may host there, else
+  2.4 GHz. If the hotspot doesn't start on 5 GHz, twinfi tries 2.4 GHz.
+  Existing profiles keep their band; to switch, run
+  `sudo twinfi config --set band=auto`. Devices without 5 GHz need `band=bg`.
 - The `width` setting (*Speed* in the app): `auto`, `wide` (the fastest the
   card can do) or `20` (the settings used before, the most compatible).
 - If the hotspot or your WiFi drops within two minutes of a start with faster
