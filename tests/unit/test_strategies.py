@@ -313,13 +313,28 @@ class NmStrategyTests(unittest.TestCase):
 
     def start_wide(self, sh):
         with Transaction() as tx:
-            state = strategies.NmVirtualStrategy().start(wide_ctx(), tx)
+            c = wide_ctx()
+            c.sta_channel = c.channel
+            state = strategies.NmVirtualStrategy().start(c, tx)
             tx.commit()
         return state, (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
 
     def test_asks_for_80mhz(self):
         _, keyfile = self.start_wide(ap_mode_shell(self))
         self.assertIn("channel-width=80", keyfile)
+
+    def test_steps_down_when_networkmanager_leaves_the_wifis_channel(self):
+        sh = ap_mode_shell(self)
+
+        def info(argv):
+            wide = "channel-width" in (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
+            channel = "channel 153 (5765 MHz), width: 80 MHz" if wide else "channel 149 (5745 MHz), width: 20 MHz"
+            return strategies.shell.Result(argv, 0, f"Interface x\n\tssid Cafe\n\ttype AP\n\t{channel}\n", "")
+
+        sh.on("iw", "dev", "wlo1_ap", "info", fn=info)
+        state, keyfile = self.start_wide(sh)
+        self.assertNotIn("channel-width", keyfile)
+        self.assertEqual((state.channel, state.width), (149, 20))
 
     def test_steps_down_to_20mhz_when_activation_fails(self):
         sh = ap_mode_shell(self)

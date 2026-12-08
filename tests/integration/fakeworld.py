@@ -131,7 +131,8 @@ def iw(w, a):
             fail("command failed: No such device (-19)", 237)
         if cmd == ["info"]:
             ssid = f"\tssid {iface['ssid']}\n" if iface.get("ssid") else ""
-            return f"Interface {name}\n{ssid}\ttype {iface['type']}\n"
+            channel = f"\t{iface['channel']}\n" if iface.get("channel") else ""
+            return f"Interface {name}\n{ssid}\ttype {iface['type']}\n{channel}"
         if cmd == ["link"]:
             link = iface.get("link")
             if not link or iface["type"] != "managed":
