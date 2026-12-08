@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -25,8 +26,9 @@ from ..core.errors import HardwareError, SetupError, UsageError
 from ..hw.capability import HardwareCapability
 from ..hw.interfaces import WifiInterface, parse_iw_dev
 from ..state import HotspotState
-from . import dnsmasq, firewall, hostapd, iface, nm, subnet, supervisor, wpa
+from . import dnsmasq, firewall, hostapd, iface, nm, radio, subnet, supervisor, wpa
 from .channels import Channel
+from .radio import RadioMode
 from .transaction import Transaction
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,11 @@ class StartContext:
     channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
+
+    def radio_modes(self) -> List[RadioMode]:
+        """Channel widths and Wi-Fi generations to try, best first."""
+        cap = self.capability
+        return radio.modes(self.channel, cap.bands.get(self.channel.band), cap.ap_frequencies)
 
 
 def _now() -> str:
@@ -71,7 +78,9 @@ class Strategy(ABC):
     def stop(self, state: HotspotState) -> None:
         """Best-effort teardown; must tolerate partially-gone resources."""
 
-    def _base_state(self, ctx: StartContext, ap_iface: str) -> HotspotState:
+    def _base_state(self, ctx: StartContext, ap_iface: str, wifi6: bool = False) -> HotspotState:
+        width = iface.channel_width(ap_iface)
+        speed = ([f"{width} MHz wide channel"] if width else []) + (["Wi-Fi 6"] if wifi6 else [])
         return HotspotState(
             method=self.name,
             base_interface=ctx.base.name,
@@ -83,6 +92,8 @@ class Strategy(ABC):
             # Only a hotspot that keeps WiFi up has a connection for the watcher to follow.
             sta_ssid_at_start=ctx.sta_ssid if self.keeps_wifi else None,
             started_at=_now(),
+            width=width,
+            notes=[f"Speed: {', '.join(speed)}."] if speed else [],
         )
 
 
@@ -176,20 +187,30 @@ class HostapdStrategy(Strategy):
         cfg = hostapd.HostapdConfig(
             ap, ctx.ssid, ctx.password, ctx.channel, ctx.country, str(paths.HOSTAPD_CTRL_DIR), ctx.hidden, accept_file
         )
-        fsutil.atomic_write(paths.HOSTAPD_CONF, hostapd.render(cfg), mode=0o600)
-        tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
-
         hostapd_d = hostapd_daemon()
-        sup.start(hostapd_d)
+        tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
         tx.on_rollback("stop hostapd", lambda: sup.stop(hostapd_d))
-        if not hostapd.wait_enabled(ap):
-            logs = sup.logs(hostapd_d)
-            raise SetupError(
-                f"hostapd did not start broadcasting on {ap}.",
-                hints=logs.splitlines()[-4:] if logs else ["Run with TWINFI_DEBUG=1 for details."],
-            )
 
-        state = self._base_state(ctx, ap)
+        def run_hostapd(mode: RadioMode) -> None:
+            fsutil.atomic_write(paths.HOSTAPD_CONF, hostapd.render(replace(cfg, mode=mode)), mode=0o600)
+            sup.start(hostapd_d)  # replaces the one from a previous attempt
+            if mode == radio.BASIC:
+                enabled = hostapd.wait_enabled(ap)
+            else:
+                enabled = hostapd.wait_enabled(ap, timeout=5, alive=lambda: sup.running(hostapd_d))
+            if not enabled:
+                logs = sup.logs(hostapd_d)
+                raise SetupError(
+                    f"hostapd did not start broadcasting on {ap}.",
+                    hints=logs.splitlines()[-4:] if logs else ["Run with TWINFI_DEBUG=1 for details."],
+                )
+            # On a 40 MHz or wider channel hostapd may swap its halves to match a
+            # neighbour, which would take the hotspot off the WiFi's channel.
+            if mode.width > 20 and hostapd.current_channel(ap) not in (None, ctx.channel.number):
+                raise SetupError("hostapd moved the hotspot to another channel.")
+
+        mode, _ = radio.first_working(ctx.radio_modes(), run_hostapd)
+        state = self._base_state(ctx, ap, wifi6=mode.ax)
         share_connection(ap, tx, state)
         state.allowed_macs = list(ctx.allowed_macs)
         return state
@@ -269,11 +290,18 @@ class P2pStrategy(Strategy):
                 if iface.exists(name):
                     iface.delete(name)
 
-        supplicant.start_group(network, ctx.channel.freq)
         tx.on_rollback("stop the Wi-Fi Direct group", remove_groups)
-        ap = _wait_for_group(phy, before)
-        if ap is None:
-            raise SetupError(f"wpa_supplicant didn't start the Wi-Fi Direct group on channel {ctx.channel.number}.")
+
+        def run_group(mode: RadioMode) -> str:
+            remove_groups()  # left by a previous attempt
+            supplicant.start_group(network, ctx.channel.freq, mode)
+            name = _wait_for_group(phy, before)
+            if name is None:
+                raise SetupError(f"wpa_supplicant didn't start the Wi-Fi Direct group on channel {ctx.channel.number}.")
+            return name
+
+        modes = ctx.radio_modes() if supplicant.takes_radio_mode else [radio.BASIC]
+        _, ap = radio.first_working(modes, run_group)
         nm.set_managed(ap, False)  # NetworkManager must not run DHCP or a hotspot of its own on it
 
         state = self._base_state(ctx, ap)
@@ -327,21 +355,31 @@ class _NmStrategy(Strategy):
         else:
             ap, mac = ctx.base.name, None
 
-        nm.install_connection(
-            nm.render_keyfile(
-                interface=ap,
-                ssid=ctx.ssid,
-                password=ctx.password,
-                channel=ctx.channel,
-                cloned_mac=mac,
-                hidden=ctx.hidden,
-            )
-        )
+        # NetworkManager only takes a width; it decides about Wi-Fi 6 itself.
+        width = ctx.radio_modes()[0].width
+        modes = [RadioMode(width=width), radio.BASIC] if width > 20 else [radio.BASIC]
+        connection_uuid = str(uuid.uuid4())  # the same for every attempt: they replace each other
         tx.on_rollback("delete NM connection", nm.remove_connection)
-        nm.up()
+
+        def activate(mode: RadioMode) -> None:
+            nm.install_connection(
+                nm.render_keyfile(
+                    interface=ap,
+                    ssid=ctx.ssid,
+                    password=ctx.password,
+                    channel=ctx.channel,
+                    cloned_mac=mac,
+                    connection_uuid=connection_uuid,
+                    hidden=ctx.hidden,
+                    width=mode.width,
+                )
+            )
+            nm.up(timeout=30 if mode == radio.BASIC else 15)
+            if not iface.wait_for_broadcast(ap, timeout=10):
+                raise SetupError(f"NetworkManager reported success but {ap} is not broadcasting.")
+
         tx.on_rollback("deactivate NM connection", nm.down)
-        if not iface.wait_for_broadcast(ap, timeout=10):
-            raise SetupError(f"NetworkManager reported success but {ap} is not broadcasting.")
+        radio.first_working(modes, activate)
 
         state = self._base_state(ctx, ap)
         state.connection_id = nm.CONNECTION_ID

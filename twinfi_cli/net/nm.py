@@ -39,6 +39,7 @@ def render_keyfile(
     cloned_mac: Optional[str] = None,
     connection_uuid: Optional[str] = None,
     hidden: bool = False,
+    width: int = 20,
 ) -> str:
     # SSIDs are written as a byte list, the keyfile form that needs no escaping.
     ssid_bytes = ";".join(str(b) for b in ssid.encode("utf-8")) + ";"
@@ -56,6 +57,8 @@ def render_keyfile(
         f"band={channel.band}",
         f"channel={channel.number}",
     ]
+    if width > 20:
+        lines.append(f"channel-width={width}")  # NetworkManager < 1.50 ignores it
     if cloned_mac:
         lines.append(f"cloned-mac-address={cloned_mac}")
     if hidden:

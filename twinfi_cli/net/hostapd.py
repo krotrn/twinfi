@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from ..core import paths, shell
 from .channels import Channel
+from .radio import BASIC, RadioMode
 
 
 @dataclass
@@ -20,6 +21,23 @@ class HostapdConfig:
     ctrl_dir: str
     hidden: bool = False
     accept_file: Optional[str] = None  # set: only the MACs listed there may join
+    mode: RadioMode = BASIC
+
+
+def _speed_lines(mode: RadioMode) -> List[str]:
+    """Channel width, short guard interval and Wi-Fi 6."""
+    ht = {1: "[HT40+]", -1: "[HT40-]"}.get(mode.secondary, "")
+    ht += "".join(f"[SHORT-GI-{w}]" for w in mode.short_gi if w <= 40)
+    lines = [f"ht_capab={ht}"] if ht else []
+    if mode.width == 80:
+        if 80 in mode.short_gi:
+            lines.append("vht_capab=[SHORT-GI-80]")
+        lines += ["vht_oper_chwidth=1", f"vht_oper_centr_freq_seg0_idx={mode.center}"]
+    if mode.ax:
+        lines.append("ieee80211ax=1")
+        if mode.width == 80:
+            lines += ["he_oper_chwidth=1", f"he_oper_centr_freq_seg0_idx={mode.center}"]
+    return lines
 
 
 def render(cfg: HostapdConfig) -> str:
@@ -42,6 +60,7 @@ def render(cfg: HostapdConfig) -> str:
     ]
     if hw_mode == "a":
         lines.append("ieee80211ac=1")
+    lines += _speed_lines(cfg.mode)
     if cfg.country:
         # Without a country code the world domain marks most 5 GHz channels no-IR.
         lines += [f"country_code={cfg.country}", "ieee80211d=1"]
@@ -78,13 +97,28 @@ def parse_state(text: str) -> Optional[str]:
     return None
 
 
-def wait_enabled(ap_iface: str, timeout: float = 10.0) -> bool:
-    """Wait until hostapd reports ``state=ENABLED`` (it is beaconing)."""
+def parse_channel(text: str) -> Optional[int]:
+    for line in text.splitlines():
+        if line.startswith("channel="):
+            value = line.split("=", 1)[1].strip()
+            return int(value) if value.isdigit() else None
+    return None
+
+
+def current_channel(ap_iface: str) -> Optional[int]:
+    return parse_channel(_cli(ap_iface, "status").stdout)
+
+
+def wait_enabled(ap_iface: str, timeout: float = 10.0, alive: Optional[Callable[[], bool]] = None) -> bool:
+    """Wait until hostapd reports ``state=ENABLED`` (it is beaconing).
+
+    With ``alive``, give up as soon as it says hostapd has exited.
+    """
     deadline = time.monotonic() + timeout
     while True:
         if parse_state(_cli(ap_iface, "status").stdout) == "ENABLED":
             return True
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= deadline or (alive is not None and not alive()):
             return False
         time.sleep(0.5)
 

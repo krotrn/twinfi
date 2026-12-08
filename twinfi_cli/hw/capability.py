@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional
 
 from ..core import paths, shell
+from . import bands as band_info
 from . import combinations as combos
 from .interfaces import phy_of
 
@@ -26,9 +27,10 @@ class HardwareCapability:
     chipset: str = ""
     ap_frequencies: List[int] = field(default_factory=list)  # MHz where an AP may be started
     p2p_go_own_channel: bool = False  # a Wi-Fi Direct group can use another channel than the STA
+    bands: Dict[str, band_info.BandCapability] = field(default_factory=dict)  # by band: "bg", "a"
 
     def to_dict(self) -> dict:
-        return dict(self.__dict__)
+        return asdict(self)
 
 
 def from_iw_text(iface: str, phy: Optional[str], iw_text: str) -> HardwareCapability:
@@ -48,6 +50,7 @@ def from_iw_text(iface: str, phy: Optional[str], iw_text: str) -> HardwareCapabi
         combinations=[c.raw for c in parsed],
         ap_frequencies=combos.parse_ap_frequencies(iw_text),
         p2p_go_own_channel="P2P-GO" in modes and "managed" in modes and combos.go_own_channel(parsed),
+        bands=band_info.parse(iw_text),
     )
 
 

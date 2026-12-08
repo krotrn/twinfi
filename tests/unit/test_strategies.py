@@ -203,7 +203,9 @@ class HostapdStrategyTests(unittest.TestCase):
         """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
         sh = ap_mode_shell(self)
         sh.on("hostapd_cli", stdout=status)
-        sh.on("iw", "dev", "wlo1_ap", "info", stdout="Interface x\n\tssid Cafe\n\ttype AP\n\tchannel 149, width: 80 MHz\n")
+        sh.on(
+            "iw", "dev", "wlo1_ap", "info", stdout="Interface x\n\tssid Cafe\n\ttype AP\n\tchannel 149, width: 80 MHz\n"
+        )
         self.tried = []
 
         def wait(ap, *args, **kwargs):

@@ -72,7 +72,9 @@ Verdict
   setups) and nftables. Picks a hotspot subnet that doesn't clash with your
   networks. DNS goes through your normal resolver, so captive portals and VPN
   DNS keep working.
-- **Fast**: 802.11n/ac + WMM, and the right regulatory country code.
+- **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 when your card supports
+  them, with a fallback when the driver refuses, and the right regulatory
+  country code.
 - **Client management** (hostapd mode): list, kick, block, and rate-limit
   clients, or let only the devices you list join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).

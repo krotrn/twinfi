@@ -26,6 +26,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "ssid": "MyHotspot",
     "channel": 6,
     "band": "bg",
+    "width": 20,
     "same_channel_required": true,
     "sta_ssid_at_start": "Home",
     "started_at": "2026-10-05T09:12:44.120931+00:00",
@@ -64,7 +65,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | ------------- | ------- |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
-| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
+| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
 | `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
@@ -94,7 +95,11 @@ What the WiFi hardware can do and which method twinfi would use.
     "combinations": ["#{ managed } <= 1, #{ AP, P2P-client, P2P-GO } <= 1, … total <= 3, #channels <= 1"],
     "driver": "iwlwifi",
     "chipset": "Intel Corporation Wi-Fi 6 AX201",
-    "p2p_go_own_channel": true
+    "p2p_go_own_channel": true,
+    "bands": {
+      "bg": {"ht40": true, "short_gi": [20, 40], "vht": false, "he": true, "he80": false},
+      "a": {"ht40": true, "short_gi": [20, 40, 80], "vht": true, "he": true, "he80": true}
+    }
   },
   "methods": {"hostapd": "ready", "nmcli": "ready", "p2p": "ready"},
   "verdict": {
@@ -111,6 +116,7 @@ What the WiFi hardware can do and which method twinfi would use.
 | `capability.ap_sta` | The radio can run an access point and a WiFi connection at the same time. |
 | `capability.same_channel_required` | If so, the hotspot must use the WiFi connection's channel. |
 | `capability.p2p_go_own_channel` | A Wi-Fi Direct group may use a different channel than the WiFi connection (the `p2p` method's fallback). |
+| `capability.bands` | Per band (`bg`, `a`), what a hotspot can use: `ht40` (40 MHz), `short_gi` (widths in MHz with the short guard interval), `vht` (Wi-Fi 5, 80 MHz), `he` (Wi-Fi 6), `he80` (Wi-Fi 6 at 40 and 80 MHz). |
 | `methods`      | `"ready"`, or what's missing (e.g. `"needs hostapd, dnsmasq"`). `p2p` is listed only on cards that support it. |
 | `verdict.mode` | `ap+sta` (keeps WiFi), `single` (hotspot drops WiFi) or `unsupported`. `level` is `ok`, `warn` or `error`. `warnings` (optional) explains a `warn`, e.g. the WiFi is on a channel this card can't host on. |
 

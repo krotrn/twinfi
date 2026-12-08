@@ -43,6 +43,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..core import fsutil, output, paths
 from ..core.errors import SetupError
+from .radio import BASIC, RadioMode
 
 _counter = itertools.count()
 
@@ -88,6 +89,7 @@ class Supplicant(ABC):
     """
 
     kind = ""
+    takes_radio_mode = True  # False: start_group ignores ``mode``
 
     def __init__(self, base_iface: str):
         self.base = base_iface
@@ -97,7 +99,7 @@ class Supplicant(ABC):
         """Create the persistent group's network block; returns its handle."""
 
     @abstractmethod
-    def start_group(self, network: str, freq: int) -> None:
+    def start_group(self, network: str, freq: int, mode: RadioMode = BASIC) -> None:
         """Start the group (wpa_supplicant creates a ``p2p-<base>-N`` interface)."""
 
     @abstractmethod
@@ -189,8 +191,11 @@ class ControlSocket(Supplicant):
             raise
         return reply
 
-    def start_group(self, network: str, freq: int) -> None:
-        self._expect_ok(f"P2P_GROUP_ADD persistent={network} freq={freq}", "to start the Wi-Fi Direct group")
+    def start_group(self, network: str, freq: int, mode: RadioMode = BASIC) -> None:
+        # wpa_supplicant works out the secondary and centre channels itself.
+        wanted = ((mode.width >= 40, " ht40"), (mode.width >= 80, " vht"), (mode.ax, " he"))
+        flags = "".join(flag for on, flag in wanted if on)
+        self._expect_ok(f"P2P_GROUP_ADD persistent={network} freq={freq}{flags}", "to start the Wi-Fi Direct group")
 
     def remove_group(self, group_iface: str) -> bool:
         try:
@@ -317,6 +322,7 @@ def dbus_available() -> bool:
 
 class DBus(Supplicant):
     kind = "dbus"
+    takes_radio_mode = False  # GroupAdd has no width or Wi-Fi 6 options
 
     def call(self, call: Call, what: str) -> tuple:
         from jeepney import DBusAddress, new_method_call
@@ -346,7 +352,7 @@ class DBus(Supplicant):
         iface = self._iface_path(self.base)
         return self.call(add_persistent_group_call(iface, ssid, password, hidden), "the Wi-Fi Direct network")[0]
 
-    def start_group(self, network: str, freq: int) -> None:
+    def start_group(self, network: str, freq: int, mode: RadioMode = BASIC) -> None:
         self.call(group_add_call(self._iface_path(self.base), network, freq), "to start the Wi-Fi Direct group")
 
     def remove_group(self, group_iface: str) -> bool:
