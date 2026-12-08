@@ -58,10 +58,12 @@ def is_broadcasting(name: str) -> bool:
     return ("type AP" in info or "type P2P-GO" in info) and "\tssid " in info.replace("    ", "\t")
 
 
-def channel_width(name: str) -> Optional[int]:
-    """The width (MHz) of the channel ``name`` is on, None if the driver doesn't say."""
-    match = re.search(r"width: (\d+) MHz", shell.out(["iw", "dev", name, "info"]))
-    return int(match.group(1)) if match else None
+def current_channel(name: str) -> Tuple[Optional[int], Optional[int]]:
+    """The channel number ``name`` is on and its width (MHz); None for what the driver doesn't say."""
+    info = shell.out(["iw", "dev", name, "info"])
+    number = re.search(r"^\s*channel (\d+)", info, re.MULTILINE)
+    width = re.search(r"width: (\d+) MHz", info)
+    return int(number.group(1)) if number else None, int(width.group(1)) if width else None
 
 
 def wait_for_broadcast(name: str, timeout: float = 10.0) -> bool:

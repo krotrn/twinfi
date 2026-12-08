@@ -80,6 +80,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def require_wifis_channel(ctx: StartContext, ap: str, mode: RadioMode) -> None:
+    """Refuse a wide hotspot that left the WiFi's channel, if it was meant to share it.
+
+    wpa_supplicant and hostapd may swap the halves of a 40 MHz or wider channel
+    when a neighbour uses the other one.
+    """
+    if mode.width > 20 and ctx.sta_channel == ctx.channel:
+        number, _ = iface.current_channel(ap)
+        if number not in (None, ctx.channel.number):
+            raise SetupError(f"The hotspot was moved off the WiFi's channel, to {number}.")
+
+
 class Strategy(ABC):
     name: str = ""
     description: str = ""
@@ -98,9 +110,13 @@ class Strategy(ABC):
         """Best-effort teardown; must tolerate partially-gone resources."""
 
     def _base_state(self, ctx: StartContext, ap_iface: str, mode: RadioMode, wifi6: bool = False) -> HotspotState:
-        width = iface.channel_width(ap_iface)
+        number, width = iface.current_channel(ap_iface)
         speed = ([f"{width} MHz wide channel"] if width else []) + (["Wi-Fi 6"] if wifi6 else [])
         notes = [f"Speed: {', '.join(speed)}."] if speed else []
+        if number is not None and number != ctx.channel.number:
+            notes.insert(
+                0, f"The hotspot was moved from channel {ctx.channel.number} to {number} to avoid a neighbour."
+            )
         if ctx.speed_held_back(self.name):
             notes.append(
                 "Your card may support a faster hotspot, but that isn't tested on this setup yet. "
@@ -111,7 +127,7 @@ class Strategy(ABC):
             base_interface=ctx.base.name,
             ap_interface=ap_iface,
             ssid=ctx.ssid,
-            channel=ctx.channel.number,
+            channel=number or ctx.channel.number,
             band=ctx.channel.band,
             same_channel_required=ctx.capability.same_channel_required,
             # Only a hotspot that keeps WiFi up has a connection for the watcher to follow.
@@ -324,6 +340,7 @@ class P2pStrategy(Strategy):
             name = _wait_for_group(phy, before)
             if name is None:
                 raise SetupError(f"wpa_supplicant didn't start the Wi-Fi Direct group on channel {ctx.channel.number}.")
+            require_wifis_channel(ctx, name, mode)
             return name
 
         modes = ctx.radio_modes(self.name) if supplicant.takes_radio_mode else [radio.BASIC]
@@ -404,6 +421,7 @@ class _NmStrategy(Strategy):
             nm.up(timeout=30 if basic else 10)
             if not iface.wait_for_broadcast(ap, timeout=10 if basic else 5):
                 raise SetupError(f"NetworkManager reported success but {ap} is not broadcasting.")
+            require_wifis_channel(ctx, ap, mode)
 
         tx.on_rollback("deactivate NM connection", nm.down)
         mode, _ = radio.first_working(modes, activate, ctx.fast_until)

@@ -8,6 +8,7 @@
 #
 # More settings, given the same way as METHOD:
 #   BAND=a          use this band for the test (a: 5 GHz, bg: 2.4 GHz), then restore yours
+#   CHANNEL=149     use this channel if the hotspot has one of its own, then restore yours
 #   WIDTH=80        ask for the fastest settings, and fail unless the channel is this wide (MHz)
 #   IPERF=1         run an iperf3 server on the hotspot, to measure speed from a device
 #   TWINFI_REPO=dir test the twinfi in another checkout, e.g. to compare with main
@@ -52,6 +53,7 @@ exec > >(tee "$REPORT") 2>&1
 STARTED=0
 OLD_BAND=
 OLD_WIDTH=
+OLD_CHANNEL=
 IPERF_PID=
 cleanup() {
     if [[ -n $IPERF_PID ]]; then
@@ -70,6 +72,10 @@ cleanup() {
     if [[ -n $OLD_WIDTH ]]; then
         twinfi config --set "width=$OLD_WIDTH" || echo "COULD NOT RESTORE your width setting: $OLD_WIDTH"
         OLD_WIDTH=
+    fi
+    if [[ -n $OLD_CHANNEL ]]; then
+        twinfi config --set "channel=$OLD_CHANNEL" || echo "COULD NOT RESTORE your channel setting: $OLD_CHANNEL"
+        OLD_CHANNEL=
     fi
 }
 trap cleanup EXIT
@@ -117,6 +123,10 @@ if [[ -n ${BAND:-} ]]; then
     twinfi config --set "band=$BAND" || exit 1
 fi
 
+if [[ -n ${CHANNEL:-} ]]; then
+    OLD_CHANNEL=$(twinfi config --json | json 'd["settings"]["channel"]')
+    twinfi config --set "channel=$CHANNEL" || exit 1
+fi
 if [[ -n ${WIDTH:-} ]]; then
     OLD_WIDTH=$(twinfi config --json | json 'd["settings"].get("width")')
     twinfi config --set "width=$([[ $WIDTH == 20 ]] && echo 20 || echo wide)" || exit 1
@@ -152,7 +162,12 @@ method=$(json 'd["hotspot"]["method"]' <<<"$status")
 echo "-- WiFi link:"; iw dev "$base" link
 echo "-- AP interface:"; iw dev "$ap" info
 width=$(iw dev "$ap" info | sed -n 's/.*width: \([0-9]*\) MHz.*/\1/p')
-channel="method $method, channel $(json 'd["hotspot"]["channel"]' <<<"$status"), ${width:-unknown} MHz wide"
+reported=$(json 'd["hotspot"]["channel"]' <<<"$status")
+actual=$(iw dev "$ap" info | sed -n 's/^[[:space:]]*channel \([0-9]*\).*/\1/p')
+channel="method $method, channel ${actual:-unknown}, ${width:-unknown} MHz wide"
+if [[ -n $actual && $actual != "$reported" ]]; then
+    fail "twinfi reports channel $reported, but the hotspot is on $actual"
+fi
 if [[ -n ${WIDTH:-} && $width != "$WIDTH" ]]; then
     fail "$channel (expected $WIDTH MHz)"
 else
