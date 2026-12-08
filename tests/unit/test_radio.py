@@ -2,6 +2,7 @@
 
 import json
 import unittest
+import unittest.mock as mock
 
 from tests.support import fixture
 from twinfi_cli.hw import bands, capability
@@ -75,6 +76,28 @@ class ModesTests(unittest.TestCase):
     def test_unknown_card_gets_only_the_plain_mode(self):
         self.assertEqual(self.modes(149, cap=None), [radio.BASIC])
         self.assertEqual(self.modes(149, cap=BandCapability()), [radio.BASIC])
+
+
+class PolicyTests(unittest.TestCase):
+    def test_auto_is_fast_only_where_it_is_proven(self):
+        self.assertTrue(radio.go_fast("auto", "p2p", "iwlwifi"))
+        for method, driver in (("hostapd", "iwlwifi"), ("nmcli", "iwlwifi"), ("p2p", "mt7921e"), ("p2p", "")):
+            self.assertFalse(radio.go_fast("auto", method, driver), (method, driver))
+
+    def test_the_setting_wins(self):
+        self.assertTrue(radio.go_fast("wide", "hostapd", "rtw89"))
+        self.assertFalse(radio.go_fast("20", "p2p", "iwlwifi"))
+
+
+class FirstWorkingTests(unittest.TestCase):
+    def test_no_fast_attempts_after_the_deadline(self):
+        tried = []
+        fast = radio.RadioMode(ax=True)
+        with mock.patch("twinfi_cli.net.radio.time.monotonic", return_value=50):
+            mode, _ = radio.first_working([fast, radio.BASIC], tried.append, deadline=50)
+            self.assertEqual((mode, tried), (radio.BASIC, [radio.BASIC]))
+            mode, _ = radio.first_working([fast, radio.BASIC], tried.append, deadline=51)
+            self.assertEqual(mode, fast)
 
 
 if __name__ == "__main__":

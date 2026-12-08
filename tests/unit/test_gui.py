@@ -11,6 +11,7 @@ import unittest.mock as mock
 from pathlib import Path
 from types import SimpleNamespace
 
+from twinfi_cli.config import validate
 from twinfi_gui import backend, helpers
 
 GUI_DIR = Path(__file__).resolve().parents[2] / "twinfi_gui"
@@ -279,11 +280,22 @@ class BackendTests(unittest.TestCase):
         self.assertIn("channel=auto", argv)
         self.assertEqual(run.call_args.kwargs["input"], "secret123\n")
         with mock.patch.object(backend.subprocess, "run", return_value=completed()) as run:
-            self.b.save_config("Cafe", "", "a", "wlan1", hidden=True, method="p2p", channel="157")
+            self.b.save_config("Cafe", "", "a", "wlan1", hidden=True, method="p2p", channel="157", width="20")
         self.assertIsNone(run.call_args.kwargs["input"])
         self.assertIn("hidden=yes", run.call_args[0][0])
         self.assertIn("method=p2p", run.call_args[0][0])
         self.assertIn("channel=157", run.call_args[0][0])
+        self.assertIn("width=20", run.call_args[0][0])
+
+    def test_speed_choices_match_the_cli(self):
+        self.assertEqual([value for value, _, _ in helpers.WIDTHS], list(validate.WIDTHS))
+
+    def test_start_waits_longer_than_other_actions(self):
+        with mock.patch.object(backend.subprocess, "run", return_value=completed()) as run:
+            self.b.start()
+            self.assertEqual(run.call_args.kwargs["timeout"], 180)
+            self.b.stop()
+            self.assertEqual(run.call_args.kwargs["timeout"], 120)
 
     def test_pkexec_failures(self):
         cases = [

@@ -16,6 +16,7 @@ from tests.support import FakeBus, FakeWpaSupplicant
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import strategies, wpa
+from twinfi_cli.services import hotspot
 
 PHONE = "aa:bb:cc:dd:ee:ff"
 
@@ -159,6 +160,24 @@ class WideChannelTests(FakeWorldTestCase):
 
     link = {"ssid": "Home", "freq": 5745}
 
+    def setUp(self):
+        super().setUp()
+        self.twinfi("config", "--set", "width=wide")
+
+    def test_width_20_turns_it_off(self):
+        self.twinfi("config", "--set", "width=20")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertNotIn("ht_capab", self.world["hostapd_conf"])
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["width"], "20")
+        self.twinfi("stop")
+
+    def test_restart_after_trouble_uses_20mhz_and_says_so(self):
+        state = hotspot.start(hotspot.StartOptions(basic_radio=True)).state
+        self.assertNotIn("ht_capab", self.world["hostapd_conf"])
+        self.assertTrue(any("connection dropped" in n for n in state.notes))
+        self.assertFalse(state.fast)
+        self.twinfi("stop")
+
     def test_80mhz_wifi6(self):
         code, out, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
@@ -288,7 +307,7 @@ class WifiDirectTests(WifiDirectWorld):
         st = self.state()
         self.assertEqual((st.method, st.ap_interface, st.channel, st.band), ("p2p", "p2p-wlo1-0", 6, "bg"))
         self.assertFalse(st.same_channel_required)  # the watcher must not chase the WiFi's channel
-        self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437 he", self.wpa.commands)
+        self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437", self.wpa.commands)
         self.assertIn("SET_NETWORK 0 mode 3", self.wpa.commands)
         self.assertEqual(len(self.world["iptables"]), 6)
         password = self.twinfi_json("config", "--json", "--show-password")["password"]
@@ -315,7 +334,19 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertEqual(self.world["iptables"], [])
         self.assertIsNone(self.state())
 
+    def test_intel_card_gets_80mhz_by_default(self):
+        device = paths.SYSFS_NET / "wlo1" / "device"
+        device.mkdir()
+        (device / "driver").symlink_to("/sys/bus/pci/drivers/iwlwifi")
+        self.twinfi("config", "--set", "band=a")
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(any(c.endswith(" ht40 vht he") for c in self.wpa.commands))
+        self.assertTrue(self.state().fast)
+        self.twinfi("stop")
+
     def test_wpa_supplicant_without_wifi6_gets_a_plain_group(self):
+        self.twinfi("config", "--set", "width=wide")
         answer = self.answer
         self.wpa.handler = lambda c: "FAIL\n" if c.startswith("P2P_GROUP_ADD") and c.endswith(" he") else answer(c)
         code, _, err = self.twinfi("start")
@@ -412,7 +443,7 @@ class ChoicesTests(WifiDirectWorld):
         self.assertEqual(code, 0, err)
         st = self.state()
         self.assertEqual((st.method, st.channel, st.band), ("p2p", 157, "a"))
-        self.assertIn("P2P_GROUP_ADD persistent=0 freq=5785 ht40 vht he", self.wpa.commands)
+        self.assertIn("P2P_GROUP_ADD persistent=0 freq=5785", self.wpa.commands)
         self.assertIn("Method p2p: chosen in your settings.", out)
         self.assertIn("Channel 157 (5 GHz): your channel setting.", out)
         self.assertIn("they share its speed", out)

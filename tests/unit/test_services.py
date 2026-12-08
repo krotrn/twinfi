@@ -2,6 +2,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock as mock
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.support import FakeShell, as_root, isolate_paths
@@ -231,6 +232,57 @@ class DecideTests(unittest.TestCase):
     def test_offline_start_never_cycles(self):
         st = make_state(sta_ssid_at_start=None)
         self.assertIsNone(watch.decide(st, self.obs(ch=None), 1000, watch.Memory()))
+
+
+class SpeedTrialTests(unittest.TestCase):
+    """Trouble soon after a fast start is blamed on the speed settings."""
+
+    def obs(self, alive=True, ch=6, age=30.0):
+        return watch.Observation(True, alive, Channel(ch, "bg") if ch else None, age)
+
+    def test_blamed_only_when_fast_new_and_broken(self):
+        fast = make_state(fast=True, sta_ssid_at_start="Home")
+        self.assertTrue(watch.blames_speed(fast, self.obs(alive=False)))
+        self.assertTrue(watch.blames_speed(fast, self.obs(ch=None)))
+        self.assertFalse(watch.blames_speed(fast, self.obs(ch=11)))  # the router changed channel
+        self.assertFalse(watch.blames_speed(fast, self.obs(alive=False, age=watch.TRIAL_SECONDS)))
+        self.assertFalse(watch.blames_speed(make_state(), self.obs(alive=False)))
+        self.assertFalse(watch.blames_speed(None, self.obs(alive=False)))
+
+    def test_wifi_direct_notices_lost_wifi_only_during_the_trial(self):
+        st = make_state(fast=True, same_channel_required=False, sta_ssid_at_start="Home")
+        mem = watch.Memory()
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 100, mem))
+        self.assertIn("lost", watch.decide(st, self.obs(ch=None), 100 + watch.STA_LOST_GRACE, mem))
+        mem = watch.Memory()
+        for now in (100, 1000):
+            self.assertIsNone(watch.decide(st, self.obs(ch=None, age=watch.TRIAL_SECONDS), now, mem))
+        self.assertIsNone(watch.decide(st, self.obs(ch=11), 100, watch.Memory()))  # nothing to follow
+
+    def test_age(self):
+        now = datetime.now(timezone.utc)
+        self.assertAlmostEqual(watch.age(make_state(started_at=(now - timedelta(seconds=60)).isoformat())), 60, delta=5)
+        self.assertEqual(watch.age(make_state(started_at="")), float("inf"))
+
+    def restart_options(self, first):
+        """The options of the restart after ``first`` was observed on a fast hotspot."""
+        states = iter([make_state(fast=True), None])
+        with (
+            mock.patch("sys.stdout"),
+            mock.patch("sys.stderr"),
+            mock.patch.object(watch.hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(watch.hotspot, "stop"),
+            mock.patch.object(watch.state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=[first, watch.Observation(False, False, None)]),
+        ):
+            watch.Watcher(hotspot.StartOptions(), poll=0.001).run()
+        return start.call_args_list[1][0][0]
+
+    def test_restarts_at_20mhz_after_early_trouble(self):
+        self.assertTrue(self.restart_options(self.obs(alive=False)).basic_radio)
+
+    def test_restarts_fast_after_late_trouble(self):
+        self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
 
 
 class WatcherTests(unittest.TestCase):
