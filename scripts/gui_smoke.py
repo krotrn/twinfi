@@ -423,7 +423,8 @@ def check_tray(app: Adw.Application) -> None:
     submenus = {props.get("label"): sub for _, props, sub in children if sub}
     profiles = {props["label"]: props.get("toggle-state") for _, props, _ in submenus["Profile"]}
     assert profiles == {"default": 1, "travel": 0}, profiles
-    assert len(submenus["Band"]) == 2, submenus
+    bands = {props["label"]: props.get("toggle-state") for _, props, _ in submenus["Band"]}
+    assert bands == {"Automatic": 0, "2.4 GHz": 0, "5 GHz": 1}, bands
     click(labels["Settings…"])
     assert win.stack.get_visible_child_name() == "settings"
     click(labels["Stop Hotspot"])
