@@ -233,7 +233,7 @@ records which one it used, so `stop` cleans up the same way.
 | ---- | ---------------------- | ------------------------------------------------------------ |
 | Find the device | socket `p2p-dev-wlo1` | `GetInterface("wlo1")` on `/fi/w1/wpa_supplicant1` |
 | Add the network | `ADD_NETWORK`, then `SET_NETWORK <id> <key> <value>` per setting | `AddPersistentGroup({ssid, psk, …})` returns an object path |
-| Start the group | `P2P_GROUP_ADD persistent=<id> freq=<MHz>` | `GroupAdd({persistent_group_object, frequency})` |
+| Start the group | `P2P_GROUP_ADD persistent=<id> freq=<MHz> [ht40] [vht] [he]` | `GroupAdd({persistent_group_object, frequency})` |
 | Stop the group | `P2P_GROUP_REMOVE p2p-wlo1-0` | `Disconnect()` on the group interface's own object |
 | Find wpa_supplicant's copy | `LIST_NETWORKS`, then `GET_NETWORK <id> ssid` | `Properties.Get` of `PersistentGroups`, then of each group's `Properties` |
 | Forget the network(s) | `REMOVE_NETWORK <id>` | `RemovePersistentGroup(path)` |

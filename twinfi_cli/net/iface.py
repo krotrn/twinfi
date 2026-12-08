@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
-from typing import Tuple
+from typing import Optional, Tuple
 
 from ..core import paths, shell
 
@@ -55,6 +56,12 @@ def is_broadcasting(name: str) -> bool:
     """
     info = shell.out(["iw", "dev", name, "info"])
     return ("type AP" in info or "type P2P-GO" in info) and "\tssid " in info.replace("    ", "\t")
+
+
+def channel_width(name: str) -> Optional[int]:
+    """The width (MHz) of the channel ``name`` is on, None if the driver doesn't say."""
+    match = re.search(r"width: (\d+) MHz", shell.out(["iw", "dev", name, "info"]))
+    return int(match.group(1)) if match else None
 
 
 def wait_for_broadcast(name: str, timeout: float = 10.0) -> bool:

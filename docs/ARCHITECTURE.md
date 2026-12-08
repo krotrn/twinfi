@@ -85,6 +85,17 @@ neither works, the original channel explanation is raised with their reasons
 appended. A `p2p` hotspot records `same_channel_required=False`, so the
 watcher doesn't chase the WiFi's channel.
 
+### Channel width and Wi-Fi 6
+
+`hw/bands.py` reads what each band offers in AP mode, and `net/radio.py` turns
+that into a short list of `RadioMode`s, best first: Wi-Fi 6 on the widest
+channel, the same without Wi-Fi 6, then plain 20 MHz. A 40 or 80 MHz channel
+is used only if the card may start a network on every part of it. Drivers
+don't always accept what they advertise, so the strategies try the modes in
+order (`radio.first_working`) inside their transaction. hostapd may swap the
+halves of a wide channel to match a neighbour; that attempt is refused,
+because the hotspot has to stay on the WiFi's channel.
+
 ### Settings, decisions and notes
 
 Whatever twinfi decides on its own, the user can set instead, and whatever it

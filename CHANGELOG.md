@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Faster hotspots: twinfi now uses 80 MHz channels (40 MHz where 80 doesn't
+  fit) on 5 GHz, the short guard interval, and Wi-Fi 6 when the card supports
+  them for a hotspot. Before, every hotspot ran on a 20 MHz channel. If the
+  driver or hostapd refuses, twinfi steps down, in the end to the settings it
+  used before. 2.4 GHz stays at 20 MHz, because wider channels there collide
+  with the neighbours. Wi-Fi Direct over D-Bus (Fedora, openSUSE, Alpine,
+  Void) also stays at 20 MHz: wpa_supplicant has no option for it there.
+- `twinfi status` says how wide the hotspot's channel is, and in hostapd mode
+  whether it uses Wi-Fi 6. `status --json` has `hotspot.width`, and
+  `detect --json` has `capability.bands`.
+
 ## [0.13.4] - 2026-11-08
 
 ### Fixed
