@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-08
+
 ### Added
 
 - Faster hotspots: twinfi can now use 80 MHz channels (40 MHz where 80
