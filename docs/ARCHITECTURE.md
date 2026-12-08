@@ -92,9 +92,10 @@ that into a short list of `RadioMode`s, best first: Wi-Fi 6 on the widest
 channel, the same without Wi-Fi 6, then plain 20 MHz. A 40 or 80 MHz channel
 is used only if the card may start a network on every part of it. Drivers
 don't always accept what they advertise, so the strategies try the modes in
-order (`radio.first_working`) inside their transaction. hostapd may swap the
-halves of a wide channel to match a neighbour; that attempt is refused,
-because the hotspot has to stay on the WiFi's channel.
+order (`radio.first_working`) inside their transaction. hostapd and
+wpa_supplicant may swap the halves of a wide channel to match a neighbour. If
+the hotspot has to stay on the WiFi's channel, that attempt is refused;
+otherwise the state records the channel it ended up on.
 
 With `width=auto` only the (method, driver) pairs in `radio.PROVEN` get more
 than plain 20 MHz; add a pair once it has passed `scripts/hardware_check.sh`.
