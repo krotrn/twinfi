@@ -54,6 +54,14 @@ class ValidateTests(unittest.TestCase):
         self.assertIsNone(validate.mac_list(" , "))
         self.assertFalse(validate.profile_value("hidden", "none"))
 
+    def test_band_auto_is_the_default_but_a_saved_band_stays(self):
+        self.assertEqual(model.normalize({})["band"], "auto")
+        self.assertEqual(model.normalize({"band": "bg"})["band"], "bg")
+        self.assertEqual(model.normalize({"profiles": {"default": {"band": "a"}}})["band"], "a")
+        self.assertEqual(model.normalize({"band": "junk"})["band"], "auto")  # hand-edited
+        for value in ("auto", "AUTO", ""):
+            self.assertEqual(validate.profile_value("band", value), "auto")
+
     def test_width(self):
         for value, expected in (("auto", "auto"), ("WIDE", "wide"), ("20", "20"), ("none", "auto")):
             self.assertEqual(validate.profile_value("width", value), expected)

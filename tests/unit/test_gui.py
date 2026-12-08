@@ -201,6 +201,18 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helpers.band_change({"channel": "6"}, "bg"), {"band": "bg"})
         self.assertEqual(helpers.band_change({}, "a"), {"band": "a"})
 
+    def test_automatic_band(self):
+        self.assertEqual([b[0] for b in helpers.BANDS], ["auto", "bg", "a"])
+        self.assertEqual([helpers.band_label(b) for b in ("auto", "bg", "a")], ["Automatic", "2.4 GHz", "5 GHz"])
+        # A fixed channel would decide the band, so choosing "automatic" drops it.
+        self.assertEqual(helpers.band_change({"channel": "6"}, "auto"), {"band": "auto", "channel": "auto"})
+        options = [value for value, _ in helpers.channel_options("auto")]
+        self.assertTrue({"auto", "6", "149"} <= set(options))
+        config = {"profiles": ["default"], "band": "auto"}
+        menu = self.menu(helpers.tray_state({"config": config})[3])
+        self.assertTrue(menu["band:auto"].checked)
+        self.assertFalse(menu["band:a"].checked or menu["band:bg"].checked)
+
     def test_login_entry(self):
         path = helpers.login_entry_path({"XDG_CONFIG_HOME": "/cfg"})
         self.assertEqual(path, Path("/cfg/autostart/com.github.twinfi.Gtk.desktop"))
