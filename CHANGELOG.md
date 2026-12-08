@@ -12,8 +12,9 @@ All notable changes to this project are documented here. The format follows
   doesn't fit) on 5 GHz, the short guard interval, and Wi-Fi 6 when the card
   supports them for a hotspot. Before, every hotspot ran on a 20 MHz channel.
   On an Intel laptop, downloads to a phone went from 86 to 414 Mbit/s. The
-  wide channels need 5 GHz: `sudo twinfi config --set band=a`. It's on by default for Wi-Fi Direct on Intel cards, where it has been
-  tested. On other setups, turn it on with
+  wide channels need 5 GHz: `sudo twinfi config --set band=a`. They're on by
+  default for Wi-Fi Direct on Intel cards, where this has been tested. On other
+  setups, turn them on with
   `sudo twinfi config --set width=wide`, and please report how it goes. If the
   driver or hostapd refuses, twinfi steps down, in the end to the settings it
   used before. 2.4 GHz stays at 20 MHz, because wider channels there collide
