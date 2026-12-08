@@ -6,6 +6,7 @@ import unittest
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import dnsmasq, hostapd, nm, subnet
 from twinfi_cli.net.channels import Channel
+from twinfi_cli.net.radio import RadioMode
 
 
 def conf(**kw):
@@ -38,6 +39,43 @@ class HostapdTests(unittest.TestCase):
         self.assertIn("hw_mode=a\n", text)
         self.assertIn("ieee80211ac=1\n", text)
         self.assertNotIn("country_code", text)
+
+    def test_plain_mode_asks_for_nothing_extra(self):
+        text = hostapd.render(conf(channel=Channel(149, "a")))
+        for option in ("ht_capab", "vht_capab", "oper_chwidth", "ieee80211ax"):
+            self.assertNotIn(option, text)
+
+    def test_80mhz_wifi6(self):
+        mode = RadioMode(width=80, secondary=-1, center=155, short_gi=(20, 40, 80), ax=True)
+        lines = hostapd.render(conf(channel=Channel(153, "a"), mode=mode)).splitlines()
+        for line in (
+            "channel=153",
+            "ht_capab=[HT40-][SHORT-GI-20][SHORT-GI-40]",
+            "ieee80211ac=1",
+            "vht_capab=[SHORT-GI-80]",
+            "vht_oper_chwidth=1",
+            "vht_oper_centr_freq_seg0_idx=155",
+            "ieee80211ax=1",
+            "he_oper_chwidth=1",
+            "he_oper_centr_freq_seg0_idx=155",
+        ):
+            self.assertIn(line, lines)
+
+    def test_40mhz_leaves_the_80mhz_options_out(self):
+        text = hostapd.render(conf(channel=Channel(149, "a"), mode=RadioMode(width=40, secondary=1)))
+        self.assertIn("ht_capab=[HT40+]\n", text)
+        self.assertNotIn("oper_chwidth", text)
+
+    def test_wifi6_on_24ghz(self):
+        text = hostapd.render(conf(mode=RadioMode(short_gi=(20,), ax=True)))
+        self.assertIn("ht_capab=[SHORT-GI-20]\n", text)
+        self.assertIn("ieee80211ax=1\n", text)
+        self.assertNotIn("HT40", text)
+        self.assertNotIn("ieee80211ac", text)
+
+    def test_parse_channel(self):
+        self.assertEqual(hostapd.parse_channel("state=ENABLED\nchannel=149\nsecondary_channel=1\n"), 149)
+        self.assertIsNone(hostapd.parse_channel("state=ENABLED\n"))
 
     def test_open_broadcast_by_default(self):
         text = hostapd.render(conf())
@@ -100,6 +138,11 @@ class KeyfileTests(unittest.TestCase):
         text = nm.render_keyfile(interface="wlo1", ssid="a", password="12345678", channel=Channel(1, "bg"))
         self.assertNotIn("cloned-mac-address", text)
         self.assertNotIn("hidden=", text)
+
+    def test_render_channel_width(self):
+        base = dict(interface="wlo1", ssid="a", password="12345678", channel=Channel(149, "a"))
+        self.assertIn("channel=149\nchannel-width=80\n", nm.render_keyfile(**base, width=80))
+        self.assertNotIn("channel-width", nm.render_keyfile(**base))
 
     def test_render_hidden(self):
         text = nm.render_keyfile(interface="wlo1", ssid="a", password="12345678", channel=Channel(1, "bg"), hidden=True)
