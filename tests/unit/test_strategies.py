@@ -7,7 +7,7 @@ from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import strategies
+from twinfi_cli.net import strategies, wpa
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.transaction import Transaction
 
@@ -367,6 +367,7 @@ class NmStrategyTests(unittest.TestCase):
                     strategies.NmVirtualStrategy().start(ctx(), tx)
 
 
+@unittest.skipUnless(wpa.jeepney_installed(), "needs the jeepney D-Bus library")
 class WifiDirectOverDBusWidthTests(unittest.TestCase):
     def test_tried_once_because_the_bus_has_no_width_option(self):
         isolate_paths(self)
