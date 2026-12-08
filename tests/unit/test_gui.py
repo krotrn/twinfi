@@ -207,7 +207,7 @@ class HelperTests(unittest.TestCase):
         # A fixed channel would decide the band, so choosing "automatic" drops it.
         self.assertEqual(helpers.band_change({"channel": "6"}, "auto"), {"band": "auto", "channel": "auto"})
         options = [value for value, _ in helpers.channel_options("auto")]
-        self.assertTrue({"auto", "6", "149"} <= set(options))
+        self.assertLessEqual({"auto", "6", "149"}, set(options))
         config = {"profiles": ["default"], "band": "auto"}
         menu = self.menu(helpers.tray_state({"config": config})[3])
         self.assertTrue(menu["band:auto"].checked)
