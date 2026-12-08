@@ -433,6 +433,82 @@ class NoWifiDirectCardTests(FakeWorldTestCase):
         self.assertIn("channel 128, where this card can't host", data["verdict"]["warnings"][0])
 
 
+class AutoBandTests(WifiDirectWorld):
+    """The default band: 5 GHz when the hotspot has its own channel and the card may host there."""
+
+    def connect(self, freq):
+        ifaces = self.world["ifaces"]
+        ifaces["wlo1"]["link"] = {"ssid": "Home", "freq": freq}
+        self.update_world(ifaces=ifaces)
+
+    def groups(self):
+        return [c for c in self.wpa.commands if c.startswith("P2P_GROUP_ADD")]
+
+    def test_own_channel_is_on_5ghz(self):
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().method, self.state().band), ("p2p", "a"))
+        self.assertIn("Devices without 5 GHz can't see it", out)
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["band"], "auto")
+        self.twinfi("stop")
+
+    def test_24ghz_when_5ghz_fails(self):
+        answer = self.wpa.handler
+        self.wpa.handler = lambda c: "FAIL\n" if c.startswith("P2P_GROUP_ADD") and "freq=5" in c else answer(c)
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().channel, self.state().band), (6, "bg"))
+        self.assertIn("didn't start on 5 GHz", " ".join(self.state().notes))
+        self.assertNotIn("Devices without 5 GHz", out)
+        self.assertEqual(len(self.world["iptables"]), 6)  # the failed attempt left nothing behind
+        self.twinfi("stop")
+
+    def test_a_chosen_band_or_channel_is_not_swapped_for_another(self):
+        self.refuse = {"P2P_GROUP_ADD"}
+        for setting in ("band=a", "channel=149"):
+            self.wpa.commands.clear()
+            self.twinfi("config", "--set", "band=auto", "--set", "channel=auto")
+            self.twinfi("config", "--set", setting)
+            self.assertEqual(self.twinfi("start")[0], 1)
+            self.assertTrue(self.groups())
+            self.assertFalse([c for c in self.groups() if "freq=2" in c], setting)
+
+    def test_failing_on_both_bands_explains_and_cleans_up(self):
+        self.refuse = {"P2P_GROUP_ADD"}
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 1)
+        self.assertIn("p2p: wpa_supplicant refused", err)
+        self.assertTrue([c for c in self.groups() if "freq=2" in c])
+        self.assertEqual(self.world["iptables"], [])
+        self.assertIsNone(self.state())
+
+    def test_sharing_the_wifis_channel_is_not_a_compromise(self):
+        self.connect(2437)
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().method, self.state().channel), ("hostapd", 6))
+        self.assertNotIn("Your band setting", out)
+        self.twinfi("stop")
+
+    def test_wifi_direct_stays_on_the_wifis_channel_on_either_band(self):
+        self.twinfi("config", "--set", "method=p2p")
+        for freq, number in ((2437, 6), (5745, 149)):
+            self.connect(freq)
+            code, out, err = self.twinfi("start")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.state().channel, number)
+            self.assertIn("so the radio doesn't have to switch", out)
+            self.twinfi("stop")
+
+    def test_hotspot_only_mode_takes_5ghz_whatever_the_wifi_used(self):
+        self.connect(2437)
+        self.twinfi("config", "--set", "method=nmcli-single")
+        code, _, err = self.twinfi("start", "--allow-disconnect")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().band, "a")
+        self.twinfi("stop")
+
+
 class ChoicesTests(WifiDirectWorld):
     """The user's band, channel and method settings, and the notes that explain what was done."""
 

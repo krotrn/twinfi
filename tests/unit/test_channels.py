@@ -111,6 +111,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(channels.plan(None, False, "a", "36", allowed=allowed).channel.band, "bg")
         self.assertIsNone(channels.allowed_channels([]))
 
+    def test_auto_band_prefers_5ghz_where_the_card_may_host(self):
+        allowed = channels.allowed_channels([2412, 2437, 2462, 5745, 5765])
+        plan = channels.plan(None, True, "auto", "auto", [(1, 10), (149, 60)], allowed)
+        self.assertEqual(plan.channel, Channel(153, "a"))
+        self.assertIn("Devices without 5 GHz can't see it", plan.notes[0])
+        self.assertIn("set band to bg", plan.notes[0])
+
+    def test_auto_band_uses_24ghz_quietly_otherwise(self):
+        only_24 = channels.allowed_channels([2412, 2437, 2462])
+        radar_only = channels.allowed_channels([2412, 2437, 2462, 5500])
+        for allowed in (only_24, radar_only, None):  # None: the card's channels are unknown
+            plan = channels.plan(None, True, "auto", "auto", (), allowed)
+            self.assertEqual((plan.channel, plan.notes), (Channel(6, "bg"), ()))
+
+    def test_auto_band_follows_a_fixed_channel(self):
+        allowed = channels.allowed_channels([2412, 2437, 2462, 5745, 5765])
+        for number, band in (("11", "bg"), ("149", "a")):
+            plan = channels.plan(None, True, "auto", number, (), allowed)
+            self.assertEqual((plan.channel, plan.notes), (Channel(int(number), band), ()))
+
     def test_parse_nmcli_scan(self):
         self.assertEqual(list(channels.parse_nmcli_scan("1:80\n6:\nfoo:1\n11:30")), [(1, 80), (6, 40), (11, 30)])
 
