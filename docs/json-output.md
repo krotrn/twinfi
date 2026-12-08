@@ -54,7 +54,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "active_profile": "default",
     "profiles": ["default", "travel"],
     "ssid": "MyHotspot",
-    "band": "bg",
+    "band": "auto",
     "channel": "auto",
     "width": "auto",
     "method": "auto",
@@ -71,7 +71,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `channel`, `width` and `method` may be `auto`. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width` and `method` may be `auto`. |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.
@@ -130,7 +130,7 @@ The active profile's settings.
 {
   "active_profile": "default",
   "profiles": ["default", "travel"],
-  "settings": {"ssid": "MyHotspot", "band": "bg", "channel": "auto", "method": "auto", "interface": null},
+  "settings": {"ssid": "MyHotspot", "band": "auto", "channel": "auto", "method": "auto", "interface": null},
   "password": "kd7Ws3qPzT9mXbR2"
 }
 ```

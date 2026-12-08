@@ -111,6 +111,11 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(channels.plan(None, False, "a", "36", allowed=allowed).channel.band, "bg")
         self.assertIsNone(channels.allowed_channels([]))
 
+    def test_empty_band_is_not_called_a_missing_scan(self):
+        plan = channels.plan(None, False, "a", "auto", [(1, 80), (6, 30)])
+        self.assertEqual((plan.channel, plan.reason), (Channel(36, "a"), "no network nearby uses it"))
+        self.assertIn("no scan", channels.plan(None, False, "a", "auto").reason)
+
     def test_auto_band_prefers_5ghz_where_the_card_may_host(self):
         allowed = channels.allowed_channels([2412, 2437, 2462, 5745, 5765])
         plan = channels.plan(None, True, "auto", "auto", [(1, 10), (149, 60)], allowed)

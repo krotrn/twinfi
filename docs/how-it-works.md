@@ -144,7 +144,9 @@ the app's Settings:
 
 - **Method**: automatic, or force one (for example Wi-Fi Direct, so the
   hotspot always uses your band and channel).
-- **Band and channel**: `auto` picks the least crowded channel; a number
+- **Band and channel**: for the band, `auto` picks 5 GHz when the hotspot has
+  its own channel and the card may host there, and goes back to 2.4 GHz if that
+  doesn't start. For the channel, `auto` picks the least crowded one; a number
   picks that channel.
 - **Width** (*Speed* in the app): `auto` uses faster settings where they have
   been tested, `wide` always tries them, and `20` never does. Choose `20` if
@@ -167,12 +169,13 @@ The same notes go to `/var/log/twinfi.log`.
 ## Things that still have limits
 
 - **Speed in Wi-Fi Direct mode** is shared between the hotspot and your WiFi.
-- **The Wi-Fi Direct hotspot is usually on 2.4 GHz**, because many cards
-  (Intel included) aren't allowed to start a network on most 5 GHz channels.
+- **5 GHz isn't always possible**: many cards (Intel included) aren't allowed
+  to start a network on most 5 GHz channels, and some on none.
 - **Devices that only have 2.4 GHz** (older phones, smart TVs, printers, smart
   plugs) can't see a hotspot on 5 GHz. With the normal hotspot, the band is
   whatever your WiFi uses; twinfi tells you when that differs from your `band`
-  setting, and `method=p2p` keeps the hotspot on your band.
+  setting, and `method=p2p` keeps the hotspot on your band. Set `band=bg` for
+  these devices.
 - **Letting only your own devices join, and blocking devices**, need the
   normal hotspot with hostapd installed. They aren't available in Wi-Fi Direct
   mode, and twinfi won't start a hotspot that would ignore your allowlist.

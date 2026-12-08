@@ -186,7 +186,7 @@ Settings:
 | Setting | Values | Meaning |
 | ------- | ------ | ------- |
 | `ssid`, `password` | | The network's name and password |
-| `band` | `bg` (2.4 GHz), `a` (5 GHz) | Used whenever the hotspot has a channel of its own |
+| `band` | `auto` (default), `bg` (2.4 GHz), `a` (5 GHz) | Used whenever the hotspot has a channel of its own. `auto` picks 5 GHz if the card may host there, else 2.4 GHz. Choose `bg` for devices without 5 GHz |
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
 | `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |

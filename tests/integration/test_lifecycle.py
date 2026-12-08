@@ -299,6 +299,7 @@ class WifiDirectTests(WifiDirectWorld):
     """Real case: Intel card on a campus network's DFS channel 128; the hotspot gets a channel of its own."""
 
     def test_hotspot_runs_on_its_own_channel(self):
+        self.twinfi("config", "--set", "band=bg")
         code, out, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
         self.assertIn("p2p: hostapd and nmcli were skipped (the WiFi connection's channel can't host", out)
@@ -359,7 +360,7 @@ class WifiDirectTests(WifiDirectWorld):
         self.twinfi("stop")
 
     def test_wpa_supplicant_without_wifi6_gets_a_plain_group(self):
-        self.twinfi("config", "--set", "width=wide")
+        self.twinfi("config", "--set", "width=wide", "--set", "band=bg")
         answer = self.answer
         self.wpa.handler = lambda c: "FAIL\n" if c.startswith("P2P_GROUP_ADD") and c.endswith(" he") else answer(c)
         code, _, err = self.twinfi("start")
@@ -606,6 +607,7 @@ class WifiDirectOverDBusTests(FakeWorldTestCase):
         return self.bus.default(path, member, body)
 
     def test_hotspot_runs_on_its_own_channel(self):
+        self.twinfi("config", "--set", "band=bg")
         code, _, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
         st = self.state()
@@ -639,6 +641,7 @@ class NoIrChannelTests(FakeWorldTestCase):
         self.assertEqual(data["verdict"]["level"], "warn")
 
     def test_allow_disconnect_hosts_on_an_allowed_channel(self):
+        self.twinfi("config", "--set", "band=bg")
         code, _, err = self.twinfi("start", "--allow-disconnect")
         self.assertEqual(code, 0, err)
         st = self.state()
@@ -651,6 +654,7 @@ class OfflineTests(FakeWorldTestCase):
     link = None
 
     def test_picks_least_congested_channel(self):
+        self.twinfi("config", "--set", "band=bg")
         self.assertEqual(self.twinfi("start")[0], 0)
         self.assertEqual(self.state().channel, 6)  # fake scan: ch1=80, ch6=30, ch11=75
         self.twinfi("stop")

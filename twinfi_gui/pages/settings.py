@@ -132,7 +132,7 @@ class SettingsPage:
 
     def _band(self) -> str:
         index = self.band.get_selected()
-        return BANDS[index][0] if index < len(BANDS) else "bg"
+        return BANDS[index][0] if index < len(BANDS) else "auto"
 
     def _fill_channels(self) -> None:
         """The channel list depends on the band; keep the choice when it still exists."""
@@ -163,7 +163,7 @@ class SettingsPage:
         self._updating = True
         try:
             self._sync("ssid", self.ssid.get_text(), config.get("ssid") or "", self.ssid.set_text)
-            band_index = 1 if config.get("band") == "a" else 0
+            band_index = index_of(BANDS, config.get("band") or "bg")
             self._sync("band", self.band.get_selected(), band_index, self.band.set_selected)
             channel_index = index_of(self._channels, config.get("channel") or "auto")
             self._sync("channel", self.channel.get_selected(), channel_index, self.channel.set_selected)
