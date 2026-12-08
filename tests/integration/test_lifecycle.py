@@ -265,6 +265,7 @@ class WifiDirectWorld(FakeWorldTestCase):
         super().setUp()
         self.refuse = set()
         self.ssid = None
+        self.wide_channel = None  # what "iw dev info" says about a wide group's channel
         self.no_group = False  # accept P2P_GROUP_ADD but never create the interface
         self.wpa = FakeWpaSupplicant(paths.WPA_CTRL_DIR / "p2p-dev-wlo1", self.answer).install(self)
 
@@ -280,6 +281,7 @@ class WifiDirectWorld(FakeWorldTestCase):
             data = self.world
             data["ifaces"]["p2p-wlo1-0"] = {"type": "P2P-GO", "addr": "e4:00:00:00:00:02", "link": None}
             data["ifaces"]["p2p-wlo1-0"]["ssid"] = self.ssid
+            data["ifaces"]["p2p-wlo1-0"]["channel"] = self.wide_channel if "ht40" in args else None
             (self.root / "world.json").write_text(json.dumps(data))
             sysfs.mkdir(parents=True, exist_ok=True)
             (sysfs / "operstate").write_text("up\n")
@@ -343,6 +345,17 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertEqual(code, 0, err)
         self.assertTrue(any(c.endswith(" ht40 vht he") for c in self.wpa.commands))
         self.assertTrue(self.state().fast)
+        self.twinfi("stop")
+
+    def test_reports_the_channel_wpa_supplicant_moved_it_to(self):
+        # Real case: asked for 153, and a strong neighbour on 149 made it swap the two.
+        self.wide_channel = "channel 149 (5745 MHz), width: 80 MHz, center1: 5775 MHz"
+        self.twinfi("config", "--set", "band=a", "--set", "channel=153", "--set", "width=wide")
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().channel, self.state().width), (149, 80))
+        self.assertIn("channel 149, 5 GHz", out)
+        self.assertIn("moved from channel 153 to 149", out)
         self.twinfi("stop")
 
     def test_wpa_supplicant_without_wifi6_gets_a_plain_group(self):
@@ -456,6 +469,17 @@ class ChoicesTests(WifiDirectWorld):
         self.assertEqual(self.state().channel, 6)
         self.assertIn("the same as your WiFi's, so the radio doesn't have to switch", out)
         self.assertNotIn("share its speed", out)
+        self.twinfi("stop")
+
+    def test_wide_group_that_leaves_the_wifis_channel_is_refused(self):
+        data = self.world
+        data["ifaces"]["wlo1"]["link"] = {"ssid": "Home", "freq": 5765}
+        self.update_world(ifaces=data["ifaces"])
+        self.wide_channel = "channel 149 (5745 MHz), width: 80 MHz, center1: 5775 MHz"
+        self.twinfi("config", "--set", "band=a", "--set", "method=p2p", "--set", "width=wide")
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().channel, self.state().fast), (153, False))
         self.twinfi("stop")
 
     def test_channel_setting_while_sharing_the_wifis_channel_is_explained(self):
