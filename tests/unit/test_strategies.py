@@ -217,6 +217,17 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
 
+    def test_failed_sharing_removes_the_leases(self):
+        ap_mode_shell(self)
+        # dnsmasq is up and has handed out a lease when the NAT rules fail.
+        self.sup.start = lambda d: paths.DNSMASQ_LEASES.write_text("0 aa:bb:cc:dd:ee:ff 10.42.42.10 phone *\n")
+        with mock.patch("twinfi_cli.net.firewall.apply", side_effect=SetupError("no iptables")):
+            with self.assertRaises(SetupError):
+                with Transaction() as tx:
+                    strategies.HostapdStrategy().start(ctx(), tx)
+        self.assertFalse(paths.DNSMASQ_LEASES.exists())
+        self.assertFalse(paths.DNSMASQ_CONF.exists())
+
     def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n", width="wide", **changes):
         """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
         sh = ap_mode_shell(self)
