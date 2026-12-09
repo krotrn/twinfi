@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from ..core import shell
+from ..core import paths, shell
 
 # ── USB WiFi chipset database ──────────────────────────────────────────────────
 
@@ -145,12 +145,9 @@ def scan_usb_wifi() -> List[UsbWifiDevice]:
         except OSError:
             pass  # device vanished or sysfs entry unreadable; keep the name empty
 
-        if not matched_chipset:
-            wifi_keywords = ("wireless", "wlan", "wifi", "802.11", "wi-fi", "mediatek", "ralink")
-            if not any(k in name.lower() for k in wifi_keywords):
-                continue
-
         iface, driver = _find_usb_iface_by_path(dev_path)
+        if not matched_chipset and not _looks_like_wifi(dev_path, iface, name):
+            continue
         devices.append(
             UsbWifiDevice(
                 vid=vid,
@@ -163,6 +160,30 @@ def scan_usb_wifi() -> List[UsbWifiDevice]:
         )
 
     return devices
+
+
+# USB interface classes of devices that are never a Wi-Fi adapter: audio, HID
+# (keyboards, mice and their "wireless" receivers), mass storage, Bluetooth.
+_NOT_WIFI_CLASSES = frozenset({"01", "03", "08", "e0"})
+_WIFI_KEYWORDS = ("wireless", "wlan", "wifi", "802.11", "wi-fi", "mediatek", "ralink")
+
+
+def _looks_like_wifi(dev_path: Path, iface: Optional[str], name: str) -> bool:
+    """Is a USB device that isn't in the chipset list a Wi-Fi adapter?"""
+    if iface is not None and (paths.SYSFS_NET / iface / "phy80211").exists():
+        return True  # the kernel already says so
+    if not any(k in name.lower() for k in _WIFI_KEYWORDS):
+        return False
+    classes = set()
+    try:
+        for sub in dev_path.iterdir():
+            try:
+                classes.add((sub / "bInterfaceClass").read_text().strip().lower())
+            except OSError:
+                continue  # not an interface directory
+    except OSError:
+        return True  # unplugged meanwhile; trust the name
+    return not classes or not classes <= _NOT_WIFI_CLASSES
 
 
 def _find_usb_iface_by_path(dev_path: Path) -> Tuple[Optional[str], Optional[str]]:
