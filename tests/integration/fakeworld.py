@@ -201,8 +201,8 @@ def nmcli(w, a):
     if a[:2] == ["connection", "delete"]:
         w["nm"].pop(a[-1], None)
         return ""
-    if a[:3] == ["-t", "-f", "CHAN,SIGNAL"]:
-        return "1:80\n6:30\n11:75\n"
+    if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
+        return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
     fail(f"fake nmcli: unsupported {a}")
 
 

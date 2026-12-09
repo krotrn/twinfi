@@ -72,12 +72,25 @@ def least_congested(
     scores: Dict[int, float] = {ch: 0.0 for ch in candidates}
     seen = False
     for channel, signal in scan:
-        if channel in scores:
-            seen = True
-            scores[channel] += max(1.0, signal / 25.0)  # strong neighbours weigh more
+        for candidate in scores:
+            overlap = _overlap(band, channel, candidate)
+            if overlap:
+                seen = True
+                scores[candidate] += overlap * max(1.0, signal / 25.0)  # strong neighbours weigh more
     if not seen:
         return None
     return min(scores, key=lambda ch: (scores[ch], ch))
+
+
+def _overlap(band: str, a: int, b: int) -> float:
+    """How much a neighbour on channel ``a`` interferes with channel ``b`` (0 to 1).
+
+    2.4 GHz channels are 5 MHz apart but 20 MHz wide, so a network on channel 3
+    disturbs both 1 and 6. 5 GHz channel numbers don't overlap that way.
+    """
+    if band != "bg":
+        return 1.0 if a == b else 0.0
+    return max(0.0, (5 - abs(a - b)) / 5)
 
 
 def allowed_channels(frequencies: Iterable[int]) -> Optional[FrozenSet[Channel]]:
@@ -216,8 +229,17 @@ def _default(band: str, usable: Optional[FrozenSet[int]]) -> int:
 
 
 def parse_nmcli_scan(text: str) -> Iterable[Tuple[int, int]]:
-    """Parse ``nmcli -t -f CHAN,SIGNAL device wifi list`` output."""
+    """(channel, signal) of 2.4 and 5 GHz networks from ``nmcli -t -f FREQ,SIGNAL device wifi list``.
+
+    Frequencies, not channel numbers: 6 GHz reuses the numbers (1, 5, ... 149,
+    153), and a 6 GHz neighbour doesn't crowd a 2.4 or 5 GHz channel.
+    """
     for line in text.splitlines():
-        chan, _, signal = line.partition(":")
-        if chan.strip().isdigit():
-            yield int(chan), int(signal) if signal.strip().isdigit() else 40
+        freq, _, signal = line.partition(":")
+        freq = freq.strip().removesuffix("MHz").strip()
+        if not (freq.isascii() and freq.isdigit()):
+            continue
+        channel = from_freq(int(freq))
+        if channel is not None and channel.band in ("bg", "a"):
+            signal = signal.strip()
+            yield channel.number, int(signal) if signal.isascii() and signal.isdigit() else 40
