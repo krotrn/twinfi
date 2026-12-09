@@ -21,6 +21,7 @@ class HostapdConfig:
     ctrl_dir: str
     hidden: bool = False
     accept_file: Optional[str] = None  # set: only the MACs listed there may join
+    deny_file: Optional[str] = None  # set: the MACs listed there may not join
     mode: RadioMode = BASIC
 
 
@@ -73,6 +74,8 @@ def render(cfg: HostapdConfig) -> str:
         lines += ["macaddr_acl=1", f"accept_mac_file={cfg.accept_file}"]
     else:
         lines.append("macaddr_acl=0")
+    if cfg.deny_file:
+        lines.append(f"deny_mac_file={cfg.deny_file}")
     lines += [
         "wpa=2",
         "wpa_key_mgmt=WPA-PSK",

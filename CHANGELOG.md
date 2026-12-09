@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Devices blocked on the hotspot stay blocked, and speed limits stay in
+  force, when twinfi restarts the hotspot by itself (the WiFi changed
+  channel, the hotspot went down after resume or a driver reset). Before, the
+  restarted hotspot let blocked devices join again. If the restart has to use
+  a method without blocking (not hostapd), `twinfi status` says so.
+- Choosing the least crowded channel: networks on overlapping 2.4 GHz
+  channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
+  ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or
+  5 GHz channel with the same number.
+- nftables: starting after a crash replaces the `twinfi` table left behind
+  instead of adding a second copy of its rules.
+- `twinfi config --set channel=…` rejects non-ASCII digits (such as `²`)
+  with a clear message instead of crashing, and accepts surrounding spaces.
+- The watcher (`twinfi run`, the service) no longer exits when it can't stop
+  a failing hotspot because another twinfi action holds the lock; it tries
+  again at the next check.
+- The `get.sh` tests pass when run as root.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

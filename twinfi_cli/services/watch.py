@@ -103,6 +103,14 @@ def observe(st: Optional[HotspotState]) -> Observation:
     return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None, age(st))
 
 
+def carry_clients(opts: hotspot.StartOptions, st: Optional[HotspotState]) -> hotspot.StartOptions:
+    """``opts`` for restarting ``st``: its blocked devices and speed limits stay in force."""
+    if st is None:
+        return opts
+    limits = {mac: entry["kbps"] for mac, entry in st.client_limits.items() if "kbps" in entry}
+    return dataclasses.replace(opts, blocked=list(st.blocked), client_limits=limits)
+
+
 class Watcher:
     def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS):
         self.opts = opts
@@ -175,7 +183,12 @@ class Watcher:
                 if blames_speed(st, obs):
                     output.info("Using the most compatible speed settings from now on.")
                     self.opts = dataclasses.replace(self.opts, basic_radio=True)
-                hotspot.stop()
+                self.opts = carry_clients(self.opts, st)
+                try:
+                    hotspot.stop()
+                except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
+                    output.warn(f"Could not stop the hotspot: {exc.message}")
+                    continue
                 if not self._start_with_retry():
                     break
         if paths.KEEP_MARKER.exists():

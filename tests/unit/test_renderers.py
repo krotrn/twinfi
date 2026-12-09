@@ -82,6 +82,7 @@ class HostapdTests(unittest.TestCase):
         self.assertIn("ignore_broadcast_ssid=0\n", text)
         self.assertIn("macaddr_acl=0\n", text)
         self.assertNotIn("accept_mac_file", text)
+        self.assertNotIn("deny_mac_file", text)
 
     def test_hidden_and_allowlist(self):
         text = hostapd.render(conf(hidden=True, accept_file="/run/twinfi/hostapd.accept"))

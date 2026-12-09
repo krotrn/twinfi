@@ -32,6 +32,7 @@ RESUME_MARKER = RUN_DIR / "resume-pending"
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist
+HOSTAPD_DENY = RUN_DIR / "hostapd.deny"  # devices blocked before a restart
 HOSTAPD_CTRL_DIR = RUN_DIR / "hostapd"
 HOSTAPD_PID = RUN_DIR / "hostapd.pid"
 DNSMASQ_CONF = RUN_DIR / "dnsmasq.conf"
