@@ -72,6 +72,7 @@ class ClientsPage:
         self.window = window
         self.rows: Dict[str, ClientRow] = {}
         self.blocked_rows: Dict[str, Adw.ActionRow] = {}
+        self.unblock_buttons: Dict[str, Gtk.Button] = {}
 
         self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.empty = Adw.StatusPage(icon_name="network-wireless-offline-symbolic")
@@ -89,11 +90,19 @@ class ClientsPage:
     def update(self, data: dict, detect: dict) -> None:
         hotspot = data.get("hotspot")
         clients = data.get("clients") or []
-        blocked = (hotspot or {}).get("blocked") or []
-        if not hotspot:
+        # Blocks are saved in the profile: while the hotspot is off, show those, so they can be lifted.
+        source = hotspot.get("blocked") if hotspot else (data.get("config") or {}).get("blocked_macs")
+        blocked = source or []
+        if not hotspot and not blocked:
             self.empty.set_title("Hotspot is off")
             self.empty.set_description("Devices that join your hotspot appear here.")
             self.widget.set_visible_child_name("empty")
+            return
+        if not hotspot:
+            self.empty.set_icon_name("network-wireless-offline-symbolic")
+            self.widget.set_visible_child_name("list")
+            self._sync_rows([], False)
+            self._sync_blocked(blocked)
             return
         if not clients and not blocked:
             self.empty.set_icon_name("network-wireless-hotspot-symbolic")
@@ -130,6 +139,7 @@ class ClientsPage:
         for mac in list(self.blocked_rows):
             if mac not in blocked:
                 self.blocked.remove(self.blocked_rows.pop(mac))
+                self.unblock_buttons.pop(mac, None)
         for mac in blocked:
             if mac not in self.blocked_rows:
                 row = Adw.ActionRow(title=esc(mac))
@@ -139,5 +149,6 @@ class ClientsPage:
                 )
                 row.add_suffix(button)
                 self.blocked_rows[mac] = row
+                self.unblock_buttons[mac] = button
                 self.blocked.add(row)
         self.blocked.set_visible(bool(self.blocked_rows))
