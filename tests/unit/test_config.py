@@ -26,6 +26,7 @@ class ValidateTests(unittest.TestCase):
     def test_band_channel_interface_profile(self):
         self.assertEqual(validate.band("a"), "a")
         self.assertEqual(validate.channel("06"), "6")
+        self.assertEqual(validate.channel(" 11 "), "11")
         self.assertIsNone(validate.interface("auto"))
         self.assertEqual(validate.interface("wlx00c0ca123456"), "wlx00c0ca123456")
         self.assertEqual(validate.profile_name(" travel "), "travel")
@@ -33,6 +34,7 @@ class ValidateTests(unittest.TestCase):
             (validate.band, "6g"),
             (validate.channel, "0"),
             (validate.channel, "x"),
+            (validate.channel, "²"),
             (validate.interface, "a;b"),
             (validate.profile_name, "has space"),
         ):
