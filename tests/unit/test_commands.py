@@ -207,6 +207,7 @@ class SleepHookTests(unittest.TestCase):
                 f'#!/bin/sh\necho "{name} $*" >> "{self.log}"\n'
                 f'case "{name} $*" in\n'
                 f'  "systemctl is-active --quiet twinfi.service") exit ${{SERVICE_ACTIVE:-1}} ;;\n'
+                f'  "systemctl is-active --quiet twinfi-watch.service") exit ${{WATCHER_ACTIVE:-1}} ;;\n'
                 f'  "twinfi status --check") exit ${{HOTSPOT_UP:-3}} ;;\n'
                 "esac\nexit 0\n"
             )
@@ -221,6 +222,13 @@ class SleepHookTests(unittest.TestCase):
     def test_does_nothing_when_the_service_manages_the_hotspot(self):
         calls = self.hook("pre", "suspend", SERVICE_ACTIVE="0", HOTSPOT_UP="0")
         self.assertEqual(calls, ["systemctl is-active --quiet twinfi.service"])
+
+    def test_does_nothing_when_the_watcher_manages_the_hotspot(self):
+        # The watcher restarts it after resume with the options it was started with.
+        for phase in ("pre", "post"):
+            calls = self.hook(phase, "suspend", WATCHER_ACTIVE="0", HOTSPOT_UP="0")
+            self.assertFalse(any(c.startswith("twinfi") for c in calls), calls)
+        self.assertFalse((self.run_dir / "resume-pending").exists())
 
     def test_stops_before_sleep_and_restarts_after(self):
         calls = self.hook("pre", "suspend", HOTSPOT_UP="0")
