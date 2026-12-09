@@ -163,4 +163,4 @@ def set_managed(iface: str, managed: bool) -> shell.Result:
 
 
 def scan(iface: str) -> str:
-    return shell.out(["nmcli", "-t", "-f", "CHAN,SIGNAL", "device", "wifi", "list", "ifname", iface])
+    return shell.out(["nmcli", "-t", "-f", "FREQ,SIGNAL", "device", "wifi", "list", "ifname", iface])
