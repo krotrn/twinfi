@@ -147,6 +147,11 @@ class PlanTests(unittest.TestCase):
         text = "2412 MHz:80\n2437 MHz:\nfoo:1\n2462 MHz:30\n5745 MHz:55\n"
         self.assertEqual(list(channels.parse_nmcli_scan(text)), [(1, 80), (6, 40), (11, 30), (149, 55)])
 
+    def test_hosts_on(self):
+        self.assertTrue(channels.hosts_on([2437, 5745], "a"))
+        self.assertFalse(channels.hosts_on([2437, 5955, 6115], "a"))  # 6 GHz only
+        self.assertTrue(channels.hosts_on([2437], "bg"))
+
     def test_scan_ignores_6ghz_networks(self):
         # 6 GHz channels 1 and 149 share numbers with 2.4 and 5 GHz ones.
         self.assertEqual(list(channels.parse_nmcli_scan("5955 MHz:90\n6695 MHz:90\n")), [])

@@ -6,6 +6,7 @@ import json
 
 from ..core import output
 from ..core.output import C
+from ..net import channels
 from ..services import detect
 
 
@@ -39,7 +40,7 @@ def cmd_detect(args) -> int:
         _row("AP on a different channel than STA", not cap.same_channel_required)
         if cap.same_channel_required:
             _row("Wi-Fi Direct group on its own channel", cap.p2p_go_own_channel)
-    _row("Hotspot on 5 GHz", any(f >= 5000 for f in cap.ap_frequencies))
+    _row("Hotspot on 5 GHz", channels.hosts_on(cap.ap_frequencies, "a"))
     if cap.combinations:
         output.blank()
         output.info("Interface combinations reported by the driver:")

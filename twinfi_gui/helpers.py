@@ -157,7 +157,8 @@ def capability_rows(detect: dict) -> list:
             subtitle += " (as a Wi-Fi Direct group)"
         rows.append(("Independent channel", subtitle, bool(own_channel)))
     if "ap_frequencies" in cap:
-        five_ghz = any(f >= 5000 for f in cap["ap_frequencies"])
+        # 6 GHz (from 5925 MHz) doesn't count: Linux drivers don't host there.
+        five_ghz = any(5150 <= f < 5925 for f in cap["ap_frequencies"])
         rows.append(("Hotspot on 5 GHz", "Some 5 GHz channels allow starting a network", five_ghz))
     for name, state in (detect.get("methods") or {}).items():
         label = {"hostapd": "hostapd (client management)", "p2p": "Wi-Fi Direct (own channel)"}.get(

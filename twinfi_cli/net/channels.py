@@ -99,6 +99,11 @@ def allowed_channels(frequencies: Iterable[int]) -> Optional[FrozenSet[Channel]]
     return channels or None
 
 
+def hosts_on(frequencies: Iterable[int], band: str) -> bool:
+    """May the card start a network somewhere on ``band``, given its AP frequencies (MHz)?"""
+    return any(c is not None and c.band == band for c in map(from_freq, frequencies))
+
+
 def valid_for_band(number: int, band: str) -> bool:
     if band == "bg":
         return 1 <= number <= 14
@@ -132,6 +137,17 @@ def plan(
         _require_can_host(sta, allowed)
         return ChannelPlan(sta, "the same as your WiFi's (this card uses one channel for both)")
     return _own_channel(band, configured_channel, scan, allowed)
+
+
+def hosting_problem(sta: Optional[Channel], allowed: Optional[FrozenSet[Channel]]) -> Optional[HardwareError]:
+    """Why an AP can't share ``sta``'s channel, or None if it can (or there is no WiFi connection)."""
+    if sta is None:
+        return None
+    try:
+        _require_can_host(sta, allowed)
+    except HardwareError as exc:
+        return exc
+    return None
 
 
 def _require_can_host(sta: Channel, allowed: Optional[FrozenSet[Channel]]) -> None:
