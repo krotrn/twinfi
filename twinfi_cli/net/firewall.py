@@ -98,7 +98,11 @@ class NftablesBackend:
 
     @classmethod
     def ruleset(cls, ap_iface: str, subnet: str) -> str:
-        return f"""table ip {cls.TABLE} {{
+        # Declare, delete, then define the table in one atomic load: a table
+        # left by a crash is replaced instead of getting a second copy of the rules.
+        return f"""table ip {cls.TABLE}
+delete table ip {cls.TABLE}
+table ip {cls.TABLE} {{
     chain postrouting {{
         type nat hook postrouting priority srcnat; policy accept;
         ip saddr {subnet} ip daddr != {subnet} masquerade

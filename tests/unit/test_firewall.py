@@ -115,6 +115,8 @@ class NftablesTests(unittest.TestCase):
         self.assertIn(f"allow forwarding from {AP}", caveat)
         loaded = sh.inputs[sh.calls.index(["nft", "-f", "-"])]
         self.assertIn(f"ip saddr {NET}", loaded)
+        # A table left by a crash is replaced, not added to.
+        self.assertLess(loaded.index("delete table ip twinfi"), loaded.index("chain postrouting"))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("nft", "delete", "table", "ip", "twinfi"))
 
