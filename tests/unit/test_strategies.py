@@ -189,6 +189,23 @@ class HostapdStrategyTests(unittest.TestCase):
         strategies.HostapdStrategy().stop(state)
         self.assertFalse(paths.HOSTAPD_ACCEPT.exists())
 
+    def test_devices_blocked_before_a_restart_stay_blocked(self):
+        ap_mode_shell(self)
+        c = ctx()
+        c.allowed_macs, c.blocked = ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"], ["11:22:33:44:55:66"]
+        with Transaction() as tx:
+            state = strategies.HostapdStrategy().start(c, tx)
+            tx.commit()
+        conf = paths.HOSTAPD_CONF.read_text()
+        self.assertIn(f"deny_mac_file={paths.HOSTAPD_DENY}", conf)
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), "11:22:33:44:55:66\n")
+        # hostapd lets in anyone on the accept list, so a blocked device must leave it.
+        self.assertEqual(paths.HOSTAPD_ACCEPT.read_text(), "aa:bb:cc:dd:ee:ff\n")
+        self.assertEqual(state.blocked, ["11:22:33:44:55:66"])
+        self.assertEqual(state.allowed_macs, c.allowed_macs)
+        strategies.HostapdStrategy().stop(state)
+        self.assertFalse(paths.HOSTAPD_DENY.exists())
+
     def test_hostapd_not_coming_up_rolls_back(self):
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.hostapd.wait_enabled", return_value=False):

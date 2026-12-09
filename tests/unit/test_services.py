@@ -96,6 +96,21 @@ class StartTests(ServiceTestCase):
         self.assertEqual(ctx.exception.hints, ["a: nope", "b: boom"])
         self.assertIsNone(state_store.load())
 
+    def test_restart_restores_speed_limits(self):
+        opts = hotspot.StartOptions(blocked=["aa:bb:cc:dd:ee:ff"], client_limits={"11:22:33:44:55:66": 500})
+        with mock.patch.object(hotspot.clients, "set_limit") as set_limit:
+            result = hotspot.start(opts, [FakeStrategy("a")])
+        set_limit.assert_called_once_with(result.state, "11:22:33:44:55:66", 500)
+        # Blocking is hostapd's: other methods say the block didn't carry over.
+        self.assertTrue(any("may join again" in note for note in result.state.notes))
+
+    def test_lost_speed_limit_does_not_fail_the_start(self):
+        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
+        with mock.patch.object(hotspot.clients, "set_limit", side_effect=SetupError("no tc")):
+            result = hotspot.start(opts, [FakeStrategy("a")])
+        self.assertIn("The speed limit for 11:22:33:44:55:66 was lost: no tc", result.state.notes)
+        self.assertEqual(state_store.load().notes, result.state.notes)
+
     def test_generates_password_once(self):
         result = hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
         self.assertTrue(result.generated_password)
@@ -284,6 +299,16 @@ class SpeedTrialTests(unittest.TestCase):
     def test_restarts_fast_after_late_trouble(self):
         self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
 
+    def test_restart_keeps_blocked_devices_and_limits(self):
+        st = make_state(
+            blocked=["aa:bb:cc:dd:ee:ff"], client_limits={"11:22:33:44:55:66": {"pref": 49152, "kbps": 500}}
+        )
+        opts = watch.carry_clients(hotspot.StartOptions(method="hostapd"), st)
+        self.assertEqual(opts.blocked, ["aa:bb:cc:dd:ee:ff"])
+        self.assertEqual(opts.client_limits, {"11:22:33:44:55:66": 500})
+        self.assertEqual(opts.method, "hostapd")
+        self.assertIs(watch.carry_clients(opts, None), opts)
+
 
 class WatcherTests(unittest.TestCase):
     def setUp(self):
@@ -312,6 +337,26 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(start.call_count, 2)
         stop.assert_called_once()
+
+    def test_failed_stop_is_retried_instead_of_crashing(self):
+        states = iter([make_state(), make_state(), None])
+        with (
+            mock.patch.object(watch.hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(watch.hotspot, "stop", side_effect=[TwinfiError("busy"), None]) as stop,
+            mock.patch.object(watch.state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, False, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(start.call_count, 2)  # the first start, then the restart after the second stop
 
     def test_adopts_running_hotspot_and_stops_on_signal(self):
         watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)

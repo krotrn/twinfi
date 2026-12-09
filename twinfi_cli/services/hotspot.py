@@ -35,6 +35,10 @@ class StartOptions:
     wait_sta: float = 0.0
     interface: Optional[str] = None
     basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
+    # Kept from the hotspot this start replaces (the watcher restarting it), so a
+    # restart doesn't let blocked devices back in or lift their speed limits.
+    blocked: List[str] = field(default_factory=list)
+    client_limits: Dict[str, int] = field(default_factory=dict)  # mac -> Kbps
 
 
 @dataclass
@@ -238,6 +242,7 @@ def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardw
         sta_channel_usable=choice.sta_channel_usable,
         hidden=bool(config.get("hidden")),
         allowed_macs=list(config.get("allowed_macs") or []),
+        blocked=list(opts.blocked),
         channel_problem=choice.problem,
         notes=notes,
         sta_channel=sta_channel,
@@ -264,6 +269,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result, skipped, failures = _try_methods(ctx, method, methods)
         if result is not None:
             result.generated_password = generated
+            _restore_clients(result.state, opts)
             return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
@@ -273,6 +279,20 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             tried = [h for h in hints if h.startswith(("p2p:", "nmcli-single:"))]
             raise HardwareError(problem.message, hints=problem.hints + tried)
         raise TwinfiError("Could not start the hotspot.", hints=hints)
+
+
+def _restore_clients(st: HotspotState, opts: StartOptions) -> None:
+    """Re-apply the speed limits of the hotspot this one replaces; say what didn't carry over."""
+    if opts.blocked and st.method != "hostapd":
+        st.notes.append(f"{len(opts.blocked)} blocked device(s) may join again: blocking needs the hostapd method.")
+    if not opts.client_limits:
+        return
+    for mac, kbps in opts.client_limits.items():
+        try:
+            clients.set_limit(st, mac, kbps)
+        except TwinfiError as exc:
+            st.notes.append(f"The speed limit for {mac} was lost: {exc.message}")
+    state_store.save(st)
 
 
 def _may_change_band(config: dict, ctx: StartContext) -> bool:

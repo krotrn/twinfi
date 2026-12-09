@@ -51,6 +51,7 @@ class StartContext:
     sta_channel_usable: bool = True  # False: the AP can't share the WiFi's channel
     hidden: bool = False
     allowed_macs: List[str] = field(default_factory=list)
+    blocked: List[str] = field(default_factory=list)  # devices blocked on the hotspot this one replaces
     channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
@@ -221,13 +222,27 @@ class HostapdStrategy(Strategy):
         tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
         nm.set_managed(ap, False)
 
-        accept_file = None
+        accept_file = deny_file = None
         if ctx.allowed_macs:
-            fsutil.atomic_write(paths.HOSTAPD_ACCEPT, hostapd.render_accept(ctx.allowed_macs), mode=0o600)
+            # hostapd checks the accept list first: a blocked device must not be on it.
+            accepted = [mac for mac in ctx.allowed_macs if mac not in ctx.blocked]
+            fsutil.atomic_write(paths.HOSTAPD_ACCEPT, hostapd.render_accept(accepted), mode=0o600)
             tx.on_rollback("remove the MAC allowlist", lambda: fsutil.remove(paths.HOSTAPD_ACCEPT))
             accept_file = str(paths.HOSTAPD_ACCEPT)
+        if ctx.blocked:
+            fsutil.atomic_write(paths.HOSTAPD_DENY, hostapd.render_accept(ctx.blocked), mode=0o600)
+            tx.on_rollback("remove the blocklist", lambda: fsutil.remove(paths.HOSTAPD_DENY))
+            deny_file = str(paths.HOSTAPD_DENY)
         cfg = hostapd.HostapdConfig(
-            ap, ctx.ssid, ctx.password, ctx.channel, ctx.country, str(paths.HOSTAPD_CTRL_DIR), ctx.hidden, accept_file
+            ap,
+            ctx.ssid,
+            ctx.password,
+            ctx.channel,
+            ctx.country,
+            str(paths.HOSTAPD_CTRL_DIR),
+            ctx.hidden,
+            accept_file,
+            deny_file,
         )
         hostapd_d = hostapd_daemon()
         tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
@@ -255,6 +270,7 @@ class HostapdStrategy(Strategy):
         state = self._base_state(ctx, ap, mode, wifi6=mode.ax)
         share_connection(ap, tx, state)
         state.allowed_macs = list(ctx.allowed_macs)
+        state.blocked = list(ctx.blocked)
         return state
 
     def stop(self, state: HotspotState) -> None:
@@ -262,7 +278,7 @@ class HostapdStrategy(Strategy):
         supervisor.get(state.supervisor).stop(hostapd_daemon())
         if iface.exists(state.ap_interface):
             iface.delete(state.ap_interface)
-        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT):
+        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY):
             fsutil.remove(path)
         nm.release()
 
