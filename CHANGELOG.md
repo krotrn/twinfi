@@ -6,13 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Blocked devices stay blocked. `twinfi clients disconnect --block` (and
+  *Block* in the app) now saves the device in the profile's new
+  `blocked_macs` setting, and `unblock` removes it, so a block holds after a
+  stop, a restart, suspend or a reboot. Set the list directly with
+  `sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"`. Like
+  `allowed_macs`, it needs hostapd: with devices blocked, twinfi won't fall
+  back to a method that would let them in.
+- With nftables, `twinfi start` and `twinfi status` warn when another
+  table's input chain drops traffic by default, which keeps devices from
+  getting an address or DNS.
+
 ### Fixed
 
-- Devices blocked on the hotspot stay blocked, and speed limits stay in
-  force, when twinfi restarts the hotspot by itself (the WiFi changed
-  channel, the hotspot went down after resume or a driver reset). Before, the
-  restarted hotspot let blocked devices join again. If the restart has to use
-  a method without blocking (not hostapd), `twinfi status` says so.
+- Blocked devices could join again when twinfi restarted the hotspot by
+  itself (the WiFi changed channel, the hotspot went down after resume or a
+  driver reset). Speed limits now also stay in force across those restarts.
+- A start that fails after the DHCP server was up no longer leaves its
+  lease file behind.
 - Choosing the least crowded channel: networks on overlapping 2.4 GHz
   channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
   ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or

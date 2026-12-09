@@ -123,6 +123,7 @@ VALIDATORS = {
     "interface": interface,
     "hidden": flag,
     "allowed_macs": mac_list,
+    "blocked_macs": mac_list,
 }
 
 

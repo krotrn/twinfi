@@ -43,9 +43,12 @@ def cmd_clients(args) -> int:
 
         if action == "disconnect":
             clients.disconnect(st, target.mac, block=args.block)
+            if args.block:
+                hotspot.remember_block(target.mac, True)
             output.ok(f"{'Blocked' if args.block else 'Disconnected'} {target.mac}")
         elif action == "unblock":
             clients.unblock(st, target.mac)
+            hotspot.remember_block(target.mac, False)
             output.ok(f"Unblocked {target.mac}")
         elif action == "limit":
             if args.kbps is None:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import state as state_store
-from twinfi_cli.config import store
+from twinfi_cli.config import model, store
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from twinfi_cli.hw.capability import HardwareCapability
@@ -97,12 +97,27 @@ class StartTests(ServiceTestCase):
         self.assertIsNone(state_store.load())
 
     def test_restart_restores_speed_limits(self):
-        opts = hotspot.StartOptions(blocked=["aa:bb:cc:dd:ee:ff"], client_limits={"11:22:33:44:55:66": 500})
+        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
         with mock.patch.object(hotspot.clients, "set_limit") as set_limit:
             result = hotspot.start(opts, [FakeStrategy("a")])
         set_limit.assert_called_once_with(result.state, "11:22:33:44:55:66", 500)
-        # Blocking is hostapd's: other methods say the block didn't carry over.
-        self.assertTrue(any("may join again" in note for note in result.state.notes))
+
+    def test_profile_blocklist_reaches_the_strategy(self):
+        config = store.load()
+        model.set_blocked(config, "AA:BB:CC:DD:EE:FF", True)
+        store.save(config)
+        seen = []
+        strategy = FakeStrategy("a")
+        strategy.unavailable = lambda ctx: seen.append(ctx.blocked)
+        hotspot.start(hotspot.StartOptions(), [strategy])
+        self.assertEqual(seen, [["aa:bb:cc:dd:ee:ff"]])
+
+    def test_remember_block_saves_the_profile(self):
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only
+        self.assertEqual(store.load()["blocked_macs"], ["aa:bb:cc:dd:ee:ff"])
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", False)
+        self.assertIsNone(store.load()["blocked_macs"])
 
     def test_lost_speed_limit_does_not_fail_the_start(self):
         opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
@@ -299,15 +314,12 @@ class SpeedTrialTests(unittest.TestCase):
     def test_restarts_fast_after_late_trouble(self):
         self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
 
-    def test_restart_keeps_blocked_devices_and_limits(self):
-        st = make_state(
-            blocked=["aa:bb:cc:dd:ee:ff"], client_limits={"11:22:33:44:55:66": {"pref": 49152, "kbps": 500}}
-        )
-        opts = watch.carry_clients(hotspot.StartOptions(method="hostapd"), st)
-        self.assertEqual(opts.blocked, ["aa:bb:cc:dd:ee:ff"])
+    def test_restart_keeps_speed_limits(self):
+        st = make_state(client_limits={"11:22:33:44:55:66": {"pref": 49152, "kbps": 500}})
+        opts = watch.carry_limits(hotspot.StartOptions(method="hostapd"), st)
         self.assertEqual(opts.client_limits, {"11:22:33:44:55:66": 500})
         self.assertEqual(opts.method, "hostapd")
-        self.assertIs(watch.carry_clients(opts, None), opts)
+        self.assertIs(watch.carry_limits(opts, None), opts)
 
 
 class WatcherTests(unittest.TestCase):

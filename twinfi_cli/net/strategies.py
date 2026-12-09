@@ -51,7 +51,7 @@ class StartContext:
     sta_channel_usable: bool = True  # False: the AP can't share the WiFi's channel
     hidden: bool = False
     allowed_macs: List[str] = field(default_factory=list)
-    blocked: List[str] = field(default_factory=list)  # devices blocked on the hotspot this one replaces
+    blocked: List[str] = field(default_factory=list)  # the profile's blocked_macs
     channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
@@ -326,6 +326,8 @@ class P2pStrategy(Strategy):
     def unavailable(self, ctx: StartContext) -> Optional[str]:
         if ctx.allowed_macs:
             return "Wi-Fi Direct can't limit which devices join (allowed_macs needs hostapd)"
+        if ctx.blocked:
+            return "Wi-Fi Direct can't keep devices out (blocked_macs needs hostapd)"
         if not ctx.capability.p2p_go_own_channel:
             return "the card can't run a Wi-Fi Direct group on a channel of its own"
         if not shell.have("dnsmasq"):
@@ -406,6 +408,8 @@ class _NmStrategy(Strategy):
         # NetworkManager has no MAC filter for hotspots; never run one open to all.
         if ctx.allowed_macs:
             return "NetworkManager can't limit which devices join (allowed_macs needs hostapd)"
+        if ctx.blocked:
+            return "NetworkManager can't keep devices out (blocked_macs needs hostapd)"
         return None
 
     def start(self, ctx: StartContext, tx: Transaction) -> HotspotState:

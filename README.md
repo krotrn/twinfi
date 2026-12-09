@@ -193,6 +193,7 @@ Settings:
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
+| `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 
 On most laptop cards a normal hotspot has to share your WiFi's channel, so
 `band` and `channel` can't always be followed. twinfi never ignores them
@@ -207,7 +208,7 @@ Configuration lives in `/etc/twinfi/` and passwords in the root-only
 ```bash
 twinfi clients                               # connected stations with IP/hostname
 sudo twinfi clients disconnect phone         # by hostname, IP or MAC
-sudo twinfi clients disconnect phone --block # and keep it out
+sudo twinfi clients disconnect phone --block # and keep it out, also after a restart
 sudo twinfi clients unblock aa:bb:cc:dd:ee:ff
 sudo twinfi clients limit 192.168.42.17 8000 # Kbps, upload and download
 sudo twinfi clients unlimit 192.168.42.17
@@ -220,6 +221,15 @@ hotspot it can't restrict.
 ```bash
 sudo twinfi config --set allowed_macs="aa:bb:cc:dd:ee:ff, 11:22:33:44:55:66"
 sudo twinfi config --set allowed_macs=      # anyone with the password again
+```
+
+Blocked devices are saved in the profile's `blocked_macs`, so they stay out
+after a stop, a restart or a reboot. You can also edit the list directly; it
+takes effect at the next start. Like the allowlist, it needs hostapd mode.
+
+```bash
+sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
+sudo twinfi config --set blocked_macs=      # unblock everyone
 ```
 
 Phones often use a random MAC per network: look up the one they use for your

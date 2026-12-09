@@ -36,8 +36,7 @@ class StartOptions:
     interface: Optional[str] = None
     basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
     # Kept from the hotspot this start replaces (the watcher restarting it), so a
-    # restart doesn't let blocked devices back in or lift their speed limits.
-    blocked: List[str] = field(default_factory=list)
+    # restart doesn't lift speed limits. Blocked devices are in the profile.
     client_limits: Dict[str, int] = field(default_factory=dict)  # mac -> Kbps
 
 
@@ -242,7 +241,7 @@ def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardw
         sta_channel_usable=choice.sta_channel_usable,
         hidden=bool(config.get("hidden")),
         allowed_macs=list(config.get("allowed_macs") or []),
-        blocked=list(opts.blocked),
+        blocked=list(config.get("blocked_macs") or []),
         channel_problem=choice.problem,
         notes=notes,
         sta_channel=sta_channel,
@@ -269,7 +268,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result, skipped, failures = _try_methods(ctx, method, methods)
         if result is not None:
             result.generated_password = generated
-            _restore_clients(result.state, opts)
+            _restore_limits(result.state, opts)
             return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
@@ -281,10 +280,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         raise TwinfiError("Could not start the hotspot.", hints=hints)
 
 
-def _restore_clients(st: HotspotState, opts: StartOptions) -> None:
-    """Re-apply the speed limits of the hotspot this one replaces; say what didn't carry over."""
-    if opts.blocked and st.method != "hostapd":
-        st.notes.append(f"{len(opts.blocked)} blocked device(s) may join again: blocking needs the hostapd method.")
+def _restore_limits(st: HotspotState, opts: StartOptions) -> None:
+    """Re-apply the speed limits of the hotspot this one replaces; say which didn't carry over."""
     if not opts.client_limits:
         return
     for mac, kbps in opts.client_limits.items():
@@ -398,8 +395,19 @@ def status() -> dict:
             "interface": config["interface"],
             "hidden": config["hidden"],
             "allowed_macs": config["allowed_macs"],
+            "blocked_macs": config["blocked_macs"],
         },
     }
+
+
+def remember_block(mac: str, blocked: bool) -> None:
+    """Save ``mac`` in (or remove it from) the active profile's blocklist, for later starts.
+
+    The caller holds the command lock.
+    """
+    config = store.load()
+    if model.set_blocked(config, mac, blocked):
+        store.save(config)
 
 
 def with_running_state(action: str):

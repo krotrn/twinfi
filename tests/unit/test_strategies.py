@@ -121,6 +121,12 @@ class AvailabilityTests(unittest.TestCase):
         c.allowed_macs = ["aa:bb:cc:dd:ee:ff"]
         self.assertIn("allowed_macs needs hostapd", strategies.P2pStrategy().unavailable(c))
 
+    def test_blocklist_needs_hostapd(self):
+        c = ctx(allow=True)
+        c.blocked = ["aa:bb:cc:dd:ee:ff"]
+        for strategy in (strategies.P2pStrategy(), strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
+            self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c))
+
     def test_without_nmcli(self):
         FakeShell([]).install(self)
         self.assertIn("nmcli", strategies.NmVirtualStrategy().unavailable(ctx()))

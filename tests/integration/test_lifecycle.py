@@ -102,9 +102,20 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.world["denied"], [PHONE])
         self.assertEqual(self.state().blocked, [PHONE])
+        # The block is saved in the profile, so it holds after a stop and start.
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["blocked_macs"], [PHONE])
+        self.twinfi("stop")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().blocked, [PHONE])
+        self.assertIn(f"deny_mac_file={paths.HOSTAPD_DENY}", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), f"{PHONE}\n")
+
         self.assertEqual(self.twinfi("clients", "unblock", PHONE)[0], 0)
+        self.assertEqual(self.state().blocked, [])
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["blocked_macs"])
         self.assertIn("No clients connected", self.twinfi("clients")[1])
         self.twinfi("stop")
+        self.assertFalse(paths.HOSTAPD_DENY.exists())
 
     def test_clients_when_not_running(self):
         self.assertIn("not running", self.twinfi("clients")[1])
