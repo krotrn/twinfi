@@ -175,7 +175,7 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
         paths.DNSMASQ_CONF,
         dnsmasq.render(dnsmasq.DnsmasqConfig(ap, gateway, dhcp_start, dhcp_end, str(paths.DNSMASQ_LEASES))),
     )
-    tx.on_rollback("remove dnsmasq.conf", lambda: fsutil.remove(paths.DNSMASQ_CONF))
+    tx.on_rollback("remove dnsmasq.conf and its leases", _remove_dnsmasq_files)
     dnsmasq_d = dnsmasq_daemon()
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
@@ -190,12 +190,16 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
     state.notes.extend(firewall.caveats(ap, fw))
 
 
+def _remove_dnsmasq_files() -> None:
+    for path in (paths.DNSMASQ_CONF, paths.DNSMASQ_LEASES):
+        fsutil.remove(path)
+
+
 def unshare_connection(state: HotspotState) -> None:
     if state.subnet:
         firewall.revert(state.ap_interface, state.subnet, state.firewall)
     supervisor.get(state.supervisor).stop(dnsmasq_daemon())
-    for path in (paths.DNSMASQ_CONF, paths.DNSMASQ_LEASES):
-        fsutil.remove(path)
+    _remove_dnsmasq_files()
 
 
 class HostapdStrategy(Strategy):
