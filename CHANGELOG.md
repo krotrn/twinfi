@@ -41,6 +41,16 @@ All notable changes to this project are documented here. The format follows
   instead of adding a second copy of its rules.
 - `twinfi config --set channel=…` rejects non-ASCII digits (such as `²`)
   with a clear message instead of crashing, and accepts surrounding spaces.
+- `twinfi detect` no longer says "ready" when the WiFi is connected on
+  6 GHz, or on a radar (DFS) channel the driver doesn't flag, on cards whose
+  hotspot must share the WiFi's channel: `twinfi start` refuses those, and
+  detect now makes the same check.
+- *Hotspot on 5 GHz* in `twinfi detect` and the app counted 6 GHz channels,
+  where twinfi can't host.
+- `twinfi scan-usb` no longer lists wireless mouse and keyboard receivers or
+  Bluetooth dongles as Wi-Fi adapters.
+- *Start at login* in the app wrote a launcher that didn't start when the
+  app's path has spaces or a `%`.
 - The watcher (`twinfi run`, the service) no longer exits when it can't stop
   a failing hotspot because another twinfi action holds the lock; it tries
   again at the next check.

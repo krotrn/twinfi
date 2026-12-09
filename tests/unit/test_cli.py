@@ -99,6 +99,18 @@ class DetectVerdictTests(unittest.TestCase):
         self.assertIn("channel 44", " ".join(result["warnings"]))
         self.assertEqual(detect_service.verdict(cap, sta_freq=2437)["level"], "ok")
 
+    def test_verdict_agrees_with_start_on_6ghz_and_radar_channels(self):
+        cap = self.cap(True, True)
+        cap.ap_frequencies = [2437, 5745, 5955]  # the driver doesn't mark 6 GHz as off limits
+        six = detect_service.verdict(cap, sta_freq=5955)
+        self.assertEqual(six["level"], "warn")
+        self.assertIn("6 GHz", " ".join(six["warnings"]))
+        cap.ap_frequencies = []  # no frequency list: radar channels still can't host
+        dfs = detect_service.verdict(cap, sta_freq=5500)
+        self.assertEqual(dfs["level"], "warn")
+        self.assertIn("radar", " ".join(dfs["warnings"]))
+        self.assertEqual(detect_service.verdict(cap, sta_freq=5180)["level"], "ok")
+
     def test_verdicts(self):
         self.assertEqual(detect_service.verdict(self.cap(True, True))["mode"], "ap+sta")
         self.assertEqual(detect_service.verdict(self.cap(True, False))["mode"], "single")

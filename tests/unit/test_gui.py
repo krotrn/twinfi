@@ -265,6 +265,9 @@ class HelperTests(unittest.TestCase):
         five = helpers.capability_rows({"capability": {"supports_ap": True, "ap_frequencies": [2437, 5745]}})
         self.assertEqual(five[-1][0], "Hotspot on 5 GHz")
         self.assertTrue(five[-1][2])
+        # 6 GHz isn't 5 GHz, and twinfi can't host there.
+        six = helpers.capability_rows({"capability": {"supports_ap": True, "ap_frequencies": [2437, 5955, 6115]}})
+        self.assertFalse(six[-1][2])
         self.assertEqual(helpers.band_label("a"), "5 GHz")
 
 
