@@ -15,12 +15,22 @@ if not GET.exists():
 
 @unittest.skipUnless(shutil.which("sh"), "needs a POSIX shell")
 class GetScriptTests(unittest.TestCase):
+    def setUp(self):
+        # The expected commands are a regular user's (with sudo), so run as one even under root.
+        bin_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(bin_dir.cleanup)
+        fake_id = Path(bin_dir.name) / "id"
+        fake_id.write_text("#!/bin/sh\necho 1000\n")  # get.sh only asks `id -u`
+        fake_id.chmod(0o755)
+        self.path = f"{bin_dir.name}{os.pathsep}{os.environ.get('PATH', '')}"
+
     def dry_run(self, os_release, *args, display=False):
         with tempfile.NamedTemporaryFile("w", suffix="os-release") as f:
             f.write(os_release)
             f.flush()
             env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
             env["TWINFI_OS_RELEASE"] = f.name
+            env["PATH"] = self.path
             if display:
                 env["WAYLAND_DISPLAY"] = "wayland-0"
             result = subprocess.run(
