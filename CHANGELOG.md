@@ -26,6 +26,12 @@ All notable changes to this project are documented here. The format follows
   driver reset). Speed limits now also stay in force across those restarts.
 - A start that fails after the DHCP server was up no longer leaves its
   lease file behind.
+- After suspend, a hotspot started with `--method`, `--allow-disconnect` or
+  `--interface` came back without them, and with `--allow-disconnect` could
+  fail to come back at all: the sleep hook stopped it, together with the
+  watcher that remembered those options, and started it again with plain
+  `twinfi start`. When that watcher runs, the hook now leaves the restart to
+  it, as it already did for `twinfi.service`.
 - Choosing the least crowded channel: networks on overlapping 2.4 GHz
   channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
   ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or
