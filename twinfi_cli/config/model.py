@@ -5,7 +5,8 @@ Shape on disk (config.json, world-readable)::
     {
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ..., "method": ...,
-                               "interface": ..., "hidden": false, "allowed_macs": null}}
+                               "interface": ..., "hidden": false, "allowed_macs": null,
+                               "blocked_macs": null}}
     }
 
 Passwords are stored separately (see :mod:`.store`). Runtime facts such as the
@@ -22,7 +23,19 @@ from typing import Any, Dict, List, Optional
 from ..core.errors import UsageError
 from . import validate
 
-PROFILE_KEYS = ("ssid", "password", "band", "channel", "width", "method", "interface", "hidden", "allowed_macs")
+PROFILE_KEYS = (
+    "ssid",
+    "password",
+    "band",
+    "channel",
+    "width",
+    "method",
+    "interface",
+    "hidden",
+    "allowed_macs",
+    "blocked_macs",
+)
+MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
 
 DEFAULT_PROFILE: Dict[str, Any] = {
     "ssid": "twinfi-hotspot",
@@ -35,6 +48,7 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
     "allowed_macs": None,  # None: anyone with the password; else only these devices
+    "blocked_macs": None,  # devices refused even with the password (hostapd)
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -57,7 +71,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", "allowed_macs", "band", "channel", "width", "method"):
+        if key in ("hidden", "band", "channel", "width", "method", *MAC_LIST_KEYS):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -146,6 +160,19 @@ def create_profile(config: dict, name: str, from_profile: Optional[str] = None) 
         raise UsageError(f"Source profile not found: {source}")
     config["profiles"][name] = deepcopy(config["profiles"][source])
     _resync(config)
+
+
+def set_blocked(config: dict, mac: str, blocked: bool) -> bool:
+    """Add ``mac`` to (or remove it from) the active profile's blocklist; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = config["profiles"][config["active_profile"]]
+    current = list(profile.get("blocked_macs") or [])
+    if (mac in current) == blocked:
+        return False
+    current = current + [mac] if blocked else [m for m in current if m != mac]
+    profile["blocked_macs"] = current or None
+    _resync(config)
+    return True
 
 
 def delete_profile(config: dict, name: str) -> None:

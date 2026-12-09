@@ -40,11 +40,16 @@ def display(key: str, value) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
     if key == "hidden":
         return "yes" if value else "no"
-    if key == "allowed_macs":
+    if key in model.MAC_LIST_KEYS:
         return ", ".join(value) if value else None
     if key in ("band", "channel", "width", "method") and value == "auto":
         return "auto (twinfi picks)"
     return value or None
+
+
+def unset_text(key: str) -> str:
+    """What a setting that isn't set means, in words."""
+    return {"allowed_macs": "(anyone with the password)", "blocked_macs": "(none)"}.get(key, "(auto)")
 
 
 def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> dict:
@@ -61,12 +66,7 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
         store.save(config)
     if not quiet:
         for key in settings:
-            if key == "password":
-                shown = "(hidden)"
-            else:
-                shown = display(key, config.get(key)) or (
-                    "(anyone with the password)" if key == "allowed_macs" else "(auto)"
-                )
+            shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
             output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
     return config
 
@@ -83,7 +83,7 @@ def show_profile(name: str, values: dict, reveal: bool) -> None:
         elif display(key, value):
             shown = f"{C.YELLOW}{display(key, value)}{C.RESET}"
         else:
-            shown = f"{C.DIM}{'(anyone with the password)' if key == 'allowed_macs' else '(auto)'}{C.RESET}"
+            shown = f"{C.DIM}{unset_text(key)}{C.RESET}"
         output.detail(f"{key:<12} {shown}")
 
 

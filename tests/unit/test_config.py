@@ -98,6 +98,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual((config["hidden"], config["allowed_macs"]), (True, ["aa:bb:cc:dd:ee:ff"]))
         config = model.normalize({"hidden": "bogus", "allowed_macs": "not-a-mac"})  # hand-edited junk
         self.assertEqual((config["hidden"], config["allowed_macs"]), (False, None))
+        self.assertIsNone(config["blocked_macs"])
+        self.assertEqual(
+            model.normalize({"blocked_macs": ["AA-BB-CC-DD-EE-FF"]})["blocked_macs"], ["aa:bb:cc:dd:ee:ff"]
+        )
         model.set_field(config, "allowed_macs", "aa:bb:cc:dd:ee:ff")
         model.set_field(config, "hidden", "yes")
         self.assertEqual((config["hidden"], config["allowed_macs"]), (True, ["aa:bb:cc:dd:ee:ff"]))

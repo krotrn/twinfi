@@ -176,8 +176,9 @@ your WiFi changes channel, because the group never had to follow it.
   few extra milliseconds of latency.
 - **No allowlist or blocking.** `allowed_macs` and `twinfi clients disconnect
   --block` use hostapd's access-list commands, which twinfi doesn't have for
-  a wpa_supplicant group. Listing and kicking clients work. With `allowed_macs` set,
-  twinfi won't use `p2p`: it never runs a hotspot that ignores your allowlist.
+  a wpa_supplicant group. Listing and kicking clients work. With `allowed_macs` or
+  `blocked_macs` set, twinfi won't use `p2p`: it never runs a hotspot that
+  ignores your allowlist or lets blocked devices in.
 - **Hidden networks** (`hidden=yes`) set `ignore_broadcast_ssid` on the group
   but haven't been tested on hardware yet.
 
