@@ -400,14 +400,16 @@ def status() -> dict:
     }
 
 
-def remember_block(mac: str, blocked: bool) -> None:
+def remember_block(mac: str, blocked: bool) -> bool:
     """Save ``mac`` in (or remove it from) the active profile's blocklist, for later starts.
 
-    The caller holds the command lock.
+    True if that changed the list. The caller holds the command lock.
     """
     config = store.load()
-    if model.set_blocked(config, mac, blocked):
+    changed = model.set_blocked(config, mac, blocked)
+    if changed:
         store.save(config)
+    return changed
 
 
 def with_running_state(action: str):
