@@ -48,9 +48,11 @@ def band(value: str) -> str:
 
 
 def channel(value: str) -> str:
-    if value.strip().lower() == "auto":
+    value = value.strip()
+    if value.lower() == "auto":
         return "auto"
-    if not value.isdigit() or not 1 <= int(value) <= 196:
+    # isascii: str.isdigit() also accepts "²" and other digits int() rejects.
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 196:
         raise UsageError("channel must be 'auto' or a number between 1 and 196.")
     return str(int(value))
 
