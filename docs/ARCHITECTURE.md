@@ -174,6 +174,24 @@ automatically* leaves a running hotspot up; on systemd it then launches
 it reads it, and `disable` removes it after a synchronous stop, so it never
 outlives that one stop.
 
+### Suspend and resume
+
+When a watcher runs (`twinfi.service`, or `twinfi-watch.service` after a
+one-off start), the sleep hook (`data/twinfi-sleep`) does nothing: after
+resume the watcher finds the hotspot down and restarts it with the options it
+was started with. Otherwise the hook stops the hotspot before sleep, leaves
+`/run/twinfi/resume-pending`, and runs `twinfi start --wait-sta 30` after
+resume.
+
+**Known gap:** without systemd there is no `twinfi-watch.service`, so after a
+one-off `twinfi start` it is the hook that restarts the hotspot, and it only
+knows the profile's settings. Options given on the command line
+(`--method`, `--allow-disconnect`, `--interface`) are lost, and a hotspot that
+needed `--allow-disconnect` doesn't come back. `--method` and `--interface`
+have profile settings that avoid this (`twinfi config --set method=...`);
+`--allow-disconnect` has none. Closing the gap means saving the start options
+in `/run/twinfi`, where `start` and the hook can both read them.
+
 ```mermaid
 flowchart TD
     Poll(["every 5 s"]) --> St{"state.json present?"}
