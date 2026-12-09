@@ -129,6 +129,17 @@ SCENARIOS = {
     "on": ({**BASE, "active": True, "hotspot": HOTSPOT, "clients": CLIENTS}, DETECT_OK),
     "on-empty": ({**BASE, "active": True, "hotspot": {**HOTSPOT, "blocked": []}, "clients": []}, DETECT_OK),
     "off": ({**BASE, "active": False, "hotspot": None, "clients": []}, DETECT_OK),
+    # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
+    "off-blocked": (
+        {
+            **BASE,
+            "active": False,
+            "hotspot": None,
+            "clients": [],
+            "config": {**BASE["config"], "blocked_macs": ["de:ad:be:ef:00:01"]},
+        },
+        DETECT_OK,
+    ),
     "off-single-radio": ({**BASE, "active": False, "hotspot": None, "clients": [], "stale": True}, DETECT_SINGLE),
     "unavailable": ({}, {}),
 }
@@ -461,6 +472,15 @@ def run(app: Adw.Application, out: Path) -> None:
             print(f"  page {page}", flush=True)
             win.show_page(page)
             screenshot(win, out / f"{name}-{page}.png")
+        blocked_macs = (status.get("config") or {}).get("blocked_macs")
+        if blocked_macs and not status.get("hotspot"):
+            print("  unblock while off", flush=True)
+            assert set(win.clients_page.blocked_rows) == set(blocked_macs), win.clients_page.blocked_rows
+            assert win.clients_page.widget.get_visible_child_name() == "list"
+            win.show_page("clients")
+            win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
+            pump(0.5)
+            assert "unblock" in backend.calls, backend.calls
         if status.get("hotspot"):
             win.show_page("hotspot")
             print("  share dialog", flush=True)
