@@ -217,6 +217,12 @@ class HelperTests(unittest.TestCase):
         path = helpers.login_entry_path({"XDG_CONFIG_HOME": "/cfg"})
         self.assertEqual(path, Path("/cfg/autostart/com.github.twinfi.Gtk.desktop"))
         self.assertIn("Exec=/x/twinfi-gtk --background\n", helpers.login_entry("/x/twinfi-gtk"))
+        # Quoted per the Desktop Entry spec (checked against GLib's parser), else it wouldn't start.
+        self.assertIn(
+            'Exec="/home/me/My Apps/twinfi-gtk" --background\n', helpers.login_entry("/home/me/My Apps/twinfi-gtk")
+        )
+        self.assertEqual(helpers.desktop_exec_arg("/a/100%/b"), "/a/100%%/b")
+        self.assertEqual(helpers.desktop_exec_arg("/a/b$c\\d"), '"/a/b\\\\$c\\\\\\\\d"')
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "autostart" / "a.desktop"
             helpers.set_login_start(True, path)

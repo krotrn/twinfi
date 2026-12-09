@@ -259,6 +259,19 @@ def login_entry_path(env=os.environ) -> Path:
     return Path(config) / "autostart" / f"{APP_ID}.desktop"
 
 
+def desktop_exec_arg(arg: str) -> str:
+    """``arg`` written for a .desktop ``Exec=`` line (Desktop Entry spec, "The Exec key").
+
+    Arguments with spaces or shell characters must be in double quotes, with
+    ``"`` `` ` `` ``$`` ``\\`` escaped inside; ``%`` is a field code unless doubled. The
+    file format then escapes each backslash once more.
+    """
+    arg = arg.replace("%", "%%")
+    if any(ch in arg for ch in " \t\n\"'\\><~|&;$*?#()`"):
+        arg = '"' + "".join("\\" + ch if ch in '"`$\\' else ch for ch in arg) + '"'
+    return arg.replace("\\", "\\\\")
+
+
 def login_entry(exe: Optional[str] = None) -> str:
     exe = exe or shutil.which("twinfi-gtk") or "twinfi-gtk"
     return (
@@ -266,7 +279,7 @@ def login_entry(exe: Optional[str] = None) -> str:
         "Type=Application\n"
         "Name=Hotspot (twinfi)\n"
         "Comment=Show the hotspot in the system tray\n"
-        f"Exec={exe} --background\n"
+        f"Exec={desktop_exec_arg(exe)} --background\n"
         f"Icon={APP_ID}\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"
