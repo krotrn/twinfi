@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
   stop, a restart, suspend or a reboot. Set the list directly with
   `sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"`. Like
   `allowed_macs`, it needs hostapd: with devices blocked, twinfi won't fall
-  back to a method that would let them in.
+  back to a method that would let them in. `twinfi clients unblock MAC` also
+  works while the hotspot is off.
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.

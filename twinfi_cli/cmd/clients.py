@@ -6,6 +6,7 @@ import json
 from typing import List
 
 from .. import state as state_store
+from ..config import validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients
@@ -38,6 +39,8 @@ def cmd_clients(args) -> int:
         return 0
 
     with lock.command_lock("clients"):
+        if action == "unblock" and hotspot.current() is None:
+            return _unblock_saved(args.client)
         st = hotspot.with_running_state("Managing clients")
         target = clients.resolve(clients.list_clients(st), args.client)
 
@@ -63,4 +66,21 @@ def cmd_clients(args) -> int:
         else:
             raise UsageError(f"Unknown clients action: {action}")
         state_store.save(st)
+    return 0
+
+
+def _unblock_saved(client: str) -> int:
+    """Unblock while the hotspot is off: only the profile's saved list changes."""
+    hotspot.require_root("Managing clients")
+    try:
+        mac = validate.mac(client)
+    except UsageError:
+        raise UsageError(
+            "The hotspot isn't running, so the device can only be named by its MAC address.",
+            hints=["See blocked devices with: twinfi config"],
+        ) from None
+    if hotspot.remember_block(mac, False):
+        output.ok(f"Unblocked {mac}")
+    else:
+        output.info(f"{mac} wasn't blocked.")
     return 0
