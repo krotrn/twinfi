@@ -270,7 +270,11 @@ class HostapdStrategy(Strategy):
         def run_hostapd(mode: RadioMode) -> None:
             fsutil.atomic_write(paths.HOSTAPD_CONF, hostapd.render(replace(cfg, mode=mode)), mode=0o600)
             sup.start(hostapd_d)  # replaces the one from a previous attempt
-            if mode == radio.BASIC:
+            if mode == radio.BASIC and cfg.wpa3 and sup.kind == "systemd":
+                # A hostapd that can't do WPA3 exits at once, but systemd-run returned
+                # before it read its config: stop waiting when it does, then try WPA2.
+                enabled = hostapd.wait_enabled(ap, alive=lambda: sup.running(hostapd_d))
+            elif mode == radio.BASIC:
                 enabled = hostapd.wait_enabled(ap)
             else:
                 enabled = hostapd.wait_enabled(ap, timeout=5, alive=lambda: sup.running(hostapd_d))

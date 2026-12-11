@@ -139,6 +139,10 @@ class StartTests(ServiceTestCase):
         mine = hotspot.with_resume_options(hotspot.StartOptions(method="b"), {"method": "a", "interface": 3})
         self.assertEqual((mine.method, mine.interface, mine.allow_disconnect), ("b", None, False))
 
+    def test_clearing_the_blocklist_of_a_hotspot_that_cant_block(self):
+        with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
+            self.assertIsNone(hotspot.apply_blocklist(None))
+
     def test_remember_block_saves_the_profile(self):
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only

@@ -123,6 +123,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         code, out, _ = self.twinfi("config", "--set", f"blocked_macs={PHONE}")
         self.assertEqual(code, 0)
         self.assertIn("Applied to the running hotspot", out)
+        self.assertNotIn("Restart the hotspot", out)
         self.assertEqual(self.world["denied"], [PHONE])
         self.assertEqual(self.world["stations"], [])  # blocking also disconnects it
         self.assertEqual(self.state().blocked, [PHONE])
