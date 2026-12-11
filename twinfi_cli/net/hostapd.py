@@ -23,6 +23,12 @@ class HostapdConfig:
     accept_file: Optional[str] = None  # set: only the MACs listed there may join
     deny_file: Optional[str] = None  # set: the MACs listed there may not join
     mode: RadioMode = BASIC
+    wpa3: bool = False  # also offer WPA3 (SAE) next to WPA2, for devices that support it
+
+
+def can_offer_wpa3(password: str) -> bool:
+    """WPA3 (SAE) works from the passphrase; a raw 64-hex-digit WPA2 key can't be used for it."""
+    return len(password) != 64
 
 
 def _speed_lines(mode: RadioMode) -> List[str]:
@@ -76,12 +82,13 @@ def render(cfg: HostapdConfig) -> str:
         lines.append("macaddr_acl=0")
     if cfg.deny_file:
         lines.append(f"deny_mac_file={cfg.deny_file}")
-    lines += [
-        "wpa=2",
-        "wpa_key_mgmt=WPA-PSK",
-        "rsn_pairwise=CCMP",
-        psk_line,
-    ]
+    lines += ["wpa=2", "rsn_pairwise=CCMP", psk_line]
+    if cfg.wpa3 and can_offer_wpa3(cfg.password):
+        # WPA2/WPA3 transition mode: WPA3 devices use SAE with protected management
+        # frames, which it requires; older devices keep using WPA2 and may skip them.
+        lines += ["wpa_key_mgmt=WPA-PSK SAE", "ieee80211w=1", "sae_require_mfp=1"]
+    else:
+        lines.append("wpa_key_mgmt=WPA-PSK")
     return "\n".join(lines) + "\n"
 
 

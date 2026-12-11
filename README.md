@@ -65,6 +65,8 @@ Verdict
   only if you allow it (`--allow-disconnect`).
 - **All-or-nothing setup**: every step registers its own undo, so a failure
   part-way leaves nothing behind, and `stop` removes exactly what `start` added.
+- **WPA3**: in hostapd mode, WPA3 devices connect with WPA3 and the rest
+  with WPA2.
 - **Stays up**: a watcher restarts the hotspot after suspend/resume or a
   driver reset, moves it when your WiFi changes channel, and steps aside when
   it would keep your WiFi from reconnecting.
@@ -189,6 +191,7 @@ Settings:
 | `band` | `auto` (default), `bg` (2.4 GHz), `a` (5 GHz) | Used whenever the hotspot has a channel of its own. `auto` picks 5 GHz if the card may host there, else 2.4 GHz. Choose `bg` for devices without 5 GHz |
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
 | `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
+| `security` | `auto` (default), `wpa2` | `auto` offers WPA3 next to WPA2 in hostapd mode, so each device uses the best it supports; it falls back to WPA2 only if the card can't. `wpa2`: WPA2 only, for devices that won't join a mixed network |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
@@ -199,6 +202,12 @@ On most laptop cards a normal hotspot has to share your WiFi's channel, so
 `band` and `channel` can't always be followed. twinfi never ignores them
 silently: `twinfi start`, `twinfi status` and the app's *Why it runs this way*
 section say what it chose and why, and so does `/var/log/twinfi.log`.
+
+In hostapd mode the hotspot is a WPA2/WPA3 network (transition mode): WPA3
+devices join with WPA3 and its protected management frames, older ones with
+WPA2. `twinfi status` says which the hotspot offers. The NetworkManager and
+Wi-Fi Direct methods offer WPA2 only, and so does a 64-digit hex key in place
+of a password.
 
 Configuration lives in `/etc/twinfi/` and passwords in the root-only
 `/etc/twinfi/secrets.json`.

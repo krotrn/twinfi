@@ -246,6 +246,7 @@ def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardw
         notes=notes,
         sta_channel=sta_channel,
         width="20" if opts.basic_radio else config["width"],
+        security=config["security"],
     )
 
 
@@ -408,6 +409,7 @@ def status() -> dict:
             "band": config["band"],
             "channel": config["channel"],
             "width": config["width"],
+            "security": config["security"],
             "method": config["method"],
             "interface": config["interface"],
             "hidden": config["hidden"],

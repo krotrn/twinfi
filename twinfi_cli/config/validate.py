@@ -18,6 +18,8 @@ BANDS = ("auto", "bg", "a")
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
 WIDTHS = ("auto", "wide", "20")
+# "auto": WPA2 and WPA3 where the hotspot can offer both; "wpa2": WPA2 only.
+SECURITY = ("auto", "wpa2")
 
 
 def ssid(value: str) -> str:
@@ -73,6 +75,13 @@ def width(value: str) -> str:
     return value
 
 
+def security(value: str) -> str:
+    value = value.strip().lower()
+    if value not in SECURITY:
+        raise UsageError("security must be 'auto' (WPA2 and WPA3 where possible) or 'wpa2' (WPA2 only).")
+    return value
+
+
 def interface(value: Optional[str]) -> Optional[str]:
     if value is None or value.lower() in ("", "none", "null", "auto"):
         return None
@@ -120,11 +129,16 @@ VALIDATORS = {
     "channel": channel,
     "method": method,
     "width": width,
+    "security": security,
     "interface": interface,
     "hidden": flag,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
 }
+
+
+# What clearing a setting sets it to; the rest become None.
+_UNSET = {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto", "security": "auto"}
 
 
 def profile_value(key: str, value: Optional[str]):
@@ -133,5 +147,5 @@ def profile_value(key: str, value: Optional[str]):
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):
         if key == "ssid":
             raise UsageError("ssid cannot be empty.")
-        return {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto"}.get(key)
+        return _UNSET.get(key)
     return VALIDATORS[key](value)

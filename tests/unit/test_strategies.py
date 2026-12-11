@@ -303,6 +303,29 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(paths.HOSTAPD_CONF.exists())
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
 
+    def test_offers_wpa3_and_steps_down_to_wpa2_only_last(self):
+        state = self.start_wide(lambda conf: True)
+        self.assertEqual(state.security, "wpa2/wpa3")
+        self.assertIn("SAE", self.tried[0])
+        # Every radio mode is tried with WPA3 before WPA3 is given up, with the plainest one.
+        state = self.start_wide(lambda conf: "SAE" not in conf)
+        self.assertEqual(len(self.tried), 4)
+        self.assertNotIn("SAE", self.tried[-1])
+        self.assertNotIn("ht_capab", self.tried[-1])
+        self.assertEqual(state.security, "wpa2")
+        self.assertTrue(any("set security to wpa2" in n for n in state.notes))
+
+    def test_a_raw_key_means_wpa2_only(self):
+        state = self.start_wide(lambda conf: True, password="ab" * 32)
+        self.assertEqual(state.security, "wpa2")
+        self.assertTrue(any("64-digit hex key" in n for n in state.notes))
+
+    def test_wpa2_only_setting_makes_one_attempt_per_mode(self):
+        with self.assertRaises(SetupError):
+            self.start_wide(lambda conf: False, security="wpa2")
+        self.assertEqual(len(self.tried), 3)
+        self.assertFalse(any("SAE" in conf for conf in self.tried))
+
     def test_wait_gives_up_early_when_hostapd_exited(self):
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep:

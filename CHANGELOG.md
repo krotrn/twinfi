@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format follows
   works while the hotspot is off, and the app's *Devices* tab lists saved
   blocked devices, with *Unblock*, while the hotspot is off. Changing
   `blocked_macs` with `twinfi config` applies to a running hotspot at once.
+- WPA3. In hostapd mode the hotspot is now a WPA2/WPA3 network
+  (transition mode): devices that support WPA3 join with it, with protected
+  management frames, and older ones keep using WPA2. If hostapd won't start
+  with WPA3 offered (some drivers and hostapd builds can't do it), twinfi
+  starts it with WPA2 only and says so. The new `security` setting (`auto`,
+  `wpa2`) turns WPA3 off for devices that won't join a mixed network.
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.

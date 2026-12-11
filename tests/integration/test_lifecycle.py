@@ -254,6 +254,37 @@ class WideChannelTests(FakeWorldTestCase):
         self.twinfi("stop")
 
 
+class SecurityTests(FakeWorldTestCase):
+    def test_wpa3_is_offered_next_to_wpa2(self):
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        conf = self.world["hostapd_conf"]
+        self.assertIn("wpa_key_mgmt=WPA-PSK SAE\n", conf)
+        self.assertIn("ieee80211w=1\n", conf)
+        self.assertEqual(self.state().security, "wpa2/wpa3")
+        self.assertIn("WPA2 and WPA3", self.twinfi("status")[1])
+        self.twinfi("stop")
+
+    def test_falls_back_to_wpa2_when_hostapd_refuses_wpa3(self):
+        self.update_world(hostapd_rejects=["SAE"])
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().method, "hostapd")
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", self.world["hostapd_conf"])
+        self.assertNotIn("ieee80211w", self.world["hostapd_conf"])
+        self.assertEqual(self.state().security, "wpa2")
+        self.assertTrue(any("didn't start with WPA3" in n for n in self.state().notes))
+        self.twinfi("stop")
+
+    def test_wpa2_only_when_the_profile_says_so(self):
+        self.assertEqual(self.twinfi("config", "--set", "security=wpa2")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", self.world["hostapd_conf"])
+        self.assertEqual(self.state().security, "wpa2")
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["security"], "wpa2")
+        self.twinfi("stop")
+
+
 class HostapdNeverEnablesTests(FakeWorldTestCase):
     """hostapd runs but can't bring the AP up (NetworkManager held the interface on a real
     Intel card). twinfi must not report success; it should fall back to NetworkManager."""
