@@ -441,8 +441,10 @@ def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:
     if st is None:
         return None
     wanted = list(blocked or [])
-    if st.method != "hostapd":
+    if st.method != "hostapd" and wanted:
         return f"The running hotspot ({st.method}) can't block devices; the list applies when it next starts."
+    if st.method != "hostapd":
+        return None  # nothing was blocked, so nothing to undo
     added = [mac for mac in wanted if mac not in st.blocked]
     removed = [mac for mac in st.blocked if mac not in wanted]
     failed = []

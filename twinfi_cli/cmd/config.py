@@ -110,10 +110,12 @@ def cmd_config(args) -> int:
     if settings:
         hotspot.require_root("Changing the configuration")
         output.head("twinfi — Configuration")
+        # blocked_macs alone is applied at once (apply_settings says so); the rest at the next start.
+        needs_restart = set(settings) != {"blocked_macs"}
         config = apply_settings(settings)
         if args.generate_password:
             output.reveal_secret("New password", config["password"])
-        if hotspot.current():
+        if needs_restart and hotspot.current():
             output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
         output.blank()
         return 0

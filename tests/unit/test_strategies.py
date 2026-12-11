@@ -320,6 +320,22 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertEqual(state.security, "wpa2")
         self.assertTrue(any("64-digit hex key" in n for n in state.notes))
 
+    def test_no_wait_for_a_hostapd_that_exited_over_wpa3(self):
+        # Under systemd, hostapd reads its config after systemd-run returns.
+        sh = ap_mode_shell(self)
+        no_sae = lambda: "SAE" not in paths.HOSTAPD_CONF.read_text()  # noqa: E731
+        sh.on(
+            "hostapd_cli",
+            fn=lambda argv: strategies.shell.Result(argv, 0, f"state={'ENABLED' if no_sae() else 'DISABLED'}\n", ""),
+        )
+        self.sup.kind = "systemd"
+        self.sup.running = lambda d: no_sae()
+        with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep, Transaction() as tx:
+            state = strategies.HostapdStrategy().start(ctx(), tx)
+            tx.commit()
+        sleep.assert_not_called()
+        self.assertEqual(state.security, "wpa2")
+
     def test_wpa2_only_setting_makes_one_attempt_per_mode(self):
         with self.assertRaises(SetupError):
             self.start_wide(lambda conf: False, security="wpa2")

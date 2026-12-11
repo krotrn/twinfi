@@ -167,7 +167,7 @@ class TwinfiBackend:
 
     def generate_password(self) -> Result:
         return self.privileged(
-            "config", "--generate-password", success="New password set. Devices need it to join again."
+            "config", "--generate-password", success="New password set. A running hotspot uses it after a restart."
         )
 
     def delete_profile(self, name: str) -> Result:
