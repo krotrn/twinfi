@@ -14,6 +14,8 @@ from ..core.output import C
 from ..services import hotspot
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
+# Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
+LIVE_KEYS = {"blocked_macs", "client_limits"}
 
 
 def read_password_stdin() -> str:
@@ -42,6 +44,8 @@ def display(key: str, value) -> Optional[str]:
         return "yes" if value else "no"
     if key in model.MAC_LIST_KEYS:
         return ", ".join(value) if value else None
+    if key == "client_limits":
+        return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) if value else None
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
     return value or None
@@ -49,7 +53,9 @@ def display(key: str, value) -> Optional[str]:
 
 def unset_text(key: str) -> str:
     """What a setting that isn't set means, in words."""
-    return {"allowed_macs": "(anyone with the password)", "blocked_macs": "(none)"}.get(key, "(auto)")
+    return {"allowed_macs": "(anyone with the password)", "blocked_macs": "(none)", "client_limits": "(none)"}.get(
+        key, "(auto)"
+    )
 
 
 def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> dict:
@@ -65,16 +71,20 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
         for key, value in settings.items():
             model.set_field(config, key, value)
         store.save(config)
-        # A new blocklist works at once; other settings (and a profile switch) at the next start.
-        applied = (
-            hotspot.apply_blocklist(config["blocked_macs"]) if "blocked_macs" in settings and not switched else None
-        )
+        # Blocks and speed limits work at once; other settings (and a profile switch) at the next start.
+        applied = []
+        if not switched:
+            if "blocked_macs" in settings:
+                applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
+            if "client_limits" in settings:
+                applied.append(hotspot.apply_limits(config["client_limits"]))
     if not quiet:
         for key in settings:
             shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
             output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
-        if applied:
-            output.info(applied)
+        for message in applied:
+            if message:
+                output.info(message)
     return config
 
 
@@ -91,7 +101,7 @@ def show_profile(name: str, values: dict, reveal: bool) -> None:
             shown = f"{C.YELLOW}{display(key, value)}{C.RESET}"
         else:
             shown = f"{C.DIM}{unset_text(key)}{C.RESET}"
-        output.detail(f"{key:<12} {shown}")
+        output.detail(f"{key:<13} {shown}")
 
 
 def cmd_config(args) -> int:
@@ -110,8 +120,8 @@ def cmd_config(args) -> int:
     if settings:
         hotspot.require_root("Changing the configuration")
         output.head("twinfi — Configuration")
-        # blocked_macs alone is applied at once (apply_settings says so); the rest at the next start.
-        needs_restart = set(settings) != {"blocked_macs"}
+        # blocked_macs and client_limits alone are applied at once (apply_settings says so); the rest at the next start.
+        needs_restart = not set(settings) <= LIVE_KEYS
         config = apply_settings(settings)
         if args.generate_password:
             output.reveal_secret("New password", config["password"])

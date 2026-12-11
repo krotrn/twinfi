@@ -7,7 +7,7 @@ from typing import Dict
 from gi.repository import Adw, Gtk
 
 from ..compat import esc
-from ..helpers import client_subtitle, client_title
+from ..helpers import client_subtitle, client_title, format_rate
 
 
 class ClientRow:
@@ -73,6 +73,8 @@ class ClientsPage:
         self.rows: Dict[str, ClientRow] = {}
         self.blocked_rows: Dict[str, Adw.ActionRow] = {}
         self.unblock_buttons: Dict[str, Gtk.Button] = {}
+        self.limit_rows: Dict[str, Adw.ActionRow] = {}
+        self.unlimit_buttons: Dict[str, Gtk.Button] = {}
 
         self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.empty = Adw.StatusPage(icon_name="network-wireless-offline-symbolic")
@@ -83,8 +85,12 @@ class ClientsPage:
         self.blocked = Adw.PreferencesGroup(
             title="Blocked devices", description="These devices can't join until unblocked."
         )
+        self.limits = Adw.PreferencesGroup(
+            title="Speed limits", description="Saved for devices that aren't connected; they apply when they join."
+        )
         self.page.add(self.group)
         self.page.add(self.blocked)
+        self.page.add(self.limits)
         self.widget.add_named(self.page, "list")
 
     def update(self, data: dict, detect: dict) -> None:
@@ -93,7 +99,11 @@ class ClientsPage:
         # Blocks are saved in the profile: while the hotspot is off, show those, so they can be lifted.
         source = hotspot.get("blocked") if hotspot else (data.get("config") or {}).get("blocked_macs")
         blocked = source or []
-        if not hotspot and not blocked:
+        # Saved speed limits; those of connected devices show in their rows.
+        connected = {c["mac"] for c in clients}
+        saved = (data.get("config") or {}).get("client_limits") or {}
+        limits = {mac: kbps for mac, kbps in saved.items() if mac not in connected}
+        if not hotspot and not blocked and not limits:
             self.empty.set_title("Hotspot is off")
             self.empty.set_description("Devices that join your hotspot appear here.")
             self.widget.set_visible_child_name("empty")
@@ -103,8 +113,9 @@ class ClientsPage:
             self.widget.set_visible_child_name("list")
             self._sync_rows([], False)
             self._sync_blocked(blocked)
+            self._sync_limits(limits)
             return
-        if not clients and not blocked:
+        if not clients and not blocked and not limits:
             self.empty.set_icon_name("network-wireless-hotspot-symbolic")
             self.empty.set_title("No devices yet")
             self.empty.set_description(
@@ -119,6 +130,7 @@ class ClientsPage:
         self.group.set_description(None if can_block else "Blocking devices needs hostapd mode.")
         self._sync_rows(clients, can_block)
         self._sync_blocked(blocked)
+        self._sync_limits(limits)
 
     def _sync_rows(self, clients, can_block) -> None:
         seen = set()
@@ -152,3 +164,22 @@ class ClientsPage:
                 self.unblock_buttons[mac] = button
                 self.blocked.add(row)
         self.blocked.set_visible(bool(self.blocked_rows))
+
+    def _sync_limits(self, limits: Dict[str, int]) -> None:
+        for mac in list(self.limit_rows):
+            if mac not in limits:
+                self.limits.remove(self.limit_rows.pop(mac))
+                self.unlimit_buttons.pop(mac, None)
+        for mac, kbps in limits.items():
+            if mac not in self.limit_rows:
+                row = Adw.ActionRow(title=esc(mac))
+                button = Gtk.Button(label="Remove limit", valign=Gtk.Align.CENTER)
+                button.connect(
+                    "clicked", lambda _b, m=mac: self.window.run_privileged(lambda: self.window.backend.unlimit(m))
+                )
+                row.add_suffix(button)
+                self.limit_rows[mac] = row
+                self.unlimit_buttons[mac] = button
+                self.limits.add(row)
+            self.limit_rows[mac].set_subtitle(f"Limited to {format_rate(kbps)}")
+        self.limits.set_visible(bool(self.limit_rows))

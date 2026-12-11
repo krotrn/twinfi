@@ -252,7 +252,7 @@ tray.py       system tray icon: StatusNotifierItem + com.canonical.dbusmenu
               over Gio D-Bus (no GTK)
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status hero + start/stop, connection details, profile switcher
-  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list
+  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list, saved limits
   settings.py   network settings, profiles, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 compat.py     newest libadwaita widget when available, fallback otherwise

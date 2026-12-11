@@ -133,6 +133,35 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(self.state().blocked, [])
         self.twinfi("stop")
 
+    def test_speed_limits_are_saved_in_the_profile(self):
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "500")[0], 0)
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["client_limits"], {PHONE: 500})
+        self.twinfi("stop")
+        self.update_world(tc=[])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 500)
+        self.assertTrue(any(PHONE in cmd for cmd in self.world["tc"]))
+
+        # Edited in the profile: the running hotspot follows at once.
+        code, out, _ = self.twinfi("config", "--set", f"client_limits={PHONE}=800")
+        self.assertEqual(code, 0)
+        self.assertIn("Applied to the running hotspot", out)
+        self.assertNotIn("Restart the hotspot", out)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 800)
+        self.assertEqual(self.twinfi("config", "--set", "client_limits=")[0], 0)
+        self.assertEqual(self.state().client_limits, {})
+        self.twinfi("stop")
+
+        # While stopped, only the saved limits change, and devices are named by MAC.
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "300")[0], 0)
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["client_limits"], {PHONE: 300})
+        self.assertIn(f"Removed the limit for {PHONE}", self.twinfi("clients", "unlimit", PHONE)[1])
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["client_limits"])
+        self.assertIn("had no limit", self.twinfi("clients", "unlimit", PHONE)[1])
+        self.assertEqual(self.twinfi("clients", "limit", "phone", "300")[0], 2)
+
     def test_unblock_while_stopped(self):
         self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
         code, out, _ = self.twinfi("clients", "unblock", PHONE.upper())
@@ -208,6 +237,16 @@ class FallbackTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("stop")[0], 0)
         self.assertNotIn("twinfi-hotspot", self.world["nm"])
         self.assertNotIn("wlo1_ap", self.world["ifaces"])
+
+    def test_saved_speed_limits_apply_to_a_networkmanager_hotspot(self):
+        self.assertEqual(self.twinfi("config", "--set", f"client_limits={PHONE}=500")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        st = self.state()
+        self.assertEqual(st.method, "nmcli")
+        self.assertEqual(st.client_limits[PHONE]["kbps"], 500)
+        filters = [cmd for cmd in self.world["tc"] if "filter add" in cmd]
+        self.assertTrue(filters and all(f"dev {st.ap_interface} " in cmd and PHONE in cmd for cmd in filters), filters)
+        self.twinfi("stop")
 
     def test_method_option(self):
         code, _, err = self.twinfi("start", "--method", "hostapd")

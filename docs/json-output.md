@@ -64,7 +64,8 @@ Current hotspot, connected devices and configuration. Works without root.
     "interface": null,
     "hidden": false,
     "allowed_macs": null,
-    "blocked_macs": ["aa:bb:cc:dd:ee:ff"]
+    "blocked_macs": ["aa:bb:cc:dd:ee:ff"],
+    "client_limits": {"11:22:33:44:55:66": 8000}
   }
 }
 ```
@@ -77,7 +78,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security` and `method` may be `auto`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security` and `method` may be `auto`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.

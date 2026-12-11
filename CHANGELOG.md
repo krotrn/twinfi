@@ -24,6 +24,13 @@ All notable changes to this project are documented here. The format follows
   with WPA3 offered (some drivers and hostapd builds can't do it), twinfi
   starts it with WPA2 only and says so. The new `security` setting (`auto`,
   `wpa2`) turns WPA3 off for devices that won't join a mixed network.
+- Speed limits stay set. `twinfi clients limit` (and *Limit speed* in the
+  app) now saves the limit in the profile's new `client_limits` setting, so
+  it holds after a stop, a restart or a reboot, and `unlimit` removes it.
+  Both take a MAC address while the hotspot is off, and
+  `twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000"` applies to a
+  running hotspot at once. The app's *Devices* tab lists saved limits of
+  devices that aren't connected, with *Remove limit*.
 - The app's Settings tab can now set everything a profile holds: it adds
   *Security*, *Only these devices may join* (`allowed_macs`), *New Random
   Password* and deleting a profile.

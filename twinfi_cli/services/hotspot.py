@@ -270,7 +270,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         if result is not None:
             result.generated_password = generated
             result.state.start_options = resume_options(opts)
-            _restore_limits(result.state, opts)
+            # The profile's limits, and any set on the hotspot this one replaces.
+            _restore_limits(result.state, {**(config.get("client_limits") or {}), **(opts.client_limits or {})})
             state_store.save(result.state)
             return result
 
@@ -283,11 +284,9 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         raise TwinfiError("Could not start the hotspot.", hints=hints)
 
 
-def _restore_limits(st: HotspotState, opts: StartOptions) -> None:
-    """Re-apply the speed limits of the hotspot this one replaces; say which didn't carry over."""
-    if not opts.client_limits:
-        return
-    for mac, kbps in opts.client_limits.items():
+def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
+    """Apply ``limits`` to the new hotspot; say which couldn't be."""
+    for mac, kbps in limits.items():
         try:
             clients.set_limit(st, mac, kbps)
         except TwinfiError as exc:
@@ -415,6 +414,7 @@ def status() -> dict:
             "hidden": config["hidden"],
             "allowed_macs": config["allowed_macs"],
             "blocked_macs": config["blocked_macs"],
+            "client_limits": config["client_limits"],
         },
     }
 
@@ -429,6 +429,43 @@ def remember_block(mac: str, blocked: bool) -> bool:
     if changed:
         store.save(config)
     return changed
+
+
+def remember_limit(mac: str, kbps: Optional[int]) -> bool:
+    """Save a speed limit (None: remove it) in the active profile. The caller holds the command lock."""
+    config = store.load()
+    changed = model.set_limit(config, mac, kbps)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def apply_limits(limits: Optional[Dict[str, int]]) -> Optional[str]:
+    """Bring the running hotspot's speed limits in line with ``limits``, the profile's new ones.
+
+    Returns what happened, in words for the user, or None when nothing changed.
+    The caller holds the command lock.
+    """
+    st = current()
+    if st is None:
+        return None
+    wanted = dict(limits or {})
+    changed = {mac: kbps for mac, kbps in wanted.items() if st.client_limits.get(mac, {}).get("kbps") != kbps}
+    removed = [mac for mac in st.client_limits if mac not in wanted]
+    failed = []
+    for mac, kbps in changed.items():
+        try:
+            clients.set_limit(st, mac, kbps)
+        except TwinfiError:
+            failed.append(mac)
+    for mac in removed:
+        clients.clear_limit(st, mac)
+    state_store.save(st)
+    if failed:
+        return f"Couldn't limit {', '.join(failed)} now; that applies when the hotspot next starts."
+    if changed or removed:
+        return "Applied to the running hotspot."
+    return None
 
 
 def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:

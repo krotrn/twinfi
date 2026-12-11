@@ -143,6 +143,27 @@ class StartTests(ServiceTestCase):
         with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
             self.assertIsNone(hotspot.apply_blocklist(None))
 
+    def test_apply_limits(self):
+        with mock.patch.object(hotspot, "current", return_value=None):
+            self.assertIsNone(hotspot.apply_limits({"aa:bb:cc:dd:ee:ff": 500}))
+        st = make_state(client_limits={"11:22:33:44:55:66": {"pref": 1, "kbps": 100}})
+        with (
+            mock.patch.object(hotspot, "current", return_value=st),
+            mock.patch.object(hotspot.clients, "set_limit", side_effect=SetupError("no tc")),
+            mock.patch.object(hotspot.clients, "clear_limit") as clear,
+        ):
+            message = hotspot.apply_limits({"aa:bb:cc:dd:ee:ff": 500})
+        self.assertIn("Couldn't limit aa:bb:cc:dd:ee:ff now", message)
+        clear.assert_called_once_with(st, "11:22:33:44:55:66")
+        with mock.patch.object(hotspot, "current", return_value=make_state()):
+            self.assertIsNone(hotspot.apply_limits(None))  # nothing to change
+
+    def test_remember_limit_saves_the_profile(self):
+        self.assertTrue(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", 500))
+        self.assertEqual(store.load()["client_limits"], {"aa:bb:cc:dd:ee:ff": 500})
+        self.assertTrue(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", None))
+        self.assertFalse(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", None))
+
     def test_remember_block_saves_the_profile(self):
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only
