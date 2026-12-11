@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows
   `allowed_macs`, it needs hostapd: with devices blocked, twinfi won't fall
   back to a method that would let them in. `twinfi clients unblock MAC` also
   works while the hotspot is off, and the app's *Devices* tab lists saved
-  blocked devices, with *Unblock*, while the hotspot is off.
+  blocked devices, with *Unblock*, while the hotspot is off. Changing
+  `blocked_macs` with `twinfi config` applies to a running hotspot at once.
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.

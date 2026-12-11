@@ -112,6 +112,21 @@ class StartTests(ServiceTestCase):
         hotspot.start(hotspot.StartOptions(), [strategy])
         self.assertEqual(seen, [["aa:bb:cc:dd:ee:ff"]])
 
+    def test_apply_blocklist(self):
+        with mock.patch.object(hotspot, "current", return_value=None):
+            self.assertIsNone(hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]))
+        with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
+            self.assertIn("can't block devices", hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]))
+        st = make_state(method="hostapd", blocked=["11:22:33:44:55:66"])
+        with (
+            mock.patch.object(hotspot, "current", return_value=st),
+            mock.patch.object(hotspot.clients, "disconnect", side_effect=SetupError("no")),
+            mock.patch.object(hotspot.clients, "unblock") as unblock,
+        ):
+            message = hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"])
+        self.assertIn("hostapd refused to block aa:bb:cc:dd:ee:ff", message)
+        unblock.assert_called_once_with(st, "11:22:33:44:55:66")
+
     def test_remember_block_saves_the_profile(self):
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only

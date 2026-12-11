@@ -117,6 +117,21 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.twinfi("stop")
         self.assertFalse(paths.HOSTAPD_DENY.exists())
 
+    def test_blocklist_setting_applies_to_the_running_hotspot(self):
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        code, out, _ = self.twinfi("config", "--set", f"blocked_macs={PHONE}")
+        self.assertEqual(code, 0)
+        self.assertIn("Applied to the running hotspot", out)
+        self.assertEqual(self.world["denied"], [PHONE])
+        self.assertEqual(self.world["stations"], [])  # blocking also disconnects it
+        self.assertEqual(self.state().blocked, [PHONE])
+
+        self.assertEqual(self.twinfi("config", "--set", "blocked_macs=")[0], 0)
+        self.assertEqual(self.world["denied"], [])
+        self.assertEqual(self.state().blocked, [])
+        self.twinfi("stop")
+
     def test_unblock_while_stopped(self):
         self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
         code, out, _ = self.twinfi("clients", "unblock", PHONE.upper())

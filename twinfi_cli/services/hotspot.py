@@ -412,6 +412,36 @@ def remember_block(mac: str, blocked: bool) -> bool:
     return changed
 
 
+def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:
+    """Bring the running hotspot's blocks in line with ``blocked``, the profile's new list.
+
+    Returns what happened, in words for the user, or None when no hotspot runs.
+    The caller holds the command lock.
+    """
+    st = current()
+    if st is None:
+        return None
+    wanted = list(blocked or [])
+    if st.method != "hostapd":
+        return f"The running hotspot ({st.method}) can't block devices; the list applies when it next starts."
+    added = [mac for mac in wanted if mac not in st.blocked]
+    removed = [mac for mac in st.blocked if mac not in wanted]
+    failed = []
+    for mac in added:
+        try:
+            clients.disconnect(st, mac, block=True)
+        except TwinfiError:
+            failed.append(mac)
+    for mac in removed:
+        clients.unblock(st, mac)
+    state_store.save(st)
+    if failed:
+        return f"hostapd refused to block {', '.join(failed)}; that applies when the hotspot next starts."
+    if added or removed:
+        return "Applied to the running hotspot."
+    return None
+
+
 def with_running_state(action: str):
     """Load the live state for a client-management action (root, locked)."""
     require_root(action)

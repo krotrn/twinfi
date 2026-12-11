@@ -224,8 +224,9 @@ sudo twinfi config --set allowed_macs=      # anyone with the password again
 ```
 
 Blocked devices are saved in the profile's `blocked_macs`, so they stay out
-after a stop, a restart or a reboot. You can also edit the list directly; it
-takes effect at the next start. Like the allowlist, it needs hostapd mode.
+after a stop, a restart or a reboot. You can also edit the list directly; a
+running hotspot applies it at once (devices added to it are disconnected).
+Like the allowlist, it needs hostapd mode.
 
 ```bash
 sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
