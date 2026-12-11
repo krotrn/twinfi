@@ -197,6 +197,7 @@ Settings:
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
+| `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
 
 On most laptop cards a normal hotspot has to share your WiFi's channel, so
 `band` and `channel` can't always be followed. twinfi never ignores them
@@ -242,6 +243,15 @@ sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
 sudo twinfi config --set blocked_macs=      # unblock everyone
 ```
 
+Speed limits are saved the same way, in `client_limits`, and apply from the
+moment a device joins, also after a restart. `twinfi clients limit` and
+`unlimit` take a MAC address while the hotspot is off.
+
+```bash
+sudo twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000, 11:22:33:44:55:66=2000"
+sudo twinfi config --set client_limits=     # no limits
+```
+
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
 MAC; iPhone: *Private Wi-Fi Address*).
@@ -272,7 +282,8 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   your WiFi, connection details, a profile switcher, and **Share**: a QR code
   phones can scan, plus the password.
 - **Devices**: everything connected, with a menu per device to limit its
-  speed, disconnect it, or block it. Blocked devices can be unblocked here.
+  speed, disconnect it, or block it. Blocked devices can be unblocked here,
+  and saved speed limits of devices that aren't connected removed.
 - **Settings**: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), method,
   interface, the devices allowed to join, profiles (create and delete),

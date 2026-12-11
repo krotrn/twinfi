@@ -107,6 +107,8 @@ BASE = {
         "security": "wpa2",
         "interface": None,
         "allowed_macs": ["aa:bb:cc:dd:ee:ff"],
+        # One connected device (its limit shows in its row) and one that isn't.
+        "client_limits": {"aa:bb:cc:dd:ee:ff": 8000, "12:34:56:78:9a:bc": 2000},
     },
 }
 DETECT_OK = {
@@ -520,11 +522,19 @@ def run(app: Adw.Application, out: Path) -> None:
             win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
             pump(0.5)
             assert "unblock" in backend.calls, backend.calls
+            assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"]), "saved limits"
+            win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
+            pump(0.5)
+            assert backend.call_args.get("unlimit") == ("12:34:56:78:9a:bc",), backend.call_args
         if status.get("hotspot"):
             win.show_page("hotspot")
             print("  share dialog", flush=True)
             win.share()
             capture_dialog(win, out / f"{name}-share.png")
+            # A connected device's limit is in its row, not again under Speed limits.
+            connected = {c["mac"] for c in status.get("clients") or []}
+            assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
+            assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
             if win.clients_page.rows:
                 print("  client menu", flush=True)
                 win.show_page("clients")  # a popover can only open on a visible row

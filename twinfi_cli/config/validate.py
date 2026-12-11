@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ..core.errors import UsageError
 
@@ -115,6 +115,29 @@ def mac_list(value: str) -> Optional[List[str]]:
     return macs or None
 
 
+MAX_KBPS = 10_000_000  # 10 Gbps: more than any WiFi link
+
+
+def kbps(value: str) -> int:
+    text = value.strip()
+    if not (text.isascii() and text.isdigit()) or not 0 < int(text) <= MAX_KBPS:
+        raise UsageError(f"A speed limit must be a whole number of Kbps from 1 to {MAX_KBPS}, not {value!r}.")
+    return int(text)
+
+
+def limit_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=KBPS`` pairs separated by commas or spaces; empty means no limits."""
+    limits: Dict[str, int] = {}
+    for item in re.split(r"[,\s]+", value.strip()):
+        if not item:
+            continue
+        address, sep, speed = item.rpartition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=KBPS, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=8000"])
+        limits[mac(address)] = kbps(speed)
+    return limits or None
+
+
 def profile_name(value: str) -> str:
     value = value.strip()
     if not _PROFILE_RE.match(value):
@@ -134,6 +157,7 @@ VALIDATORS = {
     "hidden": flag,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
+    "client_limits": limit_map,
 }
 
 

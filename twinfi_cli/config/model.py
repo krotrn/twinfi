@@ -6,7 +6,7 @@ Shape on disk (config.json, world-readable)::
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "method": ..., "interface": ..., "hidden": false, "allowed_macs": null,
-                               "blocked_macs": null}}
+                               "blocked_macs": null, "client_limits": null}}
     }
 
 Passwords are stored separately (see :mod:`.store`). Runtime facts such as the
@@ -35,6 +35,7 @@ PROFILE_KEYS = (
     "hidden",
     "allowed_macs",
     "blocked_macs",
+    "client_limits",
 )
 MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
 _CHOICE_KEYS = ("band", "channel", "width", "security", "method")
@@ -52,6 +53,7 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     "hidden": False,  # don't broadcast the network name
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
+    "client_limits": None,  # {mac: kbps}: speed limits, upload and download
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -74,7 +76,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", *_CHOICE_KEYS, *MAC_LIST_KEYS):
+        if key in ("hidden", "client_limits", *_CHOICE_KEYS, *MAC_LIST_KEYS):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -85,6 +87,10 @@ def _coerce(key: str, val):
     try:
         if key == "hidden":
             return val if isinstance(val, bool) else validate.flag(str(val))
+        if key == "client_limits":
+            if isinstance(val, dict):
+                val = ",".join(f"{mac}={speed}" for mac, speed in val.items())
+            return validate.limit_map(val) if isinstance(val, str) else None
         if key in _CHOICE_KEYS:
             return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
         if isinstance(val, list):
@@ -174,6 +180,24 @@ def set_blocked(config: dict, mac: str, blocked: bool) -> bool:
         return False
     current = current + [mac] if blocked else [m for m in current if m != mac]
     profile["blocked_macs"] = current or None
+    _resync(config)
+    return True
+
+
+def set_limit(config: dict, mac: str, kbps: Optional[int]) -> bool:
+    """Save (or with None, remove) a speed limit in the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    if kbps is not None:
+        kbps = validate.kbps(str(kbps))
+    profile = config["profiles"][config["active_profile"]]
+    current = dict(profile.get("client_limits") or {})
+    if current.get(mac) == kbps:
+        return False
+    if kbps is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = kbps
+    profile["client_limits"] = current or None
     _resync(config)
     return True
 
