@@ -45,6 +45,33 @@ class MigrateTests(unittest.TestCase):
         self.assertTrue(paths.SECRETS_PATH.exists())
         self.assertFalse(paths.LEGACY_CONFIG_DIR.exists())
 
+    def test_an_interrupted_move_is_finished(self):
+        # Cut short after the passwords moved: config.json, which moves last, is still behind.
+        paths.LEGACY_CONFIG_DIR.mkdir()
+        (paths.LEGACY_CONFIG_DIR / "config.json").write_text("{}")
+        paths.CONFIG_DIR.mkdir()
+        paths.SECRETS_PATH.write_text('{"default": "pw"}')
+        self.assertIn("Moved the apsta settings", migrate())
+        self.assertEqual(paths.CONFIG_PATH.read_text(), "{}")
+        self.assertEqual(paths.SECRETS_PATH.read_text(), '{"default": "pw"}')
+        self.assertFalse(paths.LEGACY_CONFIG_DIR.exists())
+
+    def test_config_moves_last_when_the_directory_cant_be_renamed(self):
+        paths.LEGACY_CONFIG_DIR.mkdir()
+        for name in ("config.json", "secrets.json", "a"):
+            (paths.LEGACY_CONFIG_DIR / name).write_text("{}")
+        paths.CONFIG_DIR.mkdir()
+        moved = []
+        real_move = legacy.shutil.move
+        with (
+            mock.patch("twinfi_cli.legacy.os.rename", side_effect=OSError(16, "Device or resource busy")),
+            mock.patch("twinfi_cli.legacy.shutil.move", side_effect=lambda a, b: moved.append(a) or real_move(a, b)),
+        ):
+            migrate()
+        self.assertTrue(moved[-1].endswith("config.json"), moved)
+        self.assertTrue(paths.SECRETS_PATH.exists())
+        self.assertFalse(paths.LEGACY_CONFIG_DIR.exists())
+
     def test_read_only_etc_postpones_the_move(self):
         paths.LEGACY_CONFIG_DIR.mkdir()
         with mock.patch("shutil.move", side_effect=OSError(30, "Read-only file system")):
