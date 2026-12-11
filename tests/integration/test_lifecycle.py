@@ -246,6 +246,18 @@ class FallbackTests(FakeWorldTestCase):
         self.assertEqual(st.client_limits[PHONE]["kbps"], 500)
         filters = [cmd for cmd in self.world["tc"] if "filter add" in cmd]
         self.assertTrue(filters and all(f"dev {st.ap_interface} " in cmd and PHONE in cmd for cmd in filters), filters)
+
+        # Listing, limiting and disconnecting a device work here too; blocking doesn't.
+        self.update_world(stations=[{"mac": PHONE}])
+        listed = self.twinfi_json("clients", "--json")
+        self.assertEqual([(c["mac"], c["limit_kbps"]) for c in listed], [(PHONE, 500)])
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "800")[0], 0)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 800)
+        self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 0)
+        self.assertEqual(self.world["stations"], [])
+        code, _, err = self.twinfi("clients", "disconnect", PHONE, "--block")
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs hostapd", err)
         self.twinfi("stop")
 
     def test_method_option(self):
@@ -416,6 +428,8 @@ class WifiDirectWorld(FakeWorldTestCase):
             sysfs.mkdir(parents=True, exist_ok=True)
             (sysfs / "operstate").write_text("up\n")
         if verb == "P2P_GROUP_REMOVE":
+            if not sysfs.exists():
+                return "FAIL\n"  # as wpa_supplicant answers for a group that is already gone
             data = self.world
             data["ifaces"].pop(args[0], None)
             (self.root / "world.json").write_text(json.dumps(data))
@@ -456,6 +470,30 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertEqual(self.wpa.networks, {})  # wpa_supplicant's own copy of the group is gone too
         self.assertEqual(self.world["iptables"], [])
         self.assertIsNone(self.state())
+
+    def test_saved_speed_limits_apply_to_the_group(self):
+        self.twinfi("config", "--set", "band=bg")
+        self.twinfi("config", "--set", f"client_limits={PHONE}=500")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        st = self.state()
+        self.assertEqual((st.method, st.client_limits[PHONE]["kbps"]), ("p2p", 500))
+
+        def filters():
+            return [cmd for cmd in self.world["tc"] if "filter add" in cmd and PHONE in cmd]
+
+        self.assertTrue(filters() and all("dev p2p-wlo1-0 " in cmd for cmd in filters()), filters())
+
+        # The group (and its interface, with the filters on it) goes away under the hotspot,
+        # e.g. wpa_supplicant restarted: twinfi sees the hotspot as down, and the start that
+        # follows (the watcher's, or the user's) sets the limits on the new interface.
+        self.answer("P2P_GROUP_REMOVE p2p-wlo1-0")
+        self.update_world(tc=[])
+        self.assertTrue(self.twinfi_json("status", "--json")["stale"])
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 500)
+        self.assertTrue(filters() and all("dev p2p-wlo1-0 " in cmd for cmd in filters()), filters())
+        self.twinfi("stop")
 
     def test_refused_group_rolls_back_and_explains(self):
         self.refuse = {"P2P_GROUP_ADD"}
