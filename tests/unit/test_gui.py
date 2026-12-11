@@ -231,6 +231,19 @@ class HelperTests(unittest.TestCase):
             self.assertFalse(path.exists())
             helpers.set_login_start(False, path)  # already off
 
+    def test_mac_list_like_the_cli(self):
+        text = "AA-BB-CC-DD-EE-FF, 11:22:33:44:55:66 aa:bb:cc:dd:ee:ff"
+        self.assertEqual(helpers.parse_macs(text), validate.mac_list(text))
+        self.assertEqual(helpers.parse_macs("  "), [])
+        with self.assertRaises(ValueError) as ctx:
+            helpers.parse_macs("aa:bb:cc:dd:ee:ff, phone")
+        self.assertEqual(str(ctx.exception), "phone")
+
+    def test_deletable_profiles(self):
+        config = {"active_profile": "travel", "profiles": ["default", "travel", "home"]}
+        self.assertEqual(helpers.deletable_profiles(config), ["home"])
+        self.assertEqual(helpers.deletable_profiles({}), [])
+
     def test_method_and_channel_choices(self):
         self.assertEqual([m[0] for m in helpers.METHODS], ["auto", "hostapd", "nmcli", "p2p", "nmcli-single"])
         five = helpers.channel_options("a")
@@ -310,6 +323,20 @@ class BackendTests(unittest.TestCase):
 
     def test_speed_choices_match_the_cli(self):
         self.assertEqual([value for value, _, _ in helpers.WIDTHS], list(validate.WIDTHS))
+        self.assertEqual([value for value, _, _ in helpers.SECURITY], list(validate.SECURITY))
+
+    def test_security_and_allowlist_are_saved(self):
+        with mock.patch.object(backend.subprocess, "run", return_value=completed()) as run:
+            self.b.save_config(
+                "Cafe", "", "a", "", security="wpa2", allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]
+            )
+        argv = run.call_args[0][0]
+        self.assertIn("security=wpa2", argv)
+        self.assertIn("allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66", argv)
+        with mock.patch.object(backend.subprocess, "run", return_value=completed()) as run:
+            self.b.save_config("Cafe", "", "a", "", allowed_macs=[])
+        self.assertIn("allowed_macs=", run.call_args[0][0])  # anyone with the password
+        self.assertIsNone(validate.profile_value("allowed_macs", ""))
 
     def test_start_waits_longer_than_other_actions(self):
         with mock.patch.object(backend.subprocess, "run", return_value=completed()) as run:
@@ -360,6 +387,8 @@ class BackendTests(unittest.TestCase):
             for call, tail in (
                 (lambda: self.b.use_profile("travel"), ["profile", "use", "travel"]),
                 (lambda: self.b.create_profile("t2"), ["profile", "create", "t2"]),
+                (lambda: self.b.delete_profile("t2"), ["profile", "delete", "t2"]),
+                (lambda: self.b.generate_password(), ["config", "--generate-password"]),
                 (lambda: self.b.disconnect("phone", block=True), ["clients", "disconnect", "phone", "--block"]),
                 (lambda: self.b.unblock("aa"), ["clients", "unblock", "aa"]),
                 (lambda: self.b.limit("phone", 100), ["clients", "limit", "phone", "100"]),

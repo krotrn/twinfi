@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
-from typing import NamedTuple, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
 APP_ID = "com.github.twinfi.Gtk"
 # The tray shows the app's own icon: theme Wi-Fi icons look like the network applet's.
@@ -48,6 +49,12 @@ WIDTHS = [
     ("wide", "Fastest", "Wide channel and Wi-Fi 6 if the card can"),
     ("20", "Most compatible", "20 MHz channel; try this if devices drop"),
 ]
+# The ``security`` setting: (value, label, what it means).
+SECURITY = [
+    ("auto", "WPA2 and WPA3", "WPA3 for devices that support it, in hostapd mode"),
+    ("wpa2", "WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
+]
+_MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 # Channels people can pick; the card may still forbid some (twinfi then says so).
 CHANNELS = {
     "bg": [str(n) for n in range(1, 14)],
@@ -64,6 +71,26 @@ def channel_options(band: str) -> list:
 def index_of(options: list, value) -> int:
     """Position of ``value`` among (value, ...) tuples, or 0 (the first, "automatic") if absent."""
     return next((i for i, option in enumerate(options) if option[0] == value), 0)
+
+
+def parse_macs(text: str) -> List[str]:
+    """MAC addresses separated by commas or spaces, as the CLI takes them; ValueError names a bad one."""
+    macs: List[str] = []
+    for item in re.split(r"[,\s]+", text.strip()):
+        mac = item.lower().replace("-", ":")
+        if not item:
+            continue
+        if not _MAC_RE.match(mac):
+            raise ValueError(item)
+        if mac not in macs:
+            macs.append(mac)
+    return macs
+
+
+def deletable_profiles(config: dict) -> List[str]:
+    """Profiles that ``twinfi profile delete`` accepts: not the active one, not "default"."""
+    active = config.get("active_profile")
+    return [name for name in config.get("profiles") or [] if name not in (active, "default")]
 
 
 def escape_wifi_field(value: str) -> str:

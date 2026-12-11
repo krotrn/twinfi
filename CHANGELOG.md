@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
   with WPA3 offered (some drivers and hostapd builds can't do it), twinfi
   starts it with WPA2 only and says so. The new `security` setting (`auto`,
   `wpa2`) turns WPA3 off for devices that won't join a mixed network.
+- The app's Settings tab can now set everything a profile holds: it adds
+  *Security*, *Only these devices may join* (`allowed_macs`), *New Random
+  Password* and deleting a profile.
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.

@@ -104,7 +104,9 @@ BASE = {
         "band": "a",
         "channel": "157",
         "method": "p2p",
+        "security": "wpa2",
         "interface": None,
+        "allowed_macs": ["aa:bb:cc:dd:ee:ff"],
     },
 }
 DETECT_OK = {
@@ -151,6 +153,7 @@ class FakeBackend:
     def __init__(self, status, detect):
         self._status, self._detect = status, detect
         self.calls = []
+        self.call_args: dict = {}
 
     def available(self):
         return True
@@ -170,6 +173,7 @@ class FakeBackend:
     def __getattr__(self, name):
         def call(*args, **kwargs):
             self.calls.append(name)
+            self.call_args[name] = args
             return Result(True, f"{name} done")
 
         return call
@@ -456,6 +460,41 @@ def check_tray(app: Adw.Application) -> None:
     pump(0.2)
 
 
+def check_settings(app: Adw.Application) -> None:
+    """Security, the allowlist, a new password and profile deletion reach the CLI."""
+    from twinfi_gui.helpers import SECURITY
+
+    backend = FakeBackend(*SCENARIOS["off"])
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("settings")
+    page = win.settings_page
+    assert SECURITY[page.security.get_selected()][0] == "wpa2", page.security.get_selected()
+    assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
+    assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
+
+    page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
+    page._on_save()
+    pump(0.3)
+    assert "save_config" not in backend.calls, "saved a list with a bad MAC address"
+    page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
+    page.security.set_selected(0)
+    page._on_save()
+    pump(0.5)
+    args = backend.call_args["save_config"]
+    assert args[-2:] == ("auto", ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]), args
+
+    page._on_generate_password()
+    pump(0.5)
+    assert "generate_password" in backend.calls, backend.calls
+    page.delete_btn.emit("clicked")
+    pump(0.5)
+    assert backend.call_args.get("delete_profile") == ("travel",), backend.call_args
+    win.close()
+    pump(0.2)
+
+
 def run(app: Adw.Application, out: Path) -> None:
     compat.register_bundled_icons("com.github.twinfi.Gtk")
     compat.ensure_font_dpi()  # same startup steps as twinfi_gui.app
@@ -521,6 +560,9 @@ def run(app: Adw.Application, out: Path) -> None:
     assert why.hotspot_page.why.get_visible(), "notes of a running hotspot aren't shown"
     screenshot(why.hotspot_page.why, out / "on-hotspot-why.png")
     why.close()
+
+    print("settings", flush=True)
+    check_settings(app)
 
     print("about window", flush=True)
     host = TwinfiWindow(app, FakeBackend(*SCENARIOS["off"]))
