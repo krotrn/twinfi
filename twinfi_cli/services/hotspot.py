@@ -8,7 +8,7 @@ fix things itself; errors carry hints and the CLI renders them.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .. import state as state_store
@@ -35,6 +35,9 @@ class StartOptions:
     wait_sta: float = 0.0
     interface: Optional[str] = None
     basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
+    # Kept from the hotspot this start replaces (the watcher restarting it), so a
+    # restart doesn't lift speed limits. Blocked devices are in the profile.
+    client_limits: Dict[str, int] = field(default_factory=dict)  # mac -> Kbps
 
 
 @dataclass
@@ -83,9 +86,9 @@ def select_interface(config: dict, override: Optional[str]) -> interfaces.WifiIn
         raise HardwareError("No WiFi interfaces found.", hints=["Check: twinfi detect"])
     wanted = override or config.get("interface")
     if wanted:
-        for iface in ifaces:
-            if iface.name == wanted:
-                return iface
+        for candidate in ifaces:
+            if candidate.name == wanted:
+                return candidate
         raise UsageError(
             f"Configured interface '{wanted}' not found.",
             hints=["Reset to auto-detect: sudo twinfi config --set interface=auto", "List interfaces: twinfi detect"],
@@ -238,10 +241,12 @@ def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardw
         sta_channel_usable=choice.sta_channel_usable,
         hidden=bool(config.get("hidden")),
         allowed_macs=list(config.get("allowed_macs") or []),
+        blocked=list(config.get("blocked_macs") or []),
         channel_problem=choice.problem,
         notes=notes,
         sta_channel=sta_channel,
         width="20" if opts.basic_radio else config["width"],
+        security=config["security"],
     )
 
 
@@ -264,6 +269,10 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result, skipped, failures = _try_methods(ctx, method, methods)
         if result is not None:
             result.generated_password = generated
+            result.state.start_options = resume_options(opts)
+            # The profile's limits, and any set on the hotspot this one replaces.
+            _restore_limits(result.state, {**(config.get("client_limits") or {}), **(opts.client_limits or {})})
+            state_store.save(result.state)
             return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
@@ -273,6 +282,31 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             tried = [h for h in hints if h.startswith(("p2p:", "nmcli-single:"))]
             raise HardwareError(problem.message, hints=problem.hints + tried)
         raise TwinfiError("Could not start the hotspot.", hints=hints)
+
+
+def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
+    """Apply ``limits`` to the new hotspot; say which couldn't be."""
+    for mac, kbps in limits.items():
+        try:
+            clients.set_limit(st, mac, kbps)
+        except TwinfiError as exc:
+            st.notes.append(f"The speed limit for {mac} was lost: {exc.message}")
+
+
+def resume_options(opts: StartOptions) -> Dict[str, object]:
+    """The options of ``opts`` that the profile doesn't hold, to start the same way after resume."""
+    return {"method": opts.method, "interface": opts.interface, "allow_disconnect": opts.allow_disconnect}
+
+
+def with_resume_options(opts: StartOptions, saved: Dict[str, object]) -> StartOptions:
+    """``opts`` completed with ``saved`` (from :func:`resume_options`); what ``opts`` sets itself wins."""
+    method, interface = saved.get("method"), saved.get("interface")
+    return replace(
+        opts,
+        method=opts.method or (method if isinstance(method, str) else None),
+        interface=opts.interface or (interface if isinstance(interface, str) else None),
+        allow_disconnect=opts.allow_disconnect or saved.get("allow_disconnect") is True,
+    )
 
 
 def _may_change_band(config: dict, ctx: StartContext) -> bool:
@@ -374,12 +408,96 @@ def status() -> dict:
             "band": config["band"],
             "channel": config["channel"],
             "width": config["width"],
+            "security": config["security"],
             "method": config["method"],
             "interface": config["interface"],
             "hidden": config["hidden"],
             "allowed_macs": config["allowed_macs"],
+            "blocked_macs": config["blocked_macs"],
+            "client_limits": config["client_limits"],
         },
     }
+
+
+def remember_block(mac: str, blocked: bool) -> bool:
+    """Save ``mac`` in (or remove it from) the active profile's blocklist, for later starts.
+
+    True if that changed the list. The caller holds the command lock.
+    """
+    config = store.load()
+    changed = model.set_blocked(config, mac, blocked)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_limit(mac: str, kbps: Optional[int]) -> bool:
+    """Save a speed limit (None: remove it) in the active profile. The caller holds the command lock."""
+    config = store.load()
+    changed = model.set_limit(config, mac, kbps)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def apply_limits(limits: Optional[Dict[str, int]]) -> Optional[str]:
+    """Bring the running hotspot's speed limits in line with ``limits``, the profile's new ones.
+
+    Returns what happened, in words for the user, or None when nothing changed.
+    The caller holds the command lock.
+    """
+    st = current()
+    if st is None:
+        return None
+    wanted = dict(limits or {})
+    changed = {mac: kbps for mac, kbps in wanted.items() if st.client_limits.get(mac, {}).get("kbps") != kbps}
+    removed = [mac for mac in st.client_limits if mac not in wanted]
+    failed = []
+    for mac, kbps in changed.items():
+        try:
+            clients.set_limit(st, mac, kbps)
+        except TwinfiError:
+            failed.append(mac)
+    for mac in removed:
+        clients.clear_limit(st, mac)
+    state_store.save(st)
+    if failed:
+        return f"Couldn't limit {', '.join(failed)} now; that applies when the hotspot next starts."
+    if changed or removed:
+        return "Applied to the running hotspot."
+    return None
+
+
+def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:
+    """Bring the running hotspot's blocks in line with ``blocked``, the profile's new list.
+
+    Returns what happened, in words for the user, or None when no hotspot runs.
+    The caller holds the command lock.
+    """
+    st = current()
+    if st is None:
+        return None
+    wanted = list(blocked or [])
+    if st.method != "hostapd" and wanted:
+        return f"The running hotspot ({st.method}) can't block devices; the list applies when it next starts."
+    if st.method != "hostapd":
+        return None  # nothing was blocked, so nothing to undo
+    added = [mac for mac in wanted if mac not in st.blocked]
+    removed = [mac for mac in st.blocked if mac not in wanted]
+    failed = []
+    for mac in added:
+        try:
+            clients.disconnect(st, mac, block=True)
+        except TwinfiError:
+            failed.append(mac)
+    for mac in removed:
+        clients.unblock(st, mac)
+    state_store.save(st)
+    if failed:
+        return f"hostapd refused to block {', '.join(failed)}; that applies when the hotspot next starts."
+    if added or removed:
+        return "Applied to the running hotspot."
+    return None
 
 
 def with_running_state(action: str):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ..core.errors import UsageError
 
@@ -18,6 +18,8 @@ BANDS = ("auto", "bg", "a")
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
 WIDTHS = ("auto", "wide", "20")
+# "auto": WPA2 and WPA3 where the hotspot can offer both; "wpa2": WPA2 only.
+SECURITY = ("auto", "wpa2")
 
 
 def ssid(value: str) -> str:
@@ -48,9 +50,11 @@ def band(value: str) -> str:
 
 
 def channel(value: str) -> str:
-    if value.strip().lower() == "auto":
+    value = value.strip()
+    if value.lower() == "auto":
         return "auto"
-    if not value.isdigit() or not 1 <= int(value) <= 196:
+    # isascii: str.isdigit() also accepts "²" and other digits int() rejects.
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 196:
         raise UsageError("channel must be 'auto' or a number between 1 and 196.")
     return str(int(value))
 
@@ -68,6 +72,13 @@ def width(value: str) -> str:
     value = value.strip().lower()
     if value not in WIDTHS:
         raise UsageError("width must be 'auto', 'wide' (fastest the card can do) or '20' (MHz, most compatible).")
+    return value
+
+
+def security(value: str) -> str:
+    value = value.strip().lower()
+    if value not in SECURITY:
+        raise UsageError("security must be 'auto' (WPA2 and WPA3 where possible) or 'wpa2' (WPA2 only).")
     return value
 
 
@@ -104,6 +115,29 @@ def mac_list(value: str) -> Optional[List[str]]:
     return macs or None
 
 
+MAX_KBPS = 10_000_000  # 10 Gbps: more than any WiFi link
+
+
+def kbps(value: str) -> int:
+    text = value.strip()
+    if not (text.isascii() and text.isdigit()) or not 0 < int(text) <= MAX_KBPS:
+        raise UsageError(f"A speed limit must be a whole number of Kbps from 1 to {MAX_KBPS}, not {value!r}.")
+    return int(text)
+
+
+def limit_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=KBPS`` pairs separated by commas or spaces; empty means no limits."""
+    limits: Dict[str, int] = {}
+    for item in re.split(r"[,\s]+", value.strip()):
+        if not item:
+            continue
+        address, sep, speed = item.rpartition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=KBPS, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=8000"])
+        limits[mac(address)] = kbps(speed)
+    return limits or None
+
+
 def profile_name(value: str) -> str:
     value = value.strip()
     if not _PROFILE_RE.match(value):
@@ -118,10 +152,17 @@ VALIDATORS = {
     "channel": channel,
     "method": method,
     "width": width,
+    "security": security,
     "interface": interface,
     "hidden": flag,
     "allowed_macs": mac_list,
+    "blocked_macs": mac_list,
+    "client_limits": limit_map,
 }
+
+
+# What clearing a setting sets it to; the rest become None.
+_UNSET = {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto", "security": "auto"}
 
 
 def profile_value(key: str, value: Optional[str]):
@@ -130,5 +171,5 @@ def profile_value(key: str, value: Optional[str]):
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):
         if key == "ssid":
             raise UsageError("ssid cannot be empty.")
-        return {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto"}.get(key)
+        return _UNSET.get(key)
     return VALIDATORS[key](value)

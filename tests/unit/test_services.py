@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import state as state_store
-from twinfi_cli.config import store
+from twinfi_cli.config import model, store
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from twinfi_cli.hw.capability import HardwareCapability
@@ -95,6 +95,88 @@ class StartTests(ServiceTestCase):
             hotspot.start(hotspot.StartOptions(), [FakeStrategy("a", reason="nope"), FakeStrategy("b", error="boom")])
         self.assertEqual(ctx.exception.hints, ["a: nope", "b: boom"])
         self.assertIsNone(state_store.load())
+
+    def test_restart_restores_speed_limits(self):
+        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
+        with mock.patch.object(hotspot.clients, "set_limit") as set_limit:
+            result = hotspot.start(opts, [FakeStrategy("a")])
+        set_limit.assert_called_once_with(result.state, "11:22:33:44:55:66", 500)
+
+    def test_profile_blocklist_reaches_the_strategy(self):
+        config = store.load()
+        model.set_blocked(config, "AA:BB:CC:DD:EE:FF", True)
+        store.save(config)
+        seen = []
+        strategy = FakeStrategy("a")
+        strategy.unavailable = lambda ctx: seen.append(ctx.blocked)
+        hotspot.start(hotspot.StartOptions(), [strategy])
+        self.assertEqual(seen, [["aa:bb:cc:dd:ee:ff"]])
+
+    def test_apply_blocklist(self):
+        with mock.patch.object(hotspot, "current", return_value=None):
+            self.assertIsNone(hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]))
+        with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
+            self.assertIn("can't block devices", hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]))
+        st = make_state(method="hostapd", blocked=["11:22:33:44:55:66"])
+        with (
+            mock.patch.object(hotspot, "current", return_value=st),
+            mock.patch.object(hotspot.clients, "disconnect", side_effect=SetupError("no")),
+            mock.patch.object(hotspot.clients, "unblock") as unblock,
+        ):
+            message = hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"])
+        self.assertIn("hostapd refused to block aa:bb:cc:dd:ee:ff", message)
+        unblock.assert_called_once_with(st, "11:22:33:44:55:66")
+
+    def test_start_options_are_kept_for_resume(self):
+        opts = hotspot.StartOptions(method="a", allow_disconnect=True)
+        hotspot.start(opts, [FakeStrategy("a")])
+        saved = state_store.load().start_options
+        self.assertEqual(saved, {"method": "a", "interface": None, "allow_disconnect": True})
+
+        again = hotspot.with_resume_options(hotspot.StartOptions(), saved)
+        self.assertEqual((again.method, again.interface, again.allow_disconnect), ("a", None, True))
+        # What is given now wins; junk in the marker is ignored.
+        mine = hotspot.with_resume_options(hotspot.StartOptions(method="b"), {"method": "a", "interface": 3})
+        self.assertEqual((mine.method, mine.interface, mine.allow_disconnect), ("b", None, False))
+
+    def test_clearing_the_blocklist_of_a_hotspot_that_cant_block(self):
+        with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
+            self.assertIsNone(hotspot.apply_blocklist(None))
+
+    def test_apply_limits(self):
+        with mock.patch.object(hotspot, "current", return_value=None):
+            self.assertIsNone(hotspot.apply_limits({"aa:bb:cc:dd:ee:ff": 500}))
+        st = make_state(client_limits={"11:22:33:44:55:66": {"pref": 1, "kbps": 100}})
+        with (
+            mock.patch.object(hotspot, "current", return_value=st),
+            mock.patch.object(hotspot.clients, "set_limit", side_effect=SetupError("no tc")),
+            mock.patch.object(hotspot.clients, "clear_limit") as clear,
+        ):
+            message = hotspot.apply_limits({"aa:bb:cc:dd:ee:ff": 500})
+        self.assertIn("Couldn't limit aa:bb:cc:dd:ee:ff now", message)
+        clear.assert_called_once_with(st, "11:22:33:44:55:66")
+        with mock.patch.object(hotspot, "current", return_value=make_state()):
+            self.assertIsNone(hotspot.apply_limits(None))  # nothing to change
+
+    def test_remember_limit_saves_the_profile(self):
+        self.assertTrue(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", 500))
+        self.assertEqual(store.load()["client_limits"], {"aa:bb:cc:dd:ee:ff": 500})
+        self.assertTrue(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", None))
+        self.assertFalse(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", None))
+
+    def test_remember_block_saves_the_profile(self):
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only
+        self.assertEqual(store.load()["blocked_macs"], ["aa:bb:cc:dd:ee:ff"])
+        hotspot.remember_block("aa:bb:cc:dd:ee:ff", False)
+        self.assertIsNone(store.load()["blocked_macs"])
+
+    def test_lost_speed_limit_does_not_fail_the_start(self):
+        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
+        with mock.patch.object(hotspot.clients, "set_limit", side_effect=SetupError("no tc")):
+            result = hotspot.start(opts, [FakeStrategy("a")])
+        self.assertIn("The speed limit for 11:22:33:44:55:66 was lost: no tc", result.state.notes)
+        self.assertEqual(state_store.load().notes, result.state.notes)
 
     def test_generates_password_once(self):
         result = hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
@@ -284,6 +366,13 @@ class SpeedTrialTests(unittest.TestCase):
     def test_restarts_fast_after_late_trouble(self):
         self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
 
+    def test_restart_keeps_speed_limits(self):
+        st = make_state(client_limits={"11:22:33:44:55:66": {"pref": 49152, "kbps": 500}})
+        opts = watch.carry_limits(hotspot.StartOptions(method="hostapd"), st)
+        self.assertEqual(opts.client_limits, {"11:22:33:44:55:66": 500})
+        self.assertEqual(opts.method, "hostapd")
+        self.assertIs(watch.carry_limits(opts, None), opts)
+
 
 class WatcherTests(unittest.TestCase):
     def setUp(self):
@@ -312,6 +401,26 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(start.call_count, 2)
         stop.assert_called_once()
+
+    def test_failed_stop_is_retried_instead_of_crashing(self):
+        states = iter([make_state(), make_state(), None])
+        with (
+            mock.patch.object(watch.hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(watch.hotspot, "stop", side_effect=[TwinfiError("busy"), None]) as stop,
+            mock.patch.object(watch.state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, False, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(start.call_count, 2)  # the first start, then the restart after the second stop
 
     def test_adopts_running_hotspot_and_stops_on_signal(self):
         watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)

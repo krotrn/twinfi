@@ -121,6 +121,12 @@ class AvailabilityTests(unittest.TestCase):
         c.allowed_macs = ["aa:bb:cc:dd:ee:ff"]
         self.assertIn("allowed_macs needs hostapd", strategies.P2pStrategy().unavailable(c))
 
+    def test_blocklist_needs_hostapd(self):
+        c = ctx(allow=True)
+        c.blocked = ["aa:bb:cc:dd:ee:ff"]
+        for strategy in (strategies.P2pStrategy(), strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
+            self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c))
+
     def test_without_nmcli(self):
         FakeShell([]).install(self)
         self.assertIn("nmcli", strategies.NmVirtualStrategy().unavailable(ctx()))
@@ -189,6 +195,23 @@ class HostapdStrategyTests(unittest.TestCase):
         strategies.HostapdStrategy().stop(state)
         self.assertFalse(paths.HOSTAPD_ACCEPT.exists())
 
+    def test_devices_blocked_before_a_restart_stay_blocked(self):
+        ap_mode_shell(self)
+        c = ctx()
+        c.allowed_macs, c.blocked = ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"], ["11:22:33:44:55:66"]
+        with Transaction() as tx:
+            state = strategies.HostapdStrategy().start(c, tx)
+            tx.commit()
+        conf = paths.HOSTAPD_CONF.read_text()
+        self.assertIn(f"deny_mac_file={paths.HOSTAPD_DENY}", conf)
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), "11:22:33:44:55:66\n")
+        # hostapd lets in anyone on the accept list, so a blocked device must leave it.
+        self.assertEqual(paths.HOSTAPD_ACCEPT.read_text(), "aa:bb:cc:dd:ee:ff\n")
+        self.assertEqual(state.blocked, ["11:22:33:44:55:66"])
+        self.assertEqual(state.allowed_macs, c.allowed_macs)
+        strategies.HostapdStrategy().stop(state)
+        self.assertFalse(paths.HOSTAPD_DENY.exists())
+
     def test_hostapd_not_coming_up_rolls_back(self):
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.hostapd.wait_enabled", return_value=False):
@@ -199,6 +222,17 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertEqual(self.sup.stopped, ["hostapd"])
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
+
+    def test_failed_sharing_removes_the_leases(self):
+        ap_mode_shell(self)
+        # dnsmasq is up and has handed out a lease when the NAT rules fail.
+        self.sup.start = lambda d: paths.DNSMASQ_LEASES.write_text("0 aa:bb:cc:dd:ee:ff 10.42.42.10 phone *\n")
+        with mock.patch("twinfi_cli.net.firewall.apply", side_effect=SetupError("no iptables")):
+            with self.assertRaises(SetupError):
+                with Transaction() as tx:
+                    strategies.HostapdStrategy().start(ctx(), tx)
+        self.assertFalse(paths.DNSMASQ_LEASES.exists())
+        self.assertFalse(paths.DNSMASQ_CONF.exists())
 
     def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n", width="wide", **changes):
         """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
@@ -268,6 +302,45 @@ class HostapdStrategyTests(unittest.TestCase):
             self.start_wide(lambda conf: False)
         self.assertFalse(paths.HOSTAPD_CONF.exists())
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
+
+    def test_offers_wpa3_and_steps_down_to_wpa2_only_last(self):
+        state = self.start_wide(lambda conf: True)
+        self.assertEqual(state.security, "wpa2/wpa3")
+        self.assertIn("SAE", self.tried[0])
+        # Every radio mode is tried with WPA3 before WPA3 is given up, with the plainest one.
+        state = self.start_wide(lambda conf: "SAE" not in conf)
+        self.assertEqual(len(self.tried), 4)
+        self.assertNotIn("SAE", self.tried[-1])
+        self.assertNotIn("ht_capab", self.tried[-1])
+        self.assertEqual(state.security, "wpa2")
+        self.assertTrue(any("set security to wpa2" in n for n in state.notes))
+
+    def test_a_raw_key_means_wpa2_only(self):
+        state = self.start_wide(lambda conf: True, password="ab" * 32)
+        self.assertEqual(state.security, "wpa2")
+        self.assertTrue(any("64-digit hex key" in n for n in state.notes))
+
+    def test_no_wait_for_a_hostapd_that_exited_over_wpa3(self):
+        # Under systemd, hostapd reads its config after systemd-run returns.
+        sh = ap_mode_shell(self)
+        no_sae = lambda: "SAE" not in paths.HOSTAPD_CONF.read_text()  # noqa: E731
+        sh.on(
+            "hostapd_cli",
+            fn=lambda argv: strategies.shell.Result(argv, 0, f"state={'ENABLED' if no_sae() else 'DISABLED'}\n", ""),
+        )
+        self.sup.kind = "systemd"
+        self.sup.running = lambda d: no_sae()
+        with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep, Transaction() as tx:
+            state = strategies.HostapdStrategy().start(ctx(), tx)
+            tx.commit()
+        sleep.assert_not_called()
+        self.assertEqual(state.security, "wpa2")
+
+    def test_wpa2_only_setting_makes_one_attempt_per_mode(self):
+        with self.assertRaises(SetupError):
+            self.start_wide(lambda conf: False, security="wpa2")
+        self.assertEqual(len(self.tried), 3)
+        self.assertFalse(any("SAE" in conf for conf in self.tried))
 
     def test_wait_gives_up_early_when_hostapd_exited(self):
         ap_mode_shell(self, ap_up=False)

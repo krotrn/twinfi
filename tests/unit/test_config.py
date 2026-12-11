@@ -26,6 +26,7 @@ class ValidateTests(unittest.TestCase):
     def test_band_channel_interface_profile(self):
         self.assertEqual(validate.band("a"), "a")
         self.assertEqual(validate.channel("06"), "6")
+        self.assertEqual(validate.channel(" 11 "), "11")
         self.assertIsNone(validate.interface("auto"))
         self.assertEqual(validate.interface("wlx00c0ca123456"), "wlx00c0ca123456")
         self.assertEqual(validate.profile_name(" travel "), "travel")
@@ -33,6 +34,7 @@ class ValidateTests(unittest.TestCase):
             (validate.band, "6g"),
             (validate.channel, "0"),
             (validate.channel, "x"),
+            (validate.channel, "²"),
             (validate.interface, "a;b"),
             (validate.profile_name, "has space"),
         ):
@@ -68,6 +70,38 @@ class ValidateTests(unittest.TestCase):
         with self.assertRaises(UsageError):
             validate.profile_value("width", "80")
 
+    def test_security(self):
+        for value, expected in (("auto", "auto"), ("WPA2", "wpa2"), ("", "auto")):
+            self.assertEqual(validate.profile_value("security", value), expected)
+        with self.assertRaises(UsageError):
+            validate.profile_value("security", "wpa3")
+        self.assertEqual(model.normalize({"ssid": "Old"})["security"], "auto")
+        self.assertEqual(model.normalize({"security": "bogus"})["security"], "auto")
+
+    def test_client_limits(self):
+        value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")
+        self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 8000, "11:22:33:44:55:66": 500})
+        self.assertIsNone(validate.profile_value("client_limits", ""))
+        for bad in ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff=0", "aa:bb:cc:dd:ee:ff=fast", "phone=500", "x=²"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.profile_value("client_limits", bad)
+        # Stored as a JSON object; a hand-edited file with junk loses only that setting.
+        self.assertEqual(
+            model.normalize({"client_limits": {"AA:BB:CC:DD:EE:FF": 64}})["client_limits"], {"aa:bb:cc:dd:ee:ff": 64}
+        )
+        self.assertIsNone(model.normalize({"client_limits": {"aa:bb:cc:dd:ee:ff": -1}})["client_limits"])
+        self.assertIsNone(model.normalize({"client_limits": 5})["client_limits"])
+
+    def test_set_limit(self):
+        config = model.normalize({})
+        self.assertTrue(model.set_limit(config, "AA:BB:CC:DD:EE:FF", 500))
+        self.assertFalse(model.set_limit(config, "aa:bb:cc:dd:ee:ff", 500))
+        self.assertEqual(config["client_limits"], {"aa:bb:cc:dd:ee:ff": 500})
+        with self.assertRaises(UsageError):
+            model.set_limit(config, "aa:bb:cc:dd:ee:ff", 0)
+        self.assertTrue(model.set_limit(config, "aa:bb:cc:dd:ee:ff", None))
+        self.assertIsNone(config["client_limits"])
+
     def test_width_defaults_to_auto_in_existing_files(self):
         self.assertEqual(model.normalize({"ssid": "Old"})["width"], "auto")
         self.assertEqual(model.normalize({"width": 20})["width"], "20")  # hand-edited number
@@ -96,6 +130,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual((config["hidden"], config["allowed_macs"]), (True, ["aa:bb:cc:dd:ee:ff"]))
         config = model.normalize({"hidden": "bogus", "allowed_macs": "not-a-mac"})  # hand-edited junk
         self.assertEqual((config["hidden"], config["allowed_macs"]), (False, None))
+        self.assertIsNone(config["blocked_macs"])
+        self.assertEqual(
+            model.normalize({"blocked_macs": ["AA-BB-CC-DD-EE-FF"]})["blocked_macs"], ["aa:bb:cc:dd:ee:ff"]
+        )
         model.set_field(config, "allowed_macs", "aa:bb:cc:dd:ee:ff")
         model.set_field(config, "hidden", "yes")
         self.assertEqual((config["hidden"], config["allowed_macs"]), (True, ["aa:bb:cc:dd:ee:ff"]))

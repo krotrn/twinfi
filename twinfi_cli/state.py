@@ -45,6 +45,11 @@ class HotspotState:
     allowed_macs: List[str] = field(default_factory=list)  # hostapd MAC allowlist; empty = none
     # Why it runs this way (method, channel, settings not honoured), for status and the GUI.
     notes: List[str] = field(default_factory=list)
+    # "wpa2/wpa3": WPA3 devices use WPA3, the others WPA2; "wpa2": WPA2 only.
+    security: str = "wpa2"
+    # What `twinfi start` was given beyond the profile (--method, --interface,
+    # --allow-disconnect), so a start after resume can repeat it.
+    start_options: Dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)

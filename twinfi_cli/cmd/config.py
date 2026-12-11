@@ -14,6 +14,8 @@ from ..core.output import C
 from ..services import hotspot
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
+# Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
+LIVE_KEYS = {"blocked_macs", "client_limits"}
 
 
 def read_password_stdin() -> str:
@@ -40,18 +42,28 @@ def display(key: str, value) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
     if key == "hidden":
         return "yes" if value else "no"
-    if key == "allowed_macs":
+    if key in model.MAC_LIST_KEYS:
         return ", ".join(value) if value else None
-    if key in ("band", "channel", "width", "method") and value == "auto":
+    if key == "client_limits":
+        return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) if value else None
+    if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
     return value or None
+
+
+def unset_text(key: str) -> str:
+    """What a setting that isn't set means, in words."""
+    return {"allowed_macs": "(anyone with the password)", "blocked_macs": "(none)", "client_limits": "(none)"}.get(
+        key, "(auto)"
+    )
 
 
 def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> dict:
     """Validate everything first, then save once, under the lock."""
     with lock.command_lock("config"):
         config = store.load()
-        if "active_profile" in settings:
+        switched = "active_profile" in settings
+        if switched:
             name = settings.pop("active_profile")
             if not name:
                 raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
@@ -59,15 +71,20 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
         for key, value in settings.items():
             model.set_field(config, key, value)
         store.save(config)
+        # Blocks and speed limits work at once; other settings (and a profile switch) at the next start.
+        applied = []
+        if not switched:
+            if "blocked_macs" in settings:
+                applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
+            if "client_limits" in settings:
+                applied.append(hotspot.apply_limits(config["client_limits"]))
     if not quiet:
         for key in settings:
-            if key == "password":
-                shown = "(hidden)"
-            else:
-                shown = display(key, config.get(key)) or (
-                    "(anyone with the password)" if key == "allowed_macs" else "(auto)"
-                )
+            shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
             output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
+        for message in applied:
+            if message:
+                output.info(message)
     return config
 
 
@@ -83,8 +100,8 @@ def show_profile(name: str, values: dict, reveal: bool) -> None:
         elif display(key, value):
             shown = f"{C.YELLOW}{display(key, value)}{C.RESET}"
         else:
-            shown = f"{C.DIM}{'(anyone with the password)' if key == 'allowed_macs' else '(auto)'}{C.RESET}"
-        output.detail(f"{key:<12} {shown}")
+            shown = f"{C.DIM}{unset_text(key)}{C.RESET}"
+        output.detail(f"{key:<13} {shown}")
 
 
 def cmd_config(args) -> int:
@@ -103,10 +120,12 @@ def cmd_config(args) -> int:
     if settings:
         hotspot.require_root("Changing the configuration")
         output.head("twinfi — Configuration")
+        # blocked_macs and client_limits alone are applied at once (apply_settings says so); the rest at the next start.
+        needs_restart = not set(settings) <= LIVE_KEYS
         config = apply_settings(settings)
         if args.generate_password:
             output.reveal_secret("New password", config["password"])
-        if hotspot.current():
+        if needs_restart and hotspot.current():
             output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
         output.blank()
         return 0

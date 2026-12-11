@@ -98,7 +98,11 @@ class NftablesBackend:
 
     @classmethod
     def ruleset(cls, ap_iface: str, subnet: str) -> str:
-        return f"""table ip {cls.TABLE} {{
+        # Declare, delete, then define the table in one atomic load: a table
+        # left by a crash is replaced instead of getting a second copy of the rules.
+        return f"""table ip {cls.TABLE}
+delete table ip {cls.TABLE}
+table ip {cls.TABLE} {{
     chain postrouting {{
         type nat hook postrouting priority srcnat; policy accept;
         ip saddr {subnet} ip daddr != {subnet} masquerade
@@ -117,13 +121,20 @@ class NftablesBackend:
 
     @staticmethod
     def caveats(ap_iface: str) -> List[str]:
+        # A drop in any table's base chain is final, so twinfi's own accepts can't override it.
         ruleset = shell.out(["nft", "list", "ruleset"])
+        notes = []
         if re.search(r"hook forward[^\n]*\n?[^}]*policy drop", ruleset):
-            return [
+            notes.append(
                 "Another nftables forward chain has 'policy drop', so clients may get no internet: "
                 f"allow forwarding from {ap_iface} in your nftables config."
-            ]
-        return []
+            )
+        if re.search(r"hook input[^\n]*\n?[^}]*policy drop", ruleset):
+            notes.append(
+                "Another nftables input chain has 'policy drop', so clients may get no address or DNS: "
+                f"allow UDP 67 and UDP/TCP 53 on {ap_iface} in your nftables config."
+            )
+        return notes
 
     def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])

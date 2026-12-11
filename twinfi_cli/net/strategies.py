@@ -51,10 +51,12 @@ class StartContext:
     sta_channel_usable: bool = True  # False: the AP can't share the WiFi's channel
     hidden: bool = False
     allowed_macs: List[str] = field(default_factory=list)
+    blocked: List[str] = field(default_factory=list)  # the profile's blocked_macs
     channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
     width: str = "auto"  # the profile's width setting
+    security: str = "auto"  # the profile's security setting
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:
@@ -174,7 +176,7 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
         paths.DNSMASQ_CONF,
         dnsmasq.render(dnsmasq.DnsmasqConfig(ap, gateway, dhcp_start, dhcp_end, str(paths.DNSMASQ_LEASES))),
     )
-    tx.on_rollback("remove dnsmasq.conf", lambda: fsutil.remove(paths.DNSMASQ_CONF))
+    tx.on_rollback("remove dnsmasq.conf and its leases", _remove_dnsmasq_files)
     dnsmasq_d = dnsmasq_daemon()
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
@@ -189,12 +191,29 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
     state.notes.extend(firewall.caveats(ap, fw))
 
 
+def _remove_dnsmasq_files() -> None:
+    for path in (paths.DNSMASQ_CONF, paths.DNSMASQ_LEASES):
+        fsutil.remove(path)
+
+
 def unshare_connection(state: HotspotState) -> None:
     if state.subnet:
         firewall.revert(state.ap_interface, state.subnet, state.firewall)
     supervisor.get(state.supervisor).stop(dnsmasq_daemon())
-    for path in (paths.DNSMASQ_CONF, paths.DNSMASQ_LEASES):
-        fsutil.remove(path)
+    _remove_dnsmasq_files()
+
+
+def _security_note(ctx: StartContext, offered_wpa3: bool, wpa3: bool) -> Optional[str]:
+    if wpa3:
+        return "Security: WPA2 and WPA3; each device uses the best one it supports."
+    if offered_wpa3:
+        return (
+            "Security: WPA2 only. hostapd didn't start with WPA3 offered on this card; "
+            "set security to wpa2 to skip that attempt."
+        )
+    if ctx.security == "auto":
+        return "Security: WPA2 only. WPA3 needs a password; a 64-digit hex key works with WPA2 only."
+    return None
 
 
 class HostapdStrategy(Strategy):
@@ -221,13 +240,28 @@ class HostapdStrategy(Strategy):
         tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
         nm.set_managed(ap, False)
 
-        accept_file = None
+        accept_file = deny_file = None
         if ctx.allowed_macs:
-            fsutil.atomic_write(paths.HOSTAPD_ACCEPT, hostapd.render_accept(ctx.allowed_macs), mode=0o600)
+            # hostapd checks the accept list first: a blocked device must not be on it.
+            accepted = [mac for mac in ctx.allowed_macs if mac not in ctx.blocked]
+            fsutil.atomic_write(paths.HOSTAPD_ACCEPT, hostapd.render_accept(accepted), mode=0o600)
             tx.on_rollback("remove the MAC allowlist", lambda: fsutil.remove(paths.HOSTAPD_ACCEPT))
             accept_file = str(paths.HOSTAPD_ACCEPT)
+        if ctx.blocked:
+            fsutil.atomic_write(paths.HOSTAPD_DENY, hostapd.render_accept(ctx.blocked), mode=0o600)
+            tx.on_rollback("remove the blocklist", lambda: fsutil.remove(paths.HOSTAPD_DENY))
+            deny_file = str(paths.HOSTAPD_DENY)
         cfg = hostapd.HostapdConfig(
-            ap, ctx.ssid, ctx.password, ctx.channel, ctx.country, str(paths.HOSTAPD_CTRL_DIR), ctx.hidden, accept_file
+            ap,
+            ctx.ssid,
+            ctx.password,
+            ctx.channel,
+            ctx.country,
+            str(paths.HOSTAPD_CTRL_DIR),
+            ctx.hidden,
+            accept_file,
+            deny_file,
+            wpa3=ctx.security == "auto" and hostapd.can_offer_wpa3(ctx.password),
         )
         hostapd_d = hostapd_daemon()
         tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
@@ -236,7 +270,11 @@ class HostapdStrategy(Strategy):
         def run_hostapd(mode: RadioMode) -> None:
             fsutil.atomic_write(paths.HOSTAPD_CONF, hostapd.render(replace(cfg, mode=mode)), mode=0o600)
             sup.start(hostapd_d)  # replaces the one from a previous attempt
-            if mode == radio.BASIC:
+            if mode == radio.BASIC and cfg.wpa3 and sup.kind == "systemd":
+                # A hostapd that can't do WPA3 exits at once, but systemd-run returned
+                # before it read its config: stop waiting when it does, then try WPA2.
+                enabled = hostapd.wait_enabled(ap, alive=lambda: sup.running(hostapd_d))
+            elif mode == radio.BASIC:
                 enabled = hostapd.wait_enabled(ap)
             else:
                 enabled = hostapd.wait_enabled(ap, timeout=5, alive=lambda: sup.running(hostapd_d))
@@ -251,10 +289,27 @@ class HostapdStrategy(Strategy):
             if mode.width > 20 and hostapd.current_channel(ap) not in (None, ctx.channel.number):
                 raise SetupError("hostapd moved the hotspot to another channel.")
 
-        mode, _ = radio.first_working(ctx.radio_modes(self.name), run_hostapd, ctx.fast_until)
+        modes = ctx.radio_modes(self.name)
+        offered_wpa3 = cfg.wpa3
+        try:
+            mode, _ = radio.first_working(modes, run_hostapd, ctx.fast_until)
+        except SetupError as exc:
+            if not cfg.wpa3:
+                raise
+            # Some cards, drivers or hostapd builds can't do WPA3 (SAE) as an access
+            # point. Rather than no hotspot, one with WPA2 only, the most compatible way.
+            output.dbg("hostapd failed with WPA3 offered; trying WPA2 only", reason=exc.message)
+            cfg = replace(cfg, wpa3=False)
+            mode = modes[-1]
+            run_hostapd(mode)
         state = self._base_state(ctx, ap, mode, wifi6=mode.ax)
+        state.security = "wpa2/wpa3" if cfg.wpa3 else "wpa2"
+        note = _security_note(ctx, offered_wpa3, cfg.wpa3)
+        if note:
+            state.notes.append(note)
         share_connection(ap, tx, state)
         state.allowed_macs = list(ctx.allowed_macs)
+        state.blocked = list(ctx.blocked)
         return state
 
     def stop(self, state: HotspotState) -> None:
@@ -262,7 +317,7 @@ class HostapdStrategy(Strategy):
         supervisor.get(state.supervisor).stop(hostapd_daemon())
         if iface.exists(state.ap_interface):
             iface.delete(state.ap_interface)
-        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT):
+        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY):
             fsutil.remove(path)
         nm.release()
 
@@ -306,6 +361,8 @@ class P2pStrategy(Strategy):
     def unavailable(self, ctx: StartContext) -> Optional[str]:
         if ctx.allowed_macs:
             return "Wi-Fi Direct can't limit which devices join (allowed_macs needs hostapd)"
+        if ctx.blocked:
+            return "Wi-Fi Direct can't keep devices out (blocked_macs needs hostapd)"
         if not ctx.capability.p2p_go_own_channel:
             return "the card can't run a Wi-Fi Direct group on a channel of its own"
         if not shell.have("dnsmasq"):
@@ -386,6 +443,8 @@ class _NmStrategy(Strategy):
         # NetworkManager has no MAC filter for hotspots; never run one open to all.
         if ctx.allowed_macs:
             return "NetworkManager can't limit which devices join (allowed_macs needs hostapd)"
+        if ctx.blocked:
+            return "NetworkManager can't keep devices out (blocked_macs needs hostapd)"
         return None
 
     def start(self, ctx: StartContext, tx: Transaction) -> HotspotState:

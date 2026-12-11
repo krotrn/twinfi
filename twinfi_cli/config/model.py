@@ -4,8 +4,9 @@ Shape on disk (config.json, world-readable)::
 
     {
       "active_profile": "default",
-      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ..., "method": ...,
-                               "interface": ..., "hidden": false, "allowed_macs": null}}
+      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
+                               "security": ..., "method": ..., "interface": ..., "hidden": false, "allowed_macs": null,
+                               "blocked_macs": null, "client_limits": null}}
     }
 
 Passwords are stored separately (see :mod:`.store`). Runtime facts such as the
@@ -22,7 +23,22 @@ from typing import Any, Dict, List, Optional
 from ..core.errors import UsageError
 from . import validate
 
-PROFILE_KEYS = ("ssid", "password", "band", "channel", "width", "method", "interface", "hidden", "allowed_macs")
+PROFILE_KEYS = (
+    "ssid",
+    "password",
+    "band",
+    "channel",
+    "width",
+    "security",
+    "method",
+    "interface",
+    "hidden",
+    "allowed_macs",
+    "blocked_macs",
+    "client_limits",
+)
+MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
+_CHOICE_KEYS = ("band", "channel", "width", "security", "method")
 
 DEFAULT_PROFILE: Dict[str, Any] = {
     "ssid": "twinfi-hotspot",
@@ -31,10 +47,13 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     # Used when the hotspot isn't tied to the WiFi's channel; "auto" = least crowded nearby.
     "channel": "auto",
     "width": "auto",  # or "wide" (fastest the card can do), "20" (MHz, most compatible)
+    "security": "auto",  # WPA2 + WPA3 where the hotspot can offer both; "wpa2": WPA2 only
     "method": "auto",  # or force one: hostapd, nmcli, p2p, nmcli-single
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
     "allowed_macs": None,  # None: anyone with the password; else only these devices
+    "blocked_macs": None,  # devices refused even with the password (hostapd)
+    "client_limits": None,  # {mac: kbps}: speed limits, upload and download
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -57,7 +76,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", "allowed_macs", "band", "channel", "width", "method"):
+        if key in ("hidden", "client_limits", *_CHOICE_KEYS, *MAC_LIST_KEYS):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -68,7 +87,11 @@ def _coerce(key: str, val):
     try:
         if key == "hidden":
             return val if isinstance(val, bool) else validate.flag(str(val))
-        if key in ("band", "channel", "width", "method"):
+        if key == "client_limits":
+            if isinstance(val, dict):
+                val = ",".join(f"{mac}={speed}" for mac, speed in val.items())
+            return validate.limit_map(val) if isinstance(val, str) else None
+        if key in _CHOICE_KEYS:
             return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
         if isinstance(val, list):
             val = ",".join(str(v) for v in val)
@@ -146,6 +169,37 @@ def create_profile(config: dict, name: str, from_profile: Optional[str] = None) 
         raise UsageError(f"Source profile not found: {source}")
     config["profiles"][name] = deepcopy(config["profiles"][source])
     _resync(config)
+
+
+def set_blocked(config: dict, mac: str, blocked: bool) -> bool:
+    """Add ``mac`` to (or remove it from) the active profile's blocklist; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = config["profiles"][config["active_profile"]]
+    current = list(profile.get("blocked_macs") or [])
+    if (mac in current) == blocked:
+        return False
+    current = current + [mac] if blocked else [m for m in current if m != mac]
+    profile["blocked_macs"] = current or None
+    _resync(config)
+    return True
+
+
+def set_limit(config: dict, mac: str, kbps: Optional[int]) -> bool:
+    """Save (or with None, remove) a speed limit in the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    if kbps is not None:
+        kbps = validate.kbps(str(kbps))
+    profile = config["profiles"][config["active_profile"]]
+    current = dict(profile.get("client_limits") or {})
+    if current.get(mac) == kbps:
+        return False
+    if kbps is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = kbps
+    profile["client_limits"] = current or None
+    _resync(config)
+    return True
 
 
 def delete_profile(config: dict, name: str) -> None:

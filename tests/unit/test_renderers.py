@@ -82,6 +82,7 @@ class HostapdTests(unittest.TestCase):
         self.assertIn("ignore_broadcast_ssid=0\n", text)
         self.assertIn("macaddr_acl=0\n", text)
         self.assertNotIn("accept_mac_file", text)
+        self.assertNotIn("deny_mac_file", text)
 
     def test_hidden_and_allowlist(self):
         text = hostapd.render(conf(hidden=True, accept_file="/run/twinfi/hostapd.accept"))
@@ -94,6 +95,15 @@ class HostapdTests(unittest.TestCase):
     def test_raw_psk(self):
         psk = "AB" * 32
         self.assertIn(f"wpa_psk={psk.lower()}\n", hostapd.render(conf(password=psk)))
+
+    def test_wpa3_transition_mode(self):
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", hostapd.render(conf()))
+        text = hostapd.render(conf(wpa3=True))
+        self.assertIn("wpa_key_mgmt=WPA-PSK SAE\nieee80211w=1\nsae_require_mfp=1\n", text)
+        # SAE needs the passphrase: with a raw key, WPA2 only.
+        raw = hostapd.render(conf(wpa3=True, password="ab" * 32))
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", raw)
+        self.assertNotIn("ieee80211w", raw)
 
     def test_parse_all_sta(self):
         out = "aa:bb:cc:dd:ee:ff\nflags=[AUTH]\nAA:BB:CC:00:11:22\nrx_bytes=1\n"

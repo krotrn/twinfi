@@ -99,6 +99,18 @@ class DetectVerdictTests(unittest.TestCase):
         self.assertIn("channel 44", " ".join(result["warnings"]))
         self.assertEqual(detect_service.verdict(cap, sta_freq=2437)["level"], "ok")
 
+    def test_verdict_agrees_with_start_on_6ghz_and_radar_channels(self):
+        cap = self.cap(True, True)
+        cap.ap_frequencies = [2437, 5745, 5955]  # the driver doesn't mark 6 GHz as off limits
+        six = detect_service.verdict(cap, sta_freq=5955)
+        self.assertEqual(six["level"], "warn")
+        self.assertIn("6 GHz", " ".join(six["warnings"]))
+        cap.ap_frequencies = []  # no frequency list: radar channels still can't host
+        dfs = detect_service.verdict(cap, sta_freq=5500)
+        self.assertEqual(dfs["level"], "warn")
+        self.assertIn("radar", " ".join(dfs["warnings"]))
+        self.assertEqual(detect_service.verdict(cap, sta_freq=5180)["level"], "ok")
+
     def test_verdicts(self):
         self.assertEqual(detect_service.verdict(self.cap(True, True))["mode"], "ap+sta")
         self.assertEqual(detect_service.verdict(self.cap(True, False))["mode"], "single")
@@ -230,19 +242,38 @@ class UsbCommandTests(unittest.TestCase):
         (dev / "1-2:1.0" / "driver").symlink_to(dev / "1-2:1.0" / "driver_t")
         for name, value in (("idVendor", "0e8d"), ("idProduct", "7961"), ("busnum", "1"), ("devnum", "4")):
             (dev / name).write_text(value)
-        other = root / "usb" / "1-3"
-        other.mkdir()
-        for name, value in (("idVendor", "046d"), ("idProduct", "c52b"), ("busnum", "1"), ("devnum", "5")):
-            (other / name).write_text(value)
+
+        def device(port, vid_pid, devnum, interface_class, net=None):
+            path = root / "usb" / port
+            (path / f"{port}:1.0").mkdir(parents=True)
+            (path / f"{port}:1.0" / "bInterfaceClass").write_text(interface_class + "\n")
+            if net:
+                (path / f"{port}:1.0" / "net" / net).mkdir(parents=True)
+                (paths.SYSFS_NET / net / "phy80211").mkdir(parents=True)
+            vid, pid = vid_pid.split(":")
+            for name, value in (("idVendor", vid), ("idProduct", pid), ("busnum", "1"), ("devnum", devnum)):
+                (path / name).write_text(value)
+
+        device("1-3", "046d:c52b", "5", "03")  # a "Wireless" mouse receiver: HID
+        device("1-4", "0bda:b85b", "6", "e0")  # a Bluetooth dongle
+        device("1-5", "1234:5678", "7", "ff")  # unknown chipset, Wi-Fi by name
+        device("1-6", "abcd:ef01", "8", "ff", net="wlx01")  # unknown name, but the kernel made it a Wi-Fi card
         FakeShell().on(
             "lsusb",
-            stdout="Bus 001 Device 004: ID 0e8d:7961 MediaTek Wireless\nBus 001 Device 005: ID 046d:c52b Logitech Receiver",
+            stdout="Bus 001 Device 004: ID 0e8d:7961 MediaTek Wireless\n"
+            "Bus 001 Device 005: ID 046d:c52b Logitech, Inc. Wireless Receiver\n"
+            "Bus 001 Device 006: ID 0bda:b85b Realtek Wireless Bluetooth Adapter\n"
+            "Bus 001 Device 007: ID 1234:5678 Acme 802.11ac WLAN Adapter\n"
+            "Bus 001 Device 008: ID abcd:ef01 Acme Gadget\n",
         ).install(self)
         with mock.patch.object(
             hwusb, "Path", side_effect=lambda p: root / "usb" if p == "/sys/bus/usb/devices" else Path(p)
         ):
             devices = hwusb.scan_usb_wifi()
-        self.assertEqual([(d.vid, d.interface, d.driver) for d in devices], [("0e8d", "wlx00", "driver_t")])
+        self.assertEqual(
+            [(d.vid, d.interface) for d in devices], [("0e8d", "wlx00"), ("1234", None), ("abcd", "wlx01")]
+        )
+        self.assertEqual(devices[0].driver, "driver_t")
 
 
 class ServiceCommandTests(unittest.TestCase):

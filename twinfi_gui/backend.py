@@ -136,6 +136,8 @@ class TwinfiBackend:
         method: str = "auto",
         channel: str = "auto",
         width: str = "auto",
+        security: str = "auto",
+        allowed_macs: Optional[List[str]] = None,
     ) -> Result:
         args = ["config", "--set", f"ssid={ssid}", "--set", f"band={band}", "--set", f"interface={interface or 'auto'}"]
         args += [
@@ -147,7 +149,11 @@ class TwinfiBackend:
             f"channel={channel}",
             "--set",
             f"width={width}",
+            "--set",
+            f"security={security}",
         ]
+        if allowed_macs is not None:  # an empty list: anyone with the password may join
+            args += ["--set", f"allowed_macs={','.join(allowed_macs)}"]
         if password:
             args.append("--password-stdin")
         return self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
@@ -158,6 +164,14 @@ class TwinfiBackend:
         for key, value in changes.items():
             args += ["--set", f"{key}={value}"]
         return self.privileged(*args, success=success)
+
+    def generate_password(self) -> Result:
+        return self.privileged(
+            "config", "--generate-password", success="New password set. A running hotspot uses it after a restart."
+        )
+
+    def delete_profile(self, name: str) -> Result:
+        return self.privileged("profile", "delete", name, success=f"Deleted profile “{name}”.")
 
     def use_profile(self, name: str) -> Result:
         return self.privileged("profile", "use", name, success=f"Using profile “{name}”.")

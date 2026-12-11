@@ -174,6 +174,19 @@ automatically* leaves a running hotspot up; on systemd it then launches
 it reads it, and `disable` removes it after a synchronous stop, so it never
 outlives that one stop.
 
+### Suspend and resume
+
+When a watcher runs (`twinfi.service`, or `twinfi-watch.service` after a
+one-off start), the sleep hook (`data/twinfi-sleep`) does nothing: after
+resume the watcher finds the hotspot down and restarts it with the options it
+was started with. Otherwise the hook runs `twinfi stop --for-resume` before
+sleep, which saves the options the hotspot was started with beyond the
+profile (`--method`, `--interface`, `--allow-disconnect`, kept in
+`state.json` as `start_options`) in `/run/twinfi/resume-pending`. After
+resume it runs `twinfi start --resume --wait-sta 30`, which reads and removes
+the marker first (a failed start doesn't leave it for the next resume) and
+starts with those options. With no marker, `start --resume` does nothing.
+
 ```mermaid
 flowchart TD
     Poll(["every 5 s"]) --> St{"state.json present?"}
@@ -239,7 +252,7 @@ tray.py       system tray icon: StatusNotifierItem + com.canonical.dbusmenu
               over Gio D-Bus (no GTK)
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status hero + start/stop, connection details, profile switcher
-  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list
+  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list, saved limits
   settings.py   network settings, profiles, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 compat.py     newest libadwaita widget when available, fallback otherwise

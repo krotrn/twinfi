@@ -102,9 +102,98 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.world["denied"], [PHONE])
         self.assertEqual(self.state().blocked, [PHONE])
+        # The block is saved in the profile, so it holds after a stop and start.
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["blocked_macs"], [PHONE])
+        self.twinfi("stop")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().blocked, [PHONE])
+        self.assertIn(f"deny_mac_file={paths.HOSTAPD_DENY}", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), f"{PHONE}\n")
+
         self.assertEqual(self.twinfi("clients", "unblock", PHONE)[0], 0)
+        self.assertEqual(self.state().blocked, [])
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["blocked_macs"])
         self.assertIn("No clients connected", self.twinfi("clients")[1])
         self.twinfi("stop")
+        self.assertFalse(paths.HOSTAPD_DENY.exists())
+
+    def test_blocklist_setting_applies_to_the_running_hotspot(self):
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        code, out, _ = self.twinfi("config", "--set", f"blocked_macs={PHONE}")
+        self.assertEqual(code, 0)
+        self.assertIn("Applied to the running hotspot", out)
+        self.assertNotIn("Restart the hotspot", out)
+        self.assertEqual(self.world["denied"], [PHONE])
+        self.assertEqual(self.world["stations"], [])  # blocking also disconnects it
+        self.assertEqual(self.state().blocked, [PHONE])
+
+        self.assertEqual(self.twinfi("config", "--set", "blocked_macs=")[0], 0)
+        self.assertEqual(self.world["denied"], [])
+        self.assertEqual(self.state().blocked, [])
+        self.twinfi("stop")
+
+    def test_speed_limits_are_saved_in_the_profile(self):
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "500")[0], 0)
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["client_limits"], {PHONE: 500})
+        self.twinfi("stop")
+        self.update_world(tc=[])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 500)
+        self.assertTrue(any(PHONE in cmd for cmd in self.world["tc"]))
+
+        # Edited in the profile: the running hotspot follows at once.
+        code, out, _ = self.twinfi("config", "--set", f"client_limits={PHONE}=800")
+        self.assertEqual(code, 0)
+        self.assertIn("Applied to the running hotspot", out)
+        self.assertNotIn("Restart the hotspot", out)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 800)
+        self.assertEqual(self.twinfi("config", "--set", "client_limits=")[0], 0)
+        self.assertEqual(self.state().client_limits, {})
+        self.twinfi("stop")
+
+        # While stopped, only the saved limits change, and devices are named by MAC.
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "300")[0], 0)
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["client_limits"], {PHONE: 300})
+        self.assertIn(f"Removed the limit for {PHONE}", self.twinfi("clients", "unlimit", PHONE)[1])
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["client_limits"])
+        self.assertIn("had no limit", self.twinfi("clients", "unlimit", PHONE)[1])
+        self.assertEqual(self.twinfi("clients", "limit", "phone", "300")[0], 2)
+
+    def test_unblock_while_stopped(self):
+        self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
+        code, out, _ = self.twinfi("clients", "unblock", PHONE.upper())
+        self.assertEqual(code, 0)
+        self.assertIn(f"Unblocked {PHONE}", out)
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["blocked_macs"])
+        self.assertIn("wasn't blocked", self.twinfi("clients", "unblock", PHONE)[1])
+        code, _, err = self.twinfi("clients", "unblock", "phone")  # hostnames need a running hotspot
+        self.assertEqual(code, 2)
+        self.assertIn("MAC address", err)
+
+    def test_suspend_without_a_watcher_keeps_the_start_options(self):
+        self.assertEqual(self.twinfi("start", "--method", "hostapd", "--allow-disconnect")[0], 0)
+        self.assertEqual(self.state().start_options, {"method": "hostapd", "interface": None, "allow_disconnect": True})
+        self.assertEqual(self.twinfi("stop", "--for-resume")[0], 0)
+        self.assertIsNone(self.state())
+        saved = json.loads(paths.RESUME_MARKER.read_text())
+        self.assertEqual(saved["method"], "hostapd")
+        self.assertTrue(saved["allow_disconnect"])
+
+        code, _, err = self.twinfi("start", "--resume")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(paths.RESUME_MARKER.exists())
+        self.assertEqual(self.state().start_options["method"], "hostapd")
+        self.assertTrue(self.state().start_options["allow_disconnect"])
+        self.twinfi("stop")
+
+        # Nothing was running before sleep: the wake does nothing.
+        code, out, _ = self.twinfi("start", "--resume")
+        self.assertEqual(code, 0)
+        self.assertIn("No hotspot to restore", out)
+        self.assertIsNone(self.state())
 
     def test_clients_when_not_running(self):
         self.assertIn("not running", self.twinfi("clients")[1])
@@ -149,6 +238,28 @@ class FallbackTests(FakeWorldTestCase):
         self.assertNotIn("twinfi-hotspot", self.world["nm"])
         self.assertNotIn("wlo1_ap", self.world["ifaces"])
 
+    def test_saved_speed_limits_apply_to_a_networkmanager_hotspot(self):
+        self.assertEqual(self.twinfi("config", "--set", f"client_limits={PHONE}=500")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        st = self.state()
+        self.assertEqual(st.method, "nmcli")
+        self.assertEqual(st.client_limits[PHONE]["kbps"], 500)
+        filters = [cmd for cmd in self.world["tc"] if "filter add" in cmd]
+        self.assertTrue(filters and all(f"dev {st.ap_interface} " in cmd and PHONE in cmd for cmd in filters), filters)
+
+        # Listing, limiting and disconnecting a device work here too; blocking doesn't.
+        self.update_world(stations=[{"mac": PHONE}])
+        listed = self.twinfi_json("clients", "--json")
+        self.assertEqual([(c["mac"], c["limit_kbps"]) for c in listed], [(PHONE, 500)])
+        self.assertEqual(self.twinfi("clients", "limit", PHONE, "800")[0], 0)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 800)
+        self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 0)
+        self.assertEqual(self.world["stations"], [])
+        code, _, err = self.twinfi("clients", "disconnect", PHONE, "--block")
+        self.assertNotEqual(code, 0)
+        self.assertIn("needs hostapd", err)
+        self.twinfi("stop")
+
     def test_method_option(self):
         code, _, err = self.twinfi("start", "--method", "hostapd")
         self.assertEqual(code, 1)
@@ -192,6 +303,37 @@ class WideChannelTests(FakeWorldTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.state().method, "hostapd")
         self.assertIn("vht_oper_chwidth=1\n", self.world["hostapd_conf"])
+        self.twinfi("stop")
+
+
+class SecurityTests(FakeWorldTestCase):
+    def test_wpa3_is_offered_next_to_wpa2(self):
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        conf = self.world["hostapd_conf"]
+        self.assertIn("wpa_key_mgmt=WPA-PSK SAE\n", conf)
+        self.assertIn("ieee80211w=1\n", conf)
+        self.assertEqual(self.state().security, "wpa2/wpa3")
+        self.assertIn("WPA2 and WPA3", self.twinfi("status")[1])
+        self.twinfi("stop")
+
+    def test_falls_back_to_wpa2_when_hostapd_refuses_wpa3(self):
+        self.update_world(hostapd_rejects=["SAE"])
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().method, "hostapd")
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", self.world["hostapd_conf"])
+        self.assertNotIn("ieee80211w", self.world["hostapd_conf"])
+        self.assertEqual(self.state().security, "wpa2")
+        self.assertTrue(any("didn't start with WPA3" in n for n in self.state().notes))
+        self.twinfi("stop")
+
+    def test_wpa2_only_when_the_profile_says_so(self):
+        self.assertEqual(self.twinfi("config", "--set", "security=wpa2")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", self.world["hostapd_conf"])
+        self.assertEqual(self.state().security, "wpa2")
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["security"], "wpa2")
         self.twinfi("stop")
 
 
@@ -286,6 +428,8 @@ class WifiDirectWorld(FakeWorldTestCase):
             sysfs.mkdir(parents=True, exist_ok=True)
             (sysfs / "operstate").write_text("up\n")
         if verb == "P2P_GROUP_REMOVE":
+            if not sysfs.exists():
+                return "FAIL\n"  # as wpa_supplicant answers for a group that is already gone
             data = self.world
             data["ifaces"].pop(args[0], None)
             (self.root / "world.json").write_text(json.dumps(data))
@@ -326,6 +470,30 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertEqual(self.wpa.networks, {})  # wpa_supplicant's own copy of the group is gone too
         self.assertEqual(self.world["iptables"], [])
         self.assertIsNone(self.state())
+
+    def test_saved_speed_limits_apply_to_the_group(self):
+        self.twinfi("config", "--set", "band=bg")
+        self.twinfi("config", "--set", f"client_limits={PHONE}=500")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        st = self.state()
+        self.assertEqual((st.method, st.client_limits[PHONE]["kbps"]), ("p2p", 500))
+
+        def filters():
+            return [cmd for cmd in self.world["tc"] if "filter add" in cmd and PHONE in cmd]
+
+        self.assertTrue(filters() and all("dev p2p-wlo1-0 " in cmd for cmd in filters()), filters())
+
+        # The group (and its interface, with the filters on it) goes away under the hotspot,
+        # e.g. wpa_supplicant restarted: twinfi sees the hotspot as down, and the start that
+        # follows (the watcher's, or the user's) sets the limits on the new interface.
+        self.answer("P2P_GROUP_REMOVE p2p-wlo1-0")
+        self.update_world(tc=[])
+        self.assertTrue(self.twinfi_json("status", "--json")["stale"])
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 500)
+        self.assertTrue(filters() and all("dev p2p-wlo1-0 " in cmd for cmd in filters()), filters())
+        self.twinfi("stop")
 
     def test_refused_group_rolls_back_and_explains(self):
         self.refuse = {"P2P_GROUP_ADD"}

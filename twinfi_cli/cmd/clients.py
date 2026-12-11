@@ -6,6 +6,7 @@ import json
 from typing import List
 
 from .. import state as state_store
+from ..config import validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients
@@ -38,26 +39,61 @@ def cmd_clients(args) -> int:
         return 0
 
     with lock.command_lock("clients"):
+        if action in ("unblock", "limit", "unlimit") and hotspot.current() is None:
+            return _change_saved(action, args.client, getattr(args, "kbps", None))
         st = hotspot.with_running_state("Managing clients")
         target = clients.resolve(clients.list_clients(st), args.client)
 
         if action == "disconnect":
             clients.disconnect(st, target.mac, block=args.block)
+            if args.block:
+                hotspot.remember_block(target.mac, True)
             output.ok(f"{'Blocked' if args.block else 'Disconnected'} {target.mac}")
         elif action == "unblock":
             clients.unblock(st, target.mac)
+            hotspot.remember_block(target.mac, False)
             output.ok(f"Unblocked {target.mac}")
         elif action == "limit":
             if args.kbps is None:
                 raise UsageError("A limit in Kbps is required.")
-            clients.set_limit(st, target.mac, int(args.kbps))
+            kbps = validate.kbps(str(args.kbps))
+            clients.set_limit(st, target.mac, kbps)
+            hotspot.remember_limit(target.mac, kbps)
             output.ok(f"Limited {target.mac} to {args.kbps} Kbps")
         elif action == "unlimit":
-            if clients.clear_limit(st, target.mac):
+            cleared = clients.clear_limit(st, target.mac)
+            if hotspot.remember_limit(target.mac, None) or cleared:
                 output.ok(f"Removed the limit for {target.mac}")
             else:
                 output.info(f"{target.mac} had no limit.")
         else:
             raise UsageError(f"Unknown clients action: {action}")
         state_store.save(st)
+    return 0
+
+
+def _change_saved(action: str, client: str, kbps) -> int:
+    """Unblock or (un)limit while the hotspot is off: only the profile's saved settings change."""
+    hotspot.require_root("Managing clients")
+    try:
+        mac = validate.mac(client)
+    except UsageError:
+        raise UsageError(
+            "The hotspot isn't running, so the device can only be named by its MAC address.",
+            hints=["See saved blocks and limits with: twinfi config"],
+        ) from None
+    if action == "unblock":
+        if hotspot.remember_block(mac, False):
+            output.ok(f"Unblocked {mac}")
+        else:
+            output.info(f"{mac} wasn't blocked.")
+    elif action == "limit":
+        if kbps is None:
+            raise UsageError("A limit in Kbps is required.")
+        hotspot.remember_limit(mac, validate.kbps(str(kbps)))
+        output.ok(f"Limited {mac} to {kbps} Kbps from the next start")
+    elif hotspot.remember_limit(mac, None):
+        output.ok(f"Removed the limit for {mac}")
+    else:
+        output.info(f"{mac} had no limit.")
     return 0

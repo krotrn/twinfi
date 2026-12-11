@@ -115,8 +115,21 @@ class NftablesTests(unittest.TestCase):
         self.assertIn(f"allow forwarding from {AP}", caveat)
         loaded = sh.inputs[sh.calls.index(["nft", "-f", "-"])]
         self.assertIn(f"ip saddr {NET}", loaded)
+        # A table left by a crash is replaced, not added to.
+        self.assertLess(loaded.index("delete table ip twinfi"), loaded.index("chain postrouting"))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("nft", "delete", "table", "ip", "twinfi"))
+
+    def test_notes_input_drop_policy(self):
+        sh = FakeShell(["nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout="table inet filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n }\n}",
+        )
+        [caveat] = firewall.caveats(AP, firewall.apply(AP, NET))
+        self.assertIn(f"UDP 67 and UDP/TCP 53 on {AP}", caveat)
 
     def test_no_note_when_forwarding_is_allowed(self):
         FakeShell(["nft"]).install(self).on("nft", "list", "ruleset", stdout="table ip twinfi {\n}")

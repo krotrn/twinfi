@@ -6,6 +6,76 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Blocked devices stay blocked. `twinfi clients disconnect --block` (and
+  *Block* in the app) now saves the device in the profile's new
+  `blocked_macs` setting, and `unblock` removes it, so a block holds after a
+  stop, a restart, suspend or a reboot. Set the list directly with
+  `sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"`. Like
+  `allowed_macs`, it needs hostapd: with devices blocked, twinfi won't fall
+  back to a method that would let them in. `twinfi clients unblock MAC` also
+  works while the hotspot is off, and the app's *Devices* tab lists saved
+  blocked devices, with *Unblock*, while the hotspot is off. Changing
+  `blocked_macs` with `twinfi config` applies to a running hotspot at once.
+- WPA3. In hostapd mode the hotspot is now a WPA2/WPA3 network
+  (transition mode): devices that support WPA3 join with it, with protected
+  management frames, and older ones keep using WPA2. If hostapd won't start
+  with WPA3 offered (some drivers and hostapd builds can't do it), twinfi
+  starts it with WPA2 only and says so. The new `security` setting (`auto`,
+  `wpa2`) turns WPA3 off for devices that won't join a mixed network.
+- Speed limits stay set. `twinfi clients limit` (and *Limit speed* in the
+  app) now saves the limit in the profile's new `client_limits` setting, so
+  it holds after a stop, a restart or a reboot, and `unlimit` removes it.
+  Both take a MAC address while the hotspot is off, and
+  `twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000"` applies to a
+  running hotspot at once. The app's *Devices* tab lists saved limits of
+  devices that aren't connected, with *Remove limit*.
+- The app's Settings tab can now set everything a profile holds: it adds
+  *Security*, *Only these devices may join* (`allowed_macs`), *New Random
+  Password* and deleting a profile.
+- With nftables, `twinfi start` and `twinfi status` warn when another
+  table's input chain drops traffic by default, which keeps devices from
+  getting an address or DNS.
+
+### Fixed
+
+- Blocked devices could join again when twinfi restarted the hotspot by
+  itself (the WiFi changed channel, the hotspot went down after resume or a
+  driver reset). Speed limits now also stay in force across those restarts.
+- A start that fails after the DHCP server was up no longer leaves its
+  lease file behind.
+- After suspend, a hotspot started with `--method`, `--allow-disconnect` or
+  `--interface` came back without them, and with `--allow-disconnect` could
+  fail to come back at all: the sleep hook stopped it, together with the
+  watcher that remembered those options, and started it again with plain
+  `twinfi start`. When that watcher runs, the hook now leaves the restart to
+  it, as it already did for `twinfi.service`. Without systemd, where there is
+  no such watcher, the hook now saves those options before sleep and starts
+  the hotspot with them after resume.
+- Choosing the least crowded channel: networks on overlapping 2.4 GHz
+  channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
+  ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or
+  5 GHz channel with the same number.
+- nftables: starting after a crash replaces the `twinfi` table left behind
+  instead of adding a second copy of its rules.
+- `twinfi config --set channel=…` rejects non-ASCII digits (such as `²`)
+  with a clear message instead of crashing, and accepts surrounding spaces.
+- `twinfi detect` no longer says "ready" when the WiFi is connected on
+  6 GHz, or on a radar (DFS) channel the driver doesn't flag, on cards whose
+  hotspot must share the WiFi's channel: `twinfi start` refuses those, and
+  detect now makes the same check.
+- *Hotspot on 5 GHz* in `twinfi detect` and the app counted 6 GHz channels,
+  where twinfi can't host.
+- `twinfi scan-usb` no longer lists wireless mouse and keyboard receivers or
+  Bluetooth dongles as Wi-Fi adapters.
+- *Start at login* in the app wrote a launcher that didn't start when the
+  app's path has spaces or a `%`.
+- The watcher (`twinfi run`, the service) no longer exits when it can't stop
+  a failing hotspot because another twinfi action holds the lock; it tries
+  again at the next check.
+- The `get.sh` tests pass when run as root.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

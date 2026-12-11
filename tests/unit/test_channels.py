@@ -82,7 +82,14 @@ class PlanTests(unittest.TestCase):
 
     def test_least_congested_ties_pick_lowest(self):
         self.assertEqual(channels.least_congested("bg", [(1, 50), (6, 50), (11, 50)]), 1)
-        self.assertIsNone(channels.least_congested("bg", [(3, 50)]))
+        self.assertIsNone(channels.least_congested("bg", []))
+
+    def test_overlapping_24ghz_neighbours_count(self):
+        # Channel 3 spills into 1 and 6, channel 9 into 6 and 11: only 1 or 11 are clear-ish,
+        # and 6 (the old default for "nobody on 1/6/11") is the worst.
+        self.assertEqual(channels.least_congested("bg", [(3, 50)]), 11)
+        self.assertEqual(channels.least_congested("bg", [(3, 50), (9, 50)]), 1)
+        self.assertNotEqual(channels.plan(None, False, "bg", "auto", [(4, 80), (8, 80)]).channel.number, 6)
 
     def test_5ghz_compares_both_groups_but_only_usable_channels(self):
         busy_low = [(36, 90), (40, 90), (44, 90), (48, 90), (149, 5)]
@@ -137,7 +144,17 @@ class PlanTests(unittest.TestCase):
             self.assertEqual((plan.channel, plan.notes), (Channel(int(number), band), ()))
 
     def test_parse_nmcli_scan(self):
-        self.assertEqual(list(channels.parse_nmcli_scan("1:80\n6:\nfoo:1\n11:30")), [(1, 80), (6, 40), (11, 30)])
+        text = "2412 MHz:80\n2437 MHz:\nfoo:1\n2462 MHz:30\n5745 MHz:55\n"
+        self.assertEqual(list(channels.parse_nmcli_scan(text)), [(1, 80), (6, 40), (11, 30), (149, 55)])
+
+    def test_hosts_on(self):
+        self.assertTrue(channels.hosts_on([2437, 5745], "a"))
+        self.assertFalse(channels.hosts_on([2437, 5955, 6115], "a"))  # 6 GHz only
+        self.assertTrue(channels.hosts_on([2437], "bg"))
+
+    def test_scan_ignores_6ghz_networks(self):
+        # 6 GHz channels 1 and 149 share numbers with 2.4 and 5 GHz ones.
+        self.assertEqual(list(channels.parse_nmcli_scan("5955 MHz:90\n6695 MHz:90\n")), [])
 
 
 if __name__ == "__main__":

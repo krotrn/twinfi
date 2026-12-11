@@ -189,6 +189,23 @@ class InterfaceTests(unittest.TestCase):
 HOOK = Path(__file__).resolve().parents[2] / "twinfi_cli" / "data" / "twinfi-sleep"
 
 
+class ResumeMarkerTests(unittest.TestCase):
+    def setUp(self):
+        isolate_paths(self)
+
+    def test_marker_is_read_once(self):
+        from twinfi_cli.core import paths
+
+        self.assertIsNone(hotspot_cmd._resume_marker())
+        paths.RESUME_MARKER.parent.mkdir(parents=True, exist_ok=True)
+        paths.RESUME_MARKER.write_text('{"method": "nmcli"}\n')
+        self.assertEqual(hotspot_cmd._resume_marker(), {"method": "nmcli"})
+        self.assertFalse(paths.RESUME_MARKER.exists())
+        for old in ("", "[1]"):  # an empty marker from an older hook, or junk: the profile's settings
+            paths.RESUME_MARKER.write_text(old)
+            self.assertEqual(hotspot_cmd._resume_marker(), {})
+
+
 class SleepHookTests(unittest.TestCase):
     """The systemd/pm-utils sleep hook, run with fake twinfi/systemctl/systemd-run."""
 
@@ -207,7 +224,9 @@ class SleepHookTests(unittest.TestCase):
                 f'#!/bin/sh\necho "{name} $*" >> "{self.log}"\n'
                 f'case "{name} $*" in\n'
                 f'  "systemctl is-active --quiet twinfi.service") exit ${{SERVICE_ACTIVE:-1}} ;;\n'
+                f'  "systemctl is-active --quiet twinfi-watch.service") exit ${{WATCHER_ACTIVE:-1}} ;;\n'
                 f'  "twinfi status --check") exit ${{HOTSPOT_UP:-3}} ;;\n'
+                f'  "twinfi stop --for-resume") echo \'{{"method": "p2p"}}\' > "$TWINFI_RUN_DIR/resume-pending" ;;\n'
                 "esac\nexit 0\n"
             )
             tool.chmod(0o755)
@@ -222,21 +241,28 @@ class SleepHookTests(unittest.TestCase):
         calls = self.hook("pre", "suspend", SERVICE_ACTIVE="0", HOTSPOT_UP="0")
         self.assertEqual(calls, ["systemctl is-active --quiet twinfi.service"])
 
-    def test_stops_before_sleep_and_restarts_after(self):
-        calls = self.hook("pre", "suspend", HOTSPOT_UP="0")
-        self.assertIn("twinfi stop", calls)
-        self.assertTrue((self.run_dir / "resume-pending").exists())
-        calls = self.hook("post", "suspend")
-        self.assertIn("systemd-run --no-block --collect --unit=twinfi-resume", calls[-1])
-        self.assertIn("start --wait-sta 30", calls[-1])
+    def test_does_nothing_when_the_watcher_manages_the_hotspot(self):
+        # The watcher restarts it after resume with the options it was started with.
+        for phase in ("pre", "post"):
+            calls = self.hook(phase, "suspend", WATCHER_ACTIVE="0", HOTSPOT_UP="0")
+            self.assertFalse(any(c.startswith("twinfi") for c in calls), calls)
         self.assertFalse((self.run_dir / "resume-pending").exists())
 
+    def test_stops_before_sleep_and_restarts_after(self):
+        calls = self.hook("pre", "suspend", HOTSPOT_UP="0")
+        self.assertIn("twinfi stop --for-resume", calls)
+        # The start options travel in the marker; `start --resume` reads and removes it.
+        self.assertIn('"method": "p2p"', (self.run_dir / "resume-pending").read_text())
+        calls = self.hook("post", "suspend")
+        self.assertIn("systemd-run --no-block --collect --unit=twinfi-resume", calls[-1])
+        self.assertIn("start --resume --wait-sta 30", calls[-1])
+
     def test_nothing_to_do_when_hotspot_was_off(self):
-        self.assertNotIn("twinfi stop", self.hook("pre", "suspend"))
+        self.assertNotIn("twinfi stop --for-resume", self.hook("pre", "suspend"))
         self.assertFalse(any("start" in c for c in self.hook("post", "suspend")))
 
     def test_pm_utils_arguments_and_unknown_ones(self):
-        self.assertIn("twinfi stop", self.hook("suspend", HOTSPOT_UP="0"))
+        self.assertIn("twinfi stop --for-resume", self.hook("suspend", HOTSPOT_UP="0"))
         self.assertTrue(any("start" in c for c in self.hook("resume")))
         self.hook("bogus")  # must exit 0 without breaking the sleep sequence
 

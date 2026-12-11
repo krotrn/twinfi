@@ -201,8 +201,8 @@ def nmcli(w, a):
     if a[:2] == ["connection", "delete"]:
         w["nm"].pop(a[-1], None)
         return ""
-    if a[:3] == ["-t", "-f", "CHAN,SIGNAL"]:
-        return "1:80\n6:30\n11:75\n"
+    if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
+        return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
     fail(f"fake nmcli: unsupported {a}")
 
 
@@ -235,8 +235,12 @@ def hostapd_cli(w, a):
     if cmd[0] == "deauthenticate":
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[1]]
         return "OK"
-    if cmd[0] == "deny_acl":
-        w.setdefault("denied", []).append(cmd[2]) if cmd[1] == "ADD_MAC" else None
+    if cmd[0] in ("deny_acl", "accept_acl"):
+        acl = w.setdefault("denied" if cmd[0] == "deny_acl" else "accepted", [])
+        if cmd[1] == "ADD_MAC" and cmd[2] not in acl:
+            acl.append(cmd[2])
+        elif cmd[1] == "DEL_MAC" and cmd[2] in acl:
+            acl.remove(cmd[2])
         return "OK"
     fail(f"fake hostapd_cli: unsupported {a}")
 

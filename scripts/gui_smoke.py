@@ -104,7 +104,11 @@ BASE = {
         "band": "a",
         "channel": "157",
         "method": "p2p",
+        "security": "wpa2",
         "interface": None,
+        "allowed_macs": ["aa:bb:cc:dd:ee:ff"],
+        # One connected device (its limit shows in its row) and one that isn't.
+        "client_limits": {"aa:bb:cc:dd:ee:ff": 8000, "12:34:56:78:9a:bc": 2000},
     },
 }
 DETECT_OK = {
@@ -129,6 +133,17 @@ SCENARIOS = {
     "on": ({**BASE, "active": True, "hotspot": HOTSPOT, "clients": CLIENTS}, DETECT_OK),
     "on-empty": ({**BASE, "active": True, "hotspot": {**HOTSPOT, "blocked": []}, "clients": []}, DETECT_OK),
     "off": ({**BASE, "active": False, "hotspot": None, "clients": []}, DETECT_OK),
+    # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
+    "off-blocked": (
+        {
+            **BASE,
+            "active": False,
+            "hotspot": None,
+            "clients": [],
+            "config": {**BASE["config"], "blocked_macs": ["de:ad:be:ef:00:01"]},
+        },
+        DETECT_OK,
+    ),
     "off-single-radio": ({**BASE, "active": False, "hotspot": None, "clients": [], "stale": True}, DETECT_SINGLE),
     "unavailable": ({}, {}),
 }
@@ -140,6 +155,7 @@ class FakeBackend:
     def __init__(self, status, detect):
         self._status, self._detect = status, detect
         self.calls = []
+        self.call_args: dict = {}
 
     def available(self):
         return True
@@ -159,6 +175,7 @@ class FakeBackend:
     def __getattr__(self, name):
         def call(*args, **kwargs):
             self.calls.append(name)
+            self.call_args[name] = args
             return Result(True, f"{name} done")
 
         return call
@@ -445,6 +462,41 @@ def check_tray(app: Adw.Application) -> None:
     pump(0.2)
 
 
+def check_settings(app: Adw.Application) -> None:
+    """Security, the allowlist, a new password and profile deletion reach the CLI."""
+    from twinfi_gui.helpers import SECURITY
+
+    backend = FakeBackend(*SCENARIOS["off"])
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("settings")
+    page = win.settings_page
+    assert SECURITY[page.security.get_selected()][0] == "wpa2", page.security.get_selected()
+    assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
+    assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
+
+    page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
+    page._on_save()
+    pump(0.3)
+    assert "save_config" not in backend.calls, "saved a list with a bad MAC address"
+    page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
+    page.security.set_selected(0)
+    page._on_save()
+    pump(0.5)
+    args = backend.call_args["save_config"]
+    assert args[-2:] == ("auto", ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]), args
+
+    page._on_generate_password()
+    pump(0.5)
+    assert "generate_password" in backend.calls, backend.calls
+    page.delete_btn.emit("clicked")
+    pump(0.5)
+    assert backend.call_args.get("delete_profile") == ("travel",), backend.call_args
+    win.close()
+    pump(0.2)
+
+
 def run(app: Adw.Application, out: Path) -> None:
     compat.register_bundled_icons("com.github.twinfi.Gtk")
     compat.ensure_font_dpi()  # same startup steps as twinfi_gui.app
@@ -461,11 +513,28 @@ def run(app: Adw.Application, out: Path) -> None:
             print(f"  page {page}", flush=True)
             win.show_page(page)
             screenshot(win, out / f"{name}-{page}.png")
+        blocked_macs = (status.get("config") or {}).get("blocked_macs")
+        if blocked_macs and not status.get("hotspot"):
+            print("  unblock while off", flush=True)
+            assert set(win.clients_page.blocked_rows) == set(blocked_macs), win.clients_page.blocked_rows
+            assert win.clients_page.widget.get_visible_child_name() == "list"
+            win.show_page("clients")
+            win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
+            pump(0.5)
+            assert "unblock" in backend.calls, backend.calls
+            assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"]), "saved limits"
+            win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
+            pump(0.5)
+            assert backend.call_args.get("unlimit") == ("12:34:56:78:9a:bc",), backend.call_args
         if status.get("hotspot"):
             win.show_page("hotspot")
             print("  share dialog", flush=True)
             win.share()
             capture_dialog(win, out / f"{name}-share.png")
+            # A connected device's limit is in its row, not again under Speed limits.
+            connected = {c["mac"] for c in status.get("clients") or []}
+            assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
+            assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
             if win.clients_page.rows:
                 print("  client menu", flush=True)
                 win.show_page("clients")  # a popover can only open on a visible row
@@ -501,6 +570,9 @@ def run(app: Adw.Application, out: Path) -> None:
     assert why.hotspot_page.why.get_visible(), "notes of a running hotspot aren't shown"
     screenshot(why.hotspot_page.why, out / "on-hotspot-why.png")
     why.close()
+
+    print("settings", flush=True)
+    check_settings(app)
 
     print("about window", flush=True)
     host = TwinfiWindow(app, FakeBackend(*SCENARIOS["off"]))
