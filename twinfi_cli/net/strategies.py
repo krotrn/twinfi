@@ -56,6 +56,7 @@ class StartContext:
     notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
     width: str = "auto"  # the profile's width setting
+    security: str = "auto"  # the profile's security setting
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:
@@ -202,6 +203,19 @@ def unshare_connection(state: HotspotState) -> None:
     _remove_dnsmasq_files()
 
 
+def _security_note(ctx: StartContext, offered_wpa3: bool, wpa3: bool) -> Optional[str]:
+    if wpa3:
+        return "Security: WPA2 and WPA3; each device uses the best one it supports."
+    if offered_wpa3:
+        return (
+            "Security: WPA2 only. hostapd didn't start with WPA3 offered on this card; "
+            "set security to wpa2 to skip that attempt."
+        )
+    if ctx.security == "auto":
+        return "Security: WPA2 only. WPA3 needs a password; a 64-digit hex key works with WPA2 only."
+    return None
+
+
 class HostapdStrategy(Strategy):
     name = "hostapd"
     description = "hostapd + dnsmasq on a virtual interface (keeps WiFi, client management)"
@@ -247,6 +261,7 @@ class HostapdStrategy(Strategy):
             ctx.hidden,
             accept_file,
             deny_file,
+            wpa3=ctx.security == "auto" and hostapd.can_offer_wpa3(ctx.password),
         )
         hostapd_d = hostapd_daemon()
         tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
@@ -270,8 +285,24 @@ class HostapdStrategy(Strategy):
             if mode.width > 20 and hostapd.current_channel(ap) not in (None, ctx.channel.number):
                 raise SetupError("hostapd moved the hotspot to another channel.")
 
-        mode, _ = radio.first_working(ctx.radio_modes(self.name), run_hostapd, ctx.fast_until)
+        modes = ctx.radio_modes(self.name)
+        offered_wpa3 = cfg.wpa3
+        try:
+            mode, _ = radio.first_working(modes, run_hostapd, ctx.fast_until)
+        except SetupError as exc:
+            if not cfg.wpa3:
+                raise
+            # Some cards, drivers or hostapd builds can't do WPA3 (SAE) as an access
+            # point. Rather than no hotspot, one with WPA2 only, the most compatible way.
+            output.dbg("hostapd failed with WPA3 offered; trying WPA2 only", reason=exc.message)
+            cfg = replace(cfg, wpa3=False)
+            mode = modes[-1]
+            run_hostapd(mode)
         state = self._base_state(ctx, ap, mode, wifi6=mode.ax)
+        state.security = "wpa2/wpa3" if cfg.wpa3 else "wpa2"
+        note = _security_note(ctx, offered_wpa3, cfg.wpa3)
+        if note:
+            state.notes.append(note)
         share_connection(ap, tx, state)
         state.allowed_macs = list(ctx.allowed_macs)
         state.blocked = list(ctx.blocked)

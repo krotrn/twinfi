@@ -70,6 +70,14 @@ class ValidateTests(unittest.TestCase):
         with self.assertRaises(UsageError):
             validate.profile_value("width", "80")
 
+    def test_security(self):
+        for value, expected in (("auto", "auto"), ("WPA2", "wpa2"), ("", "auto")):
+            self.assertEqual(validate.profile_value("security", value), expected)
+        with self.assertRaises(UsageError):
+            validate.profile_value("security", "wpa3")
+        self.assertEqual(model.normalize({"ssid": "Old"})["security"], "auto")
+        self.assertEqual(model.normalize({"security": "bogus"})["security"], "auto")
+
     def test_width_defaults_to_auto_in_existing_files(self):
         self.assertEqual(model.normalize({"ssid": "Old"})["width"], "auto")
         self.assertEqual(model.normalize({"width": 20})["width"], "20")  # hand-edited number

@@ -96,6 +96,15 @@ class HostapdTests(unittest.TestCase):
         psk = "AB" * 32
         self.assertIn(f"wpa_psk={psk.lower()}\n", hostapd.render(conf(password=psk)))
 
+    def test_wpa3_transition_mode(self):
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", hostapd.render(conf()))
+        text = hostapd.render(conf(wpa3=True))
+        self.assertIn("wpa_key_mgmt=WPA-PSK SAE\nieee80211w=1\nsae_require_mfp=1\n", text)
+        # SAE needs the passphrase: with a raw key, WPA2 only.
+        raw = hostapd.render(conf(wpa3=True, password="ab" * 32))
+        self.assertIn("wpa_key_mgmt=WPA-PSK\n", raw)
+        self.assertNotIn("ieee80211w", raw)
+
     def test_parse_all_sta(self):
         out = "aa:bb:cc:dd:ee:ff\nflags=[AUTH]\nAA:BB:CC:00:11:22\nrx_bytes=1\n"
         self.assertEqual(hostapd.parse_all_sta(out), ["aa:bb:cc:dd:ee:ff", "aa:bb:cc:00:11:22"])

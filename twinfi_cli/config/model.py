@@ -4,8 +4,8 @@ Shape on disk (config.json, world-readable)::
 
     {
       "active_profile": "default",
-      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ..., "method": ...,
-                               "interface": ..., "hidden": false, "allowed_macs": null,
+      "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
+                               "security": ..., "method": ..., "interface": ..., "hidden": false, "allowed_macs": null,
                                "blocked_macs": null}}
     }
 
@@ -29,6 +29,7 @@ PROFILE_KEYS = (
     "band",
     "channel",
     "width",
+    "security",
     "method",
     "interface",
     "hidden",
@@ -36,6 +37,7 @@ PROFILE_KEYS = (
     "blocked_macs",
 )
 MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
+_CHOICE_KEYS = ("band", "channel", "width", "security", "method")
 
 DEFAULT_PROFILE: Dict[str, Any] = {
     "ssid": "twinfi-hotspot",
@@ -44,6 +46,7 @@ DEFAULT_PROFILE: Dict[str, Any] = {
     # Used when the hotspot isn't tied to the WiFi's channel; "auto" = least crowded nearby.
     "channel": "auto",
     "width": "auto",  # or "wide" (fastest the card can do), "20" (MHz, most compatible)
+    "security": "auto",  # WPA2 + WPA3 where the hotspot can offer both; "wpa2": WPA2 only
     "method": "auto",  # or force one: hostapd, nmcli, p2p, nmcli-single
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
@@ -71,7 +74,7 @@ def _normalize_profile(values: dict) -> dict:
             # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
             # scan; profiles from then (no "method" key yet) mean "pick for me".
             val = "auto"
-        if key in ("hidden", "band", "channel", "width", "method", *MAC_LIST_KEYS):
+        if key in ("hidden", *_CHOICE_KEYS, *MAC_LIST_KEYS):
             val = _coerce(key, val)
         profile[key] = val
     return profile
@@ -82,7 +85,7 @@ def _coerce(key: str, val):
     try:
         if key == "hidden":
             return val if isinstance(val, bool) else validate.flag(str(val))
-        if key in ("band", "channel", "width", "method"):
+        if key in _CHOICE_KEYS:
             return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
         if isinstance(val, list):
             val = ",".join(str(v) for v in val)

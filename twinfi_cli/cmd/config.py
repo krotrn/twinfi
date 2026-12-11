@@ -42,7 +42,7 @@ def display(key: str, value) -> Optional[str]:
         return "yes" if value else "no"
     if key in model.MAC_LIST_KEYS:
         return ", ".join(value) if value else None
-    if key in ("band", "channel", "width", "method") and value == "auto":
+    if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
     return value or None
 
