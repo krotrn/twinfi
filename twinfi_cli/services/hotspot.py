@@ -8,7 +8,7 @@ fix things itself; errors carry hints and the CLI renders them.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .. import state as state_store
@@ -268,7 +268,9 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result, skipped, failures = _try_methods(ctx, method, methods)
         if result is not None:
             result.generated_password = generated
+            result.state.start_options = resume_options(opts)
             _restore_limits(result.state, opts)
+            state_store.save(result.state)
             return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
@@ -289,7 +291,22 @@ def _restore_limits(st: HotspotState, opts: StartOptions) -> None:
             clients.set_limit(st, mac, kbps)
         except TwinfiError as exc:
             st.notes.append(f"The speed limit for {mac} was lost: {exc.message}")
-    state_store.save(st)
+
+
+def resume_options(opts: StartOptions) -> Dict[str, object]:
+    """The options of ``opts`` that the profile doesn't hold, to start the same way after resume."""
+    return {"method": opts.method, "interface": opts.interface, "allow_disconnect": opts.allow_disconnect}
+
+
+def with_resume_options(opts: StartOptions, saved: Dict[str, object]) -> StartOptions:
+    """``opts`` completed with ``saved`` (from :func:`resume_options`); what ``opts`` sets itself wins."""
+    method, interface = saved.get("method"), saved.get("interface")
+    return replace(
+        opts,
+        method=opts.method or (method if isinstance(method, str) else None),
+        interface=opts.interface or (interface if isinstance(interface, str) else None),
+        allow_disconnect=opts.allow_disconnect or saved.get("allow_disconnect") is True,
+    )
 
 
 def _may_change_band(config: dict, ctx: StartContext) -> bool:

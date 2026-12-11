@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from typing import Optional
 
-from ..core import output
+from ..core import fsutil, output, paths
 from ..core.output import C
 from ..hw import interfaces
 from ..services import guard, hotspot, watch
@@ -34,12 +35,35 @@ def _apply_overrides(args) -> None:
         apply_settings(settings, quiet=True)
 
 
+def _resume_marker() -> Optional[dict]:
+    """The options `stop --for-resume` saved, or None if there is nothing to resume. Removes the marker."""
+    try:
+        text = paths.RESUME_MARKER.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        text = ""
+    # Gone before the start: a start that fails must not leave it for the next resume.
+    fsutil.remove(paths.RESUME_MARKER)
+    try:
+        saved = json.loads(text)
+    except ValueError:
+        return {}  # an empty marker, from a sleep hook before 0.15: start with the profile's settings
+    return saved if isinstance(saved, dict) else {}
+
+
 def cmd_start(args) -> int:
     hotspot.require_root("Starting the hotspot")
+    opts = _options(args)
+    if getattr(args, "resume", False):
+        saved = _resume_marker()
+        if saved is None:
+            output.info("No hotspot to restore after sleep.")
+            return 0
+        opts = hotspot.with_resume_options(opts, saved)
     _apply_overrides(args)
     if not args.json:
         output.head("twinfi — Starting hotspot")
-    opts = _options(args)
     if hotspot.current() is None:
         guard.stop()  # a watcher still retrying an earlier hotspot would race this start
     result = hotspot.start(opts)
@@ -83,6 +107,8 @@ def cmd_stop(args) -> int:
     before = hotspot.current()
     watched = guard.stop()  # first, so it can't restart what is being stopped
     st = hotspot.stop() or before
+    if getattr(args, "for_resume", False) and st is not None:
+        fsutil.atomic_write(paths.RESUME_MARKER, json.dumps(st.start_options) + "\n", mode=0o644)
     if st is None:
         output.info("Stopped waiting to restart the hotspot." if watched else "No hotspot is running.")
     else:

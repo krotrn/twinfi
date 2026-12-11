@@ -70,8 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ssid", help="Set the SSID of the active profile before starting")
     p.add_argument("--password-stdin", action="store_true", help="Read a new password from stdin before starting")
     p.add_argument("--json", action="store_true", help="Machine-readable output")
+    # The sleep hook's: start as the hotspot stopped by `stop --for-resume` was started.
+    p.add_argument("--resume", action="store_true", help=argparse.SUPPRESS)
 
-    sub.add_parser("stop", help="Stop the hotspot")
+    p = sub.add_parser("stop", help="Stop the hotspot")
+    # The sleep hook's: remember how the hotspot was started, for `start --resume`.
+    p.add_argument("--for-resume", action="store_true", help=argparse.SUPPRESS)
 
     p = sub.add_parser("run", help="Start and supervise the hotspot in the foreground (used by the service)")
     start_options(p)

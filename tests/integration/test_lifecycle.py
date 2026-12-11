@@ -143,6 +143,28 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(code, 2)
         self.assertIn("MAC address", err)
 
+    def test_suspend_without_a_watcher_keeps_the_start_options(self):
+        self.assertEqual(self.twinfi("start", "--method", "hostapd", "--allow-disconnect")[0], 0)
+        self.assertEqual(self.state().start_options, {"method": "hostapd", "interface": None, "allow_disconnect": True})
+        self.assertEqual(self.twinfi("stop", "--for-resume")[0], 0)
+        self.assertIsNone(self.state())
+        saved = json.loads(paths.RESUME_MARKER.read_text())
+        self.assertEqual(saved["method"], "hostapd")
+        self.assertTrue(saved["allow_disconnect"])
+
+        code, _, err = self.twinfi("start", "--resume")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(paths.RESUME_MARKER.exists())
+        self.assertEqual(self.state().start_options["method"], "hostapd")
+        self.assertTrue(self.state().start_options["allow_disconnect"])
+        self.twinfi("stop")
+
+        # Nothing was running before sleep: the wake does nothing.
+        code, out, _ = self.twinfi("start", "--resume")
+        self.assertEqual(code, 0)
+        self.assertIn("No hotspot to restore", out)
+        self.assertIsNone(self.state())
+
     def test_clients_when_not_running(self):
         self.assertIn("not running", self.twinfi("clients")[1])
         self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 1)

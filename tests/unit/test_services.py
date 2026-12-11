@@ -127,6 +127,18 @@ class StartTests(ServiceTestCase):
         self.assertIn("hostapd refused to block aa:bb:cc:dd:ee:ff", message)
         unblock.assert_called_once_with(st, "11:22:33:44:55:66")
 
+    def test_start_options_are_kept_for_resume(self):
+        opts = hotspot.StartOptions(method="a", allow_disconnect=True)
+        hotspot.start(opts, [FakeStrategy("a")])
+        saved = state_store.load().start_options
+        self.assertEqual(saved, {"method": "a", "interface": None, "allow_disconnect": True})
+
+        again = hotspot.with_resume_options(hotspot.StartOptions(), saved)
+        self.assertEqual((again.method, again.interface, again.allow_disconnect), ("a", None, True))
+        # What is given now wins; junk in the marker is ignored.
+        mine = hotspot.with_resume_options(hotspot.StartOptions(method="b"), {"method": "a", "interface": 3})
+        self.assertEqual((mine.method, mine.interface, mine.allow_disconnect), ("b", None, False))
+
     def test_remember_block_saves_the_profile(self):
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)
         hotspot.remember_block("aa:bb:cc:dd:ee:ff", True)  # once only

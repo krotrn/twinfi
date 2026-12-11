@@ -34,7 +34,9 @@ All notable changes to this project are documented here. The format follows
   fail to come back at all: the sleep hook stopped it, together with the
   watcher that remembered those options, and started it again with plain
   `twinfi start`. When that watcher runs, the hook now leaves the restart to
-  it, as it already did for `twinfi.service`.
+  it, as it already did for `twinfi.service`. Without systemd, where there is
+  no such watcher, the hook now saves those options before sleep and starts
+  the hotspot with them after resume.
 - Choosing the least crowded channel: networks on overlapping 2.4 GHz
   channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
   ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or
