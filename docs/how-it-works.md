@@ -135,11 +135,8 @@ Whichever way it starts, twinfi also:
 - **cleans up completely** on `twinfi stop`, even if starting failed half-way:
   every step it takes knows how to undo itself;
 - **keeps the hotspot healthy**: the watcher also brings it back after
-  suspend/resume or a driver hiccup. Without systemd, a hotspot started by
-  hand comes back after resume with your profile's settings only: options
-  such as `--method` or `--allow-disconnect` given to `twinfi start` are not
-  kept. Set `method` and `interface` in the profile instead;
-  `--allow-disconnect` has no setting yet.
+  suspend/resume or a driver hiccup, with the options it was started with
+  (`--method`, `--interface`, `--allow-disconnect`), with or without systemd.
 
 ## You choose; twinfi explains
 
