@@ -56,7 +56,8 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
     """Validate everything first, then save once, under the lock."""
     with lock.command_lock("config"):
         config = store.load()
-        if "active_profile" in settings:
+        switched = "active_profile" in settings
+        if switched:
             name = settings.pop("active_profile")
             if not name:
                 raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
@@ -64,10 +65,16 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
         for key, value in settings.items():
             model.set_field(config, key, value)
         store.save(config)
+        # A new blocklist works at once; other settings (and a profile switch) at the next start.
+        applied = (
+            hotspot.apply_blocklist(config["blocked_macs"]) if "blocked_macs" in settings and not switched else None
+        )
     if not quiet:
         for key in settings:
             shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
             output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
+        if applied:
+            output.info(applied)
     return config
 
 
