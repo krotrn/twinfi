@@ -273,9 +273,11 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   phones can scan, plus the password.
 - **Devices**: everything connected, with a menu per device to limit its
   speed, disconnect it, or block it. Blocked devices can be unblocked here.
-- **Settings**: network name, password, band, interface, profiles, *Start
-  automatically* (boot + recovery after sleep), *Show in the tray at login*,
-  and what your WiFi card supports.
+- **Settings**: network name, password (or a new random one), band,
+  channel, speed, security (WPA2 and WPA3, or WPA2 only), method,
+  interface, the devices allowed to join, profiles (create and delete),
+  *Start automatically* (boot + recovery after sleep), *Show in the tray at
+  login*, and what your WiFi card supports.
 
 The window adapts to its size (tabs move to the bottom on narrow windows),
 and follows your light/dark preference. Shortcuts: <kbd>Ctrl</kbd>+<kbd>R</kbd>
