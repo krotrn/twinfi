@@ -77,8 +77,9 @@ Verdict
 - **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 if your card supports
   them: automatic for Wi-Fi Direct on Intel cards, `width=wide` elsewhere. It
   steps down when the driver refuses.
-- **Client management** (hostapd mode): list, kick, block, and rate-limit
-  clients, or let only the devices you list join.
+- **Client management**: list, disconnect and speed-limit devices in any
+  mode; in hostapd mode also block them, or let only the devices you list
+  join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
   default), passwords never on a command line, a scoped polkit action for the
@@ -213,7 +214,7 @@ of a password.
 Configuration lives in `/etc/twinfi/` and passwords in the root-only
 `/etc/twinfi/secrets.json`.
 
-### Clients (hostapd mode)
+### Clients
 
 ```bash
 twinfi clients                               # connected stations with IP/hostname
@@ -223,6 +224,9 @@ sudo twinfi clients unblock aa:bb:cc:dd:ee:ff
 sudo twinfi clients limit 192.168.42.17 8000 # Kbps, upload and download
 sudo twinfi clients unlimit 192.168.42.17
 ```
+
+Listing, disconnecting and speed limits work in every mode. Blocking and the
+allowlist below need hostapd mode.
 
 To let only your own devices join, list their MAC addresses. Anyone else is
 refused even with the password. This needs hostapd mode; twinfi won't start a
