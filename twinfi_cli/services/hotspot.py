@@ -86,9 +86,9 @@ def select_interface(config: dict, override: Optional[str]) -> interfaces.WifiIn
         raise HardwareError("No WiFi interfaces found.", hints=["Check: twinfi detect"])
     wanted = override or config.get("interface")
     if wanted:
-        for iface in ifaces:
-            if iface.name == wanted:
-                return iface
+        for candidate in ifaces:
+            if candidate.name == wanted:
+                return candidate
         raise UsageError(
             f"Configured interface '{wanted}' not found.",
             hints=["Reset to auto-detect: sudo twinfi config --set interface=auto", "List interfaces: twinfi detect"],
