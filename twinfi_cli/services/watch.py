@@ -183,6 +183,9 @@ class Watcher:
                 return 0
             if action:
                 output.warn(f"Restarting the hotspot: {action}.")
+                if st is not None and st.profile:
+                    # Come back as the same network, even after `twinfi profile use`.
+                    self.opts = dataclasses.replace(self.opts, profile=st.profile)
                 if blames_speed(st, obs):
                     output.info("Using the most compatible speed settings from now on.")
                     self.opts = dataclasses.replace(self.opts, basic_radio=True)

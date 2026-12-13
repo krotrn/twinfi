@@ -174,7 +174,11 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
     fsutil.remove(paths.DNSMASQ_LEASES)
     fsutil.atomic_write(
         paths.DNSMASQ_CONF,
-        dnsmasq.render(dnsmasq.DnsmasqConfig(ap, gateway, dhcp_start, dhcp_end, str(paths.DNSMASQ_LEASES))),
+        dnsmasq.render(
+            dnsmasq.DnsmasqConfig(
+                ap, gateway, dhcp_start, dhcp_end, str(paths.DNSMASQ_LEASES), dnsmasq.host_search_domains()
+            )
+        ),
     )
     tx.on_rollback("remove dnsmasq.conf and its leases", _remove_dnsmasq_files)
     dnsmasq_d = dnsmasq_daemon()

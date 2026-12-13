@@ -7,6 +7,7 @@ fix things itself; errors carry hints and the CLI renders them.
 
 from __future__ import annotations
 
+import copy
 import os
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -35,6 +36,24 @@ class StartOptions:
     wait_sta: float = 0.0
     interface: Optional[str] = None
     basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
+    # Start with this profile without making it the active one: an automatic restart
+    # keeps the running hotspot's profile even after `twinfi profile use`. None: the active one.
+    profile: Optional[str] = None
+
+
+def load_settings(opts: StartOptions) -> dict:
+    """The configuration a start uses: ``opts.profile``'s settings, else the active profile's.
+
+    Not saved: the active profile stays what it is. An unknown profile, or one with
+    no password yet, gives the active one.
+    """
+    config = store.load()
+    name = opts.profile
+    if not name or name == model.active_name(config) or not (config["profiles"].get(name) or {}).get("password"):
+        return config
+    config = copy.deepcopy(config)
+    model.use_profile(config, name)
+    return config
 
 
 @dataclass
@@ -202,7 +221,7 @@ def _wait_for_wifi(opts: StartOptions) -> None:
     if current() is not None:
         return  # the start refuses at once
     try:
-        base = select_interface(store.load(), opts.interface)
+        base = select_interface(load_settings(opts), opts.interface)
     except TwinfiError:
         return  # the start reports it
     interfaces.wait_for_sta(base.name, opts.wait_sta)
@@ -267,8 +286,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         opts = replace(opts, wait_sta=0.0)
     with lock.command_lock("start"):
         _reap_stale()
-        config = store.load()
-        generated = ensure_password(config)
+        config = load_settings(opts)
+        generated = ensure_password(config)  # only ever the active profile's: the others have one
         method = resolve_method(config, opts)
         hardware = _hardware(config, opts)
         ctx = build_context(config, opts, method, hardware)
@@ -282,8 +301,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result, skipped, failures = _try_methods(ctx, method, methods)
         if result is not None:
             result.generated_password = generated
-            result.state.start_options = resume_options(opts)
             result.state.profile = model.active_name(config)
+            result.state.start_options = resume_options(replace(opts, profile=result.state.profile))
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
             state_store.save(result.state)
@@ -310,14 +329,20 @@ def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
 
 def resume_options(opts: StartOptions) -> Dict[str, object]:
     """The options of ``opts`` that the profile doesn't hold, to start the same way after resume."""
-    return {"method": opts.method, "interface": opts.interface, "allow_disconnect": opts.allow_disconnect}
+    return {
+        "method": opts.method,
+        "interface": opts.interface,
+        "allow_disconnect": opts.allow_disconnect,
+        "profile": opts.profile,
+    }
 
 
 def with_resume_options(opts: StartOptions, saved: Dict[str, object]) -> StartOptions:
     """``opts`` completed with ``saved`` (from :func:`resume_options`); what ``opts`` sets itself wins."""
-    method, interface = saved.get("method"), saved.get("interface")
+    method, interface, profile = saved.get("method"), saved.get("interface"), saved.get("profile")
     return replace(
         opts,
+        profile=opts.profile or (profile if isinstance(profile, str) else None),
         method=opts.method or (method if isinstance(method, str) else None),
         interface=opts.interface or (interface if isinstance(interface, str) else None),
         allow_disconnect=opts.allow_disconnect or saved.get("allow_disconnect") is True,

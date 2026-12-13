@@ -49,6 +49,7 @@ def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
         "LEGACY_RUN_DIR": root / "run-apsta",
         "SYSFS_NET": root / "sys" / "class" / "net",
         "IP_FORWARD": root / "ip_forward",
+        "RESOLV_CONF": etc / "resolv.conf",
     }
     values["SYSFS_NET"].mkdir(parents=True, exist_ok=True)
     values["IP_FORWARD"].write_text("0\n")
