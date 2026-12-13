@@ -20,9 +20,10 @@ All notable changes to this project are documented here. The format follows
   `blocked_macs` with `twinfi config` applies to a running hotspot at once.
 - WPA3. In hostapd mode the hotspot is now a WPA2/WPA3 network
   (transition mode): devices that support WPA3 join with it, with protected
-  management frames, and older ones keep using WPA2. If hostapd won't start
-  with WPA3 offered (some drivers and hostapd builds can't do it), twinfi
-  starts it with WPA2 only and says so. The new `security` setting (`auto`,
+  management frames, and older ones keep using WPA2. If hostapd exits with
+  WPA3 offered (some drivers and hostapd builds can't do it), twinfi starts
+  it with WPA2 only and says so. The app's *Security* row says when the
+  chosen method can only do WPA2. The new `security` setting (`auto`,
   `wpa2`) turns WPA3 off for devices that won't join a mixed network.
 - Speed limits stay set. `twinfi clients limit` (and *Limit speed* in the
   app) now saves the limit in the profile's new `client_limits` setting, so
@@ -33,13 +34,30 @@ All notable changes to this project are documented here. The format follows
   devices that aren't connected, with *Remove limit*.
 - The app's Settings tab can now set everything a profile holds: it adds
   *Security*, *Only these devices may join* (`allowed_macs`), *New Random
-  Password* and deleting a profile.
+  Password* and deleting a profile (with a second click to confirm).
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.
 
 ### Fixed
 
+- `twinfi qr` and the app's *Share* dialog showed the saved name and
+  password even when they had changed since the hotspot started, so phones
+  couldn't join with them. They now show the running network's, and say
+  when the saved settings apply only after a restart.
+- A device blocked while the hotspot runs is now also written to hostapd's
+  deny file, so the block holds when hostapd itself restarts.
+- `twinfi clients unblock MAC` failed while a NetworkManager or Wi-Fi
+  Direct hotspot ran; it now removes the saved block.
+- A hotspot on the WiFi interface itself (`nmcli-single`) left its speed
+  limit filters on that interface after `twinfi stop`.
+- `twinfi start --wait-sta` held twinfi's lock while it waited, so
+  `twinfi status`, `stop` and the app had to wait too.
+- `twinfi scan-usb` didn't list adapters still in their driver-CD (USB
+  storage) mode; it now names them and says to install `usb_modeswitch`.
+- The app no longer stays busy (every button greyed out) when a background
+  task fails unexpectedly, and checks the status less often while it is
+  hidden in the tray.
 - Blocked devices could join again when twinfi restarted the hotspot by
   itself (the WiFi changed channel, the hotspot went down after resume or a
   driver reset). Speed limits now also stay in force across those restarts.

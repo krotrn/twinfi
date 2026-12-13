@@ -308,12 +308,21 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertEqual(state.security, "wpa2/wpa3")
         self.assertIn("SAE", self.tried[0])
         # Every radio mode is tried with WPA3 before WPA3 is given up, with the plainest one.
+        # A hostapd that can't do WPA3 exits.
+        self.sup.running = lambda d: "SAE" not in paths.HOSTAPD_CONF.read_text()
         state = self.start_wide(lambda conf: "SAE" not in conf)
         self.assertEqual(len(self.tried), 4)
         self.assertNotIn("SAE", self.tried[-1])
         self.assertNotIn("ht_capab", self.tried[-1])
         self.assertEqual(state.security, "wpa2")
         self.assertTrue(any("set security to wpa2" in n for n in state.notes))
+
+    def test_no_wpa2_retry_while_hostapd_still_runs(self):
+        # hostapd stayed up but never broadcast: WPA3 wasn't the problem.
+        with self.assertRaises(SetupError):
+            self.start_wide(lambda conf: False)
+        self.assertEqual(len(self.tried), 3)
+        self.assertTrue(all("SAE" in conf for conf in self.tried))
 
     def test_a_raw_key_means_wpa2_only(self):
         state = self.start_wide(lambda conf: True, password="ab" * 32)

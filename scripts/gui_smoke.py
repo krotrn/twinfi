@@ -490,9 +490,23 @@ def check_settings(app: Adw.Application) -> None:
     page._on_generate_password()
     pump(0.5)
     assert "generate_password" in backend.calls, backend.calls
+    # Wi-Fi Direct can't offer WPA3: the Security row says so.
+    page.security.set_selected(0)
+    page.method.set_selected(3)
+    assert "WPA2 only" in page.security.get_subtitle(), page.security.get_subtitle()
+    page.delete_btn.emit("clicked")
+    pump(0.5)
+    assert "delete_profile" not in backend.calls, "deleted a profile without confirmation"
+    assert page.delete_btn.get_label() == "Confirm Delete", page.delete_btn.get_label()
     page.delete_btn.emit("clicked")
     pump(0.5)
     assert backend.call_args.get("delete_profile") == ("travel",), backend.call_args
+    assert page.delete_btn.get_label() == "Delete"
+
+    # A background task that crashes must not leave the window busy.
+    win.run_privileged(lambda: 1 / 0)
+    pump(0.5)
+    assert not win.busy, "a crashed task left the window busy"
     win.close()
     pump(0.2)
 

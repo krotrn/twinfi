@@ -95,6 +95,16 @@ USB_CHIPSET_DB: List[UsbChipset] = [
 ]
 
 
+# Adapters that first appear as a USB "driver CD" (mass storage) and only become
+# Wi-Fi adapters once switched, which usb_modeswitch normally does when plugged in.
+DRIVER_CD_IDS = frozenset(
+    {
+        ("0bda", "1a2b"),  # Realtek RTL8188GU / RTL8821CU / RTL8811CU and others
+        ("0e8d", "2870"),  # MediaTek
+    }
+)
+
+
 @dataclass
 class UsbWifiDevice:
     vid: str
@@ -103,6 +113,7 @@ class UsbWifiDevice:
     interface: Optional[str]
     driver: Optional[str]
     chipset_db: Optional[UsbChipset]
+    driver_cd: bool = False  # still in its driver-CD mode, see DRIVER_CD_IDS
 
 
 def scan_usb_wifi() -> List[UsbWifiDevice]:
@@ -146,7 +157,8 @@ def scan_usb_wifi() -> List[UsbWifiDevice]:
             pass  # device vanished or sysfs entry unreadable; keep the name empty
 
         iface, driver = _find_usb_iface_by_path(dev_path)
-        if not matched_chipset and not _looks_like_wifi(dev_path, iface, name):
+        driver_cd = (vid, pid) in DRIVER_CD_IDS
+        if not matched_chipset and not driver_cd and not _looks_like_wifi(dev_path, iface, name):
             continue
         devices.append(
             UsbWifiDevice(
@@ -156,6 +168,7 @@ def scan_usb_wifi() -> List[UsbWifiDevice]:
                 interface=iface,
                 driver=driver,
                 chipset_db=matched_chipset,
+                driver_cd=driver_cd,
             )
         )
 

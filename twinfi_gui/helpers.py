@@ -16,6 +16,7 @@ TRAY_ICON_OFF = f"{APP_ID}-off-symbolic"
 TRAY_ICON_ERROR = f"{APP_ID}-error-symbolic"
 TRAY_ICONS = (TRAY_ICON_ON, TRAY_ICON_OFF, TRAY_ICON_ERROR)
 POLL_INTERVAL = 5  # seconds between status refreshes
+HIDDEN_POLL_INTERVAL = 15  # the same while only the tray shows the status
 
 
 def tray_icons_installed(environ: Optional[dict] = None) -> bool:
@@ -54,6 +55,16 @@ SECURITY = [
     ("auto", "WPA2 and WPA3", "WPA3 for devices that support it, in hostapd mode"),
     ("wpa2", "WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
 ]
+
+
+def security_note(security: str, method: str) -> str:
+    """The Security row's subtitle: what the choice means with the chosen method."""
+    if security == "auto" and method not in ("auto", "hostapd"):
+        label = next((name for key, name, _ in METHODS if key == method), method)
+        return f"With the {label} method: WPA2 only. WPA3 needs hostapd"
+    return next((note for key, _, note in SECURITY if key == security), "")
+
+
 _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 # Channels people can pick; the card may still forbid some (twinfi then says so).
 CHANNELS = {

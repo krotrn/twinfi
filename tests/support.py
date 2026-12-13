@@ -29,6 +29,8 @@ def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
         "SECRETS_PATH": etc / "secrets.json",
         "RUN_DIR": run,
         "STATE_PATH": run / "state.json",
+        "JOIN_PATH": run / "join.json",
+        "KEEP_MARKER": run / "keep-hotspot",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
         "HOSTAPD_CONF": run / "hostapd.conf",

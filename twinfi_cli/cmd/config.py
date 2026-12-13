@@ -134,13 +134,15 @@ def cmd_config(args) -> int:
         hotspot.require_root("Showing the password")
     config = store.load()
     if getattr(args, "json", False):
-        data = {
+        data: Dict[str, object] = {
             "active_profile": model.active_name(config),
             "profiles": model.profile_names(config),
             "settings": {k: v for k, v in model.active_profile(config).items() if k != "password"},
         }
         if args.show_password:
             data["password"] = config["password"]
+            # What phones join right now, which differs from the profile until a restart.
+            data["join"] = hotspot.join_details(config)
         print(json.dumps(data, indent=2))
         return 0
     output.head("twinfi — Configuration")

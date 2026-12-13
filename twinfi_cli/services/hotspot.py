@@ -35,9 +35,6 @@ class StartOptions:
     wait_sta: float = 0.0
     interface: Optional[str] = None
     basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
-    # Kept from the hotspot this start replaces (the watcher restarting it), so a
-    # restart doesn't lift speed limits. Blocked devices are in the profile.
-    client_limits: Dict[str, int] = field(default_factory=dict)  # mac -> Kbps
 
 
 @dataclass
@@ -200,6 +197,17 @@ def _sharing_notes(
 Hardware = Tuple[interfaces.WifiInterface, capability.HardwareCapability, Optional[interfaces.StaLink]]
 
 
+def _wait_for_wifi(opts: StartOptions) -> None:
+    """Wait up to ``opts.wait_sta`` seconds for the WiFi to connect, unless the start can't go ahead anyway."""
+    if current() is not None:
+        return  # the start refuses at once
+    try:
+        base = select_interface(store.load(), opts.interface)
+    except TwinfiError:
+        return  # the start reports it
+    interfaces.wait_for_sta(base.name, opts.wait_sta)
+
+
 def _hardware(config: dict, opts: StartOptions) -> Hardware:
     """The interface to host on, what it can do, and its WiFi connection (waiting for it if asked)."""
     base = select_interface(config, opts.interface)
@@ -252,6 +260,11 @@ def build_context(config: dict, opts: StartOptions, method: str, hardware: Hardw
 
 def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -> StartResult:
     require_root("Starting the hotspot")
+    if opts.wait_sta:
+        # Wait for the WiFi before taking the lock: after resume or at boot this can
+        # take half a minute, and every other twinfi action would fail meanwhile.
+        _wait_for_wifi(opts)
+        opts = replace(opts, wait_sta=0.0)
     with lock.command_lock("start"):
         _reap_stale()
         config = store.load()
@@ -270,9 +283,10 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         if result is not None:
             result.generated_password = generated
             result.state.start_options = resume_options(opts)
-            # The profile's limits, and any set on the hotspot this one replaces.
-            _restore_limits(result.state, {**(config.get("client_limits") or {}), **(opts.client_limits or {})})
+            # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
+            _restore_limits(result.state, config.get("client_limits") or {})
             state_store.save(result.state)
+            state_store.save_join(result.state.ssid, ctx.password, ctx.hidden)
             return result
 
         hints = [f"{name}: {why}" for name, why in skipped.items()] + failures
@@ -379,6 +393,8 @@ def stop() -> Optional[HotspotState]:
         st = state_store.load()
         if st is None:
             return None
+        if st.client_limits and state_store.interface_exists(st.ap_interface):
+            clients.clear_limits(st)
         strategies.for_state(st).stop(st)
         state_store.clear()
         return st
@@ -388,6 +404,22 @@ def current() -> Optional[HotspotState]:
     """The running hotspot, or None (also when the recorded one has died)."""
     st = state_store.load()
     return st if st is not None and is_alive(st) else None
+
+
+def join_details(config: dict) -> Optional[dict]:
+    """Name, password and hidden flag phones use to join, or None before a password exists.
+
+    While the hotspot runs, those of the running network (the profile may have
+    changed since), with ``"restart_needed"`` set when the profile no longer matches.
+    Root only: it reads the password.
+    """
+    saved = None
+    if config.get("password"):
+        saved = {"ssid": config["ssid"], "password": config["password"], "hidden": bool(config.get("hidden"))}
+    running = state_store.load_join() if current() is not None else None
+    if running is None:
+        return None if saved is None else {**saved, "restart_needed": False}
+    return {**running, "restart_needed": saved is not None and saved != running}
 
 
 def status() -> dict:

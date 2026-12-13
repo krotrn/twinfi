@@ -40,13 +40,13 @@ def render_qr(payload: str) -> Optional[str]:
 
 def cmd_qr(args) -> int:
     hotspot.require_root("Showing the password")
-    config = store.load()
-    if not config.get("password"):
+    join = hotspot.join_details(store.load())
+    if join is None:
         raise TwinfiError(
             "No password is set yet.",
             hints=["Start the hotspot once to generate one, or set it: sudo twinfi config --password-stdin"],
         )
-    payload = wifi_share_string(config["ssid"], config["password"], bool(config.get("hidden")))
+    payload = wifi_share_string(join["ssid"], join["password"], join["hidden"])
     output.head("twinfi — Join with a phone")
     code = render_qr(payload)
     if code is None:
@@ -55,7 +55,9 @@ def cmd_qr(args) -> int:
     else:
         print(code, end="")
         output.info("Point a phone camera at the code to join.")
-    output.info(f"Network: {config['ssid']}{' (hidden)' if config.get('hidden') else ''}")
-    output.reveal_secret("Password", config["password"])
+    output.info(f"Network: {join['ssid']}{' (hidden)' if join['hidden'] else ''}")
+    output.reveal_secret("Password", join["password"])
+    if join["restart_needed"]:
+        output.warn("This is the running network; the saved settings differ until the hotspot restarts.")
     output.blank()
     return 0

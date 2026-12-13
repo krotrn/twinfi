@@ -39,18 +39,26 @@ def cmd_clients(args) -> int:
         return 0
 
     with lock.command_lock("clients"):
-        if action in ("unblock", "limit", "unlimit") and hotspot.current() is None:
+        running = hotspot.current()
+        # Only hostapd blocks devices, so with another method running only the saved list changes.
+        if (action in ("unblock", "limit", "unlimit") and running is None) or (
+            action == "unblock" and running is not None and running.method != "hostapd"
+        ):
             return _change_saved(action, args.client, getattr(args, "kbps", None))
         st = hotspot.with_running_state("Managing clients")
         target = clients.resolve(clients.list_clients(st), args.client)
 
+        # Each change is saved in the state before the profile, so a failed profile save
+        # can't leave hostapd or tc holding something the state doesn't know about.
         if action == "disconnect":
             clients.disconnect(st, target.mac, block=args.block)
+            state_store.save(st)
             if args.block:
                 hotspot.remember_block(target.mac, True)
             output.ok(f"{'Blocked' if args.block else 'Disconnected'} {target.mac}")
         elif action == "unblock":
             clients.unblock(st, target.mac)
+            state_store.save(st)
             hotspot.remember_block(target.mac, False)
             output.ok(f"Unblocked {target.mac}")
         elif action == "limit":
@@ -58,10 +66,12 @@ def cmd_clients(args) -> int:
                 raise UsageError("A limit in Kbps is required.")
             kbps = validate.kbps(str(args.kbps))
             clients.set_limit(st, target.mac, kbps)
+            state_store.save(st)
             hotspot.remember_limit(target.mac, kbps)
             output.ok(f"Limited {target.mac} to {args.kbps} Kbps")
         elif action == "unlimit":
             cleared = clients.clear_limit(st, target.mac)
+            state_store.save(st)
             if hotspot.remember_limit(target.mac, None) or cleared:
                 output.ok(f"Removed the limit for {target.mac}")
             else:
@@ -73,13 +83,14 @@ def cmd_clients(args) -> int:
 
 
 def _change_saved(action: str, client: str, kbps) -> int:
-    """Unblock or (un)limit while the hotspot is off: only the profile's saved settings change."""
+    """Unblock or (un)limit while the hotspot is off (or unblock while it can't block devices):
+    only the profile's saved settings change."""
     hotspot.require_root("Managing clients")
     try:
         mac = validate.mac(client)
     except UsageError:
         raise UsageError(
-            "The hotspot isn't running, so the device can only be named by its MAC address.",
+            "Saved blocks and limits are kept by MAC address; name the device by its MAC.",
             hints=["See saved blocks and limits with: twinfi config"],
         ) from None
     if action == "unblock":

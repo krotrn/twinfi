@@ -77,6 +77,27 @@ def save(state: HotspotState) -> None:
 
 def clear() -> None:
     fsutil.remove(paths.STATE_PATH)
+    fsutil.remove(paths.JOIN_PATH)
+
+
+def save_join(ssid: str, password: str, hidden: bool) -> None:
+    """What phones need to join the running network, readable by root only.
+
+    The profile can change while the hotspot runs; sharing must show what is on the air.
+    """
+    paths.ensure_run_dir()
+    data = {"ssid": ssid, "password": password, "hidden": hidden}
+    fsutil.atomic_write(paths.JOIN_PATH, json.dumps(data, indent=2) + "\n", mode=0o600)
+
+
+def load_join() -> Optional[dict]:
+    try:
+        data = json.loads(paths.JOIN_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("ssid") or not data.get("password"):
+        return None
+    return {"ssid": str(data["ssid"]), "password": str(data["password"]), "hidden": bool(data.get("hidden"))}
 
 
 def interface_exists(name: Optional[str]) -> bool:

@@ -205,6 +205,15 @@ class UsbCommandTests(unittest.TestCase):
         self.assertIn("Unknown chipset", text)
         self.assertIn("upgrade your kernel", text)
 
+    def test_scan_explains_an_adapter_in_driver_cd_mode(self):
+        cd = UsbWifiDevice("0bda", "1a2b", "Realtek DISK", None, None, None, driver_cd=True)
+        with mock.patch.object(usb, "scan_usb_wifi", return_value=[cd]):
+            usb.cmd_scan_usb(SimpleNamespace())
+        text = self.out.getvalue()
+        self.assertIn("driver-CD mode", text)
+        self.assertIn("usb_modeswitch", text)
+        self.assertNotIn("Unknown chipset", text)
+
     def test_scan_none(self):
         with mock.patch.object(usb, "scan_usb_wifi", return_value=[]):
             usb.cmd_scan_usb(SimpleNamespace())

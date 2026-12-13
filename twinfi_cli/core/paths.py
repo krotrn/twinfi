@@ -27,6 +27,7 @@ SECRETS_PATH = CONFIG_DIR / "secrets.json"
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")
 STATE_PATH = RUN_DIR / "state.json"
+JOIN_PATH = RUN_DIR / "join.json"  # 0600: name and password of the running network
 LOCK_PATH = RUN_DIR / "lock"
 RESUME_MARKER = RUN_DIR / "resume-pending"
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
