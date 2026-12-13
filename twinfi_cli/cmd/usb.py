@@ -34,7 +34,13 @@ def cmd_scan_usb(args):
         cs = dev.chipset_db
         vid_pid = f"{dev.vid}:{dev.pid}"
 
-        if cs:
+        if dev.driver_cd:
+            print(f"  {C.BOLD}Wi-Fi adapter in driver-CD mode{C.RESET}  [{vid_pid}]")
+            print(f"       Name:    {dev.name}")
+            warn("It shows up as a USB drive holding its Windows driver, not as a Wi-Fi adapter yet.")
+            info("Install usb_modeswitch (it switches such adapters when they are plugged in),")
+            info("then unplug the adapter, plug it back in and run:  twinfi scan-usb")
+        elif cs:
             ap_sta_icon = f"{C.GREEN}✔ AP+STA{C.RESET}" if cs.ap_sta else f"{C.RED}✘ no AP+STA{C.RESET}"
             print(f"  {C.BOLD}{cs.chipset}{C.RESET}  [{vid_pid}]  {cs.wifi_gen}  {ap_sta_icon}")
             print(f"       Name:    {dev.name}")

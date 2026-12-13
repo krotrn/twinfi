@@ -96,10 +96,10 @@ class StartTests(ServiceTestCase):
         self.assertEqual(ctx.exception.hints, ["a: nope", "b: boom"])
         self.assertIsNone(state_store.load())
 
-    def test_restart_restores_speed_limits(self):
-        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
+    def test_start_applies_the_profiles_speed_limits(self):
+        hotspot.remember_limit("11:22:33:44:55:66", 500)
         with mock.patch.object(hotspot.clients, "set_limit") as set_limit:
-            result = hotspot.start(opts, [FakeStrategy("a")])
+            result = hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
         set_limit.assert_called_once_with(result.state, "11:22:33:44:55:66", 500)
 
     def test_profile_blocklist_reaches_the_strategy(self):
@@ -172,9 +172,9 @@ class StartTests(ServiceTestCase):
         self.assertIsNone(store.load()["blocked_macs"])
 
     def test_lost_speed_limit_does_not_fail_the_start(self):
-        opts = hotspot.StartOptions(client_limits={"11:22:33:44:55:66": 500})
+        hotspot.remember_limit("11:22:33:44:55:66", 500)
         with mock.patch.object(hotspot.clients, "set_limit", side_effect=SetupError("no tc")):
-            result = hotspot.start(opts, [FakeStrategy("a")])
+            result = hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
         self.assertIn("The speed limit for 11:22:33:44:55:66 was lost: no tc", result.state.notes)
         self.assertEqual(state_store.load().notes, result.state.notes)
 
@@ -215,6 +215,18 @@ class StartTests(ServiceTestCase):
             result = hotspot.start(hotspot.StartOptions(wait_sta=5), [FakeStrategy("a")])
         wait.assert_called_once_with("wlo1", 5)
         self.assertEqual(result.state.channel, 6)
+
+    def test_waits_for_wifi_without_holding_the_lock(self):
+        # After resume the wait can take 30 s; other twinfi actions must not fail meanwhile.
+        from twinfi_cli.core import lock
+
+        def wait(*_):
+            with lock.command_lock("config", wait_seconds=0):
+                pass  # raises if start already holds the lock
+            return None
+
+        with mock.patch("twinfi_cli.services.hotspot.interfaces.wait_for_sta", side_effect=wait):
+            hotspot.start(hotspot.StartOptions(wait_sta=5), [FakeStrategy("a")])
 
 
 class InterfaceSelectionTests(ServiceTestCase):
@@ -365,13 +377,6 @@ class SpeedTrialTests(unittest.TestCase):
 
     def test_restarts_fast_after_late_trouble(self):
         self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
-
-    def test_restart_keeps_speed_limits(self):
-        st = make_state(client_limits={"11:22:33:44:55:66": {"pref": 49152, "kbps": 500}})
-        opts = watch.carry_limits(hotspot.StartOptions(method="hostapd"), st)
-        self.assertEqual(opts.client_limits, {"11:22:33:44:55:66": 500})
-        self.assertEqual(opts.method, "hostapd")
-        self.assertIs(watch.carry_limits(opts, None), opts)
 
 
 class WatcherTests(unittest.TestCase):

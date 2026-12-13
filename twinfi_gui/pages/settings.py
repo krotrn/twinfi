@@ -19,6 +19,7 @@ from ..helpers import (
     login_entry_path,
     parse_macs,
     save_gui_prefs,
+    security_note,
     set_login_start,
 )
 
@@ -60,11 +61,11 @@ class SettingsPage:
         self.security = Adw.ComboRow(title="Security")
         self.security.set_model(Gtk.StringList.new([label for _, label, _ in SECURITY]))
         self.security.connect("notify::selected", lambda *_: self._describe_security())
-        self._describe_security()
         self.method = Adw.ComboRow(title="Method")
         self.method.set_model(Gtk.StringList.new([label for _, label, _ in METHODS]))
-        self.method.connect("notify::selected", lambda *_: self._describe_method())
+        self.method.connect("notify::selected", lambda *_: (self._describe_method(), self._describe_security()))
         self._describe_method()
+        self._describe_security()
         self.iface = Adw.ComboRow(title="Wi-Fi interface")
         self.iface_model = Gtk.StringList.new(["Automatic"])
         self.iface.set_model(self.iface_model)
@@ -104,6 +105,8 @@ class SettingsPage:
         self.delete_btn.add_css_class("destructive-action")
         self.delete_btn.connect("clicked", lambda *_: self._on_delete_profile())
         self.delete_row.add_suffix(self.delete_btn)
+        self.delete_row.connect("notify::selected", lambda *_: self._disarm_delete())
+        self._delete_armed = None  # the profile a second click deletes
         self.delete_row.set_visible(False)
         profiles.add(self.delete_row)
         self.widget.add(profiles)
@@ -172,7 +175,9 @@ class SettingsPage:
 
     def _describe_security(self) -> None:
         index = self.security.get_selected()
-        self.security.set_subtitle(SECURITY[index][2] if index < len(SECURITY) else "")
+        security = SECURITY[index][0] if index < len(SECURITY) else "auto"
+        selected = self.method.get_selected()
+        self.security.set_subtitle(security_note(security, METHODS[selected][0] if selected < len(METHODS) else "auto"))
 
     def _describe_method(self) -> None:
         index = self.method.get_selected()
@@ -218,6 +223,7 @@ class SettingsPage:
             if deletable != self._deletable:
                 self.delete_model.splice(0, self.delete_model.get_n_items(), deletable)
                 self._deletable = deletable
+                self._disarm_delete()
             self.delete_row.set_visible(bool(deletable))
 
             autostart = data.get("autostart") or {}
@@ -286,11 +292,21 @@ class SettingsPage:
     def _on_generate_password(self) -> None:
         self.window.run_privileged(self.window.backend.generate_password)
 
+    def _disarm_delete(self) -> None:
+        self._delete_armed = None
+        self.delete_btn.set_label("Delete")
+
     def _on_delete_profile(self) -> None:
         index = self.delete_row.get_selected()
         if index >= len(self._deletable):
             return
         name = self._deletable[index]
+        if self._delete_armed != name:
+            # Deleting can't be undone: ask for a second click.
+            self._delete_armed = name
+            self.delete_btn.set_label("Confirm Delete")
+            return
+        self._disarm_delete()
         self.window.run_privileged(lambda: self.window.backend.delete_profile(name))
 
     def _on_create_profile(self) -> None:
@@ -325,4 +341,8 @@ class SettingsPage:
 
     def _run_text(self, args) -> None:
         self.usb_label.set_label("Working…")
-        self.window.run_async(lambda: self.window.backend.text(*args), self.usb_label.set_label)
+        self.window.run_async(
+            lambda: self.window.backend.text(*args),
+            self.usb_label.set_label,
+            lambda exc: f"Could not run twinfi: {exc}",
+        )

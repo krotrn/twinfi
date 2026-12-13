@@ -22,6 +22,12 @@ def completed(rc=0, out="", err=""):
 
 
 class HelperTests(unittest.TestCase):
+    def test_security_note_says_when_wpa3_isnt_possible(self):
+        self.assertIn("WPA3 for devices", helpers.security_note("auto", "auto"))
+        self.assertIn("WPA3 for devices", helpers.security_note("auto", "hostapd"))
+        self.assertIn("NetworkManager method: WPA2 only", helpers.security_note("auto", "nmcli"))
+        self.assertIn("won't join", helpers.security_note("wpa2", "p2p"))
+
     def test_wifi_share_string_escapes(self):
         self.assertEqual(helpers.wifi_share_string("My;Net", 'pa:ss,"w'), r"WIFI:T:WPA;S:My\;Net;P:pa\:ss\,\"w;;")
         self.assertEqual(helpers.wifi_share_string("", "x"), "")

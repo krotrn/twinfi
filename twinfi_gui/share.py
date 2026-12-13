@@ -18,7 +18,9 @@ def qr_texture(payload: str):
 
 
 class ShareDialog:
-    def __init__(self, parent: Gtk.Window, ssid: str, password: str, hidden: bool = False):
+    def __init__(
+        self, parent: Gtk.Window, ssid: str, password: str, hidden: bool = False, restart_needed: bool = False
+    ):
         self.window = Adw.Window(
             transient_for=parent, modal=True, title="Share hotspot", default_width=360, resizable=False
         )
@@ -46,6 +48,12 @@ class ShareDialog:
             hint = Gtk.Label(label="Install python3-qrcode to show a QR code.", wrap=True)
         hint.add_css_class("dim-label")
         body.append(hint)
+        if restart_needed:
+            note = Gtk.Label(
+                label="This is the running network. Your saved changes apply when the hotspot restarts.", wrap=True
+            )
+            note.add_css_class("warning")
+            body.append(note)
 
         group = Adw.PreferencesGroup()
         for title, value in (("Network name", ssid), ("Password", password)):

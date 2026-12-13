@@ -102,6 +102,9 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.world["denied"], [PHONE])
         self.assertEqual(self.state().blocked, [PHONE])
+        # hostapd reads the deny file when it restarts (e.g. under systemd), so it holds the block too.
+        self.assertIn(f"deny_mac_file={paths.HOSTAPD_DENY}", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), f"{PHONE}\n")
         # The block is saved in the profile, so it holds after a stop and start.
         self.assertEqual(self.twinfi_json("status", "--json")["config"]["blocked_macs"], [PHONE])
         self.twinfi("stop")
@@ -112,6 +115,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
 
         self.assertEqual(self.twinfi("clients", "unblock", PHONE)[0], 0)
         self.assertEqual(self.state().blocked, [])
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), "")
         self.assertIsNone(self.twinfi_json("status", "--json")["config"]["blocked_macs"])
         self.assertIn("No clients connected", self.twinfi("clients")[1])
         self.twinfi("stop")
@@ -161,6 +165,30 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIsNone(self.twinfi_json("status", "--json")["config"]["client_limits"])
         self.assertIn("had no limit", self.twinfi("clients", "unlimit", PHONE)[1])
         self.assertEqual(self.twinfi("clients", "limit", "phone", "300")[0], 2)
+
+    def test_a_failed_profile_save_still_records_the_limit(self):
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        with mock.patch("twinfi_cli.services.hotspot.store.save", side_effect=OSError(28, "No space left")):
+            try:
+                self.twinfi("clients", "limit", PHONE, "500")
+            except OSError:
+                pass
+        # tc holds the limit, so the state must too, or stop and unlimit couldn't remove it.
+        self.assertEqual(self.state().client_limits[PHONE]["kbps"], 500)
+        self.twinfi("stop")
+
+    def test_share_shows_the_running_network_until_a_restart(self):
+        self.assertEqual(self.twinfi("config", "--password-stdin", stdin="oldpassword\n")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.twinfi("config", "--password-stdin", stdin="newpassword\n")[0], 0)
+        data = self.twinfi_json("config", "--json", "--show-password")
+        self.assertEqual(data["password"], "newpassword")
+        self.assertEqual((data["join"]["password"], data["join"]["restart_needed"]), ("oldpassword", True))
+        self.twinfi("stop")
+        self.assertFalse(paths.JOIN_PATH.exists())
+        data = self.twinfi_json("config", "--json", "--show-password")
+        self.assertEqual((data["join"]["password"], data["join"]["restart_needed"]), ("newpassword", False))
 
     def test_unblock_while_stopped(self):
         self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
@@ -258,7 +286,14 @@ class FallbackTests(FakeWorldTestCase):
         code, _, err = self.twinfi("clients", "disconnect", PHONE, "--block")
         self.assertNotEqual(code, 0)
         self.assertIn("needs hostapd", err)
+        # A block saved for hostapd can still be removed while this method runs.
+        self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
+        code, out, err = self.twinfi("clients", "unblock", PHONE)
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(self.twinfi_json("status", "--json")["config"]["blocked_macs"])
+        self.update_world(tc=[])
         self.twinfi("stop")
+        self.assertTrue(any("filter del" in cmd for cmd in self.world["tc"]), self.world["tc"])
 
     def test_method_option(self):
         code, _, err = self.twinfi("start", "--method", "hostapd")

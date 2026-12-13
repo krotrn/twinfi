@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
-from ..core import paths, shell
+from ..core import fsutil, paths, shell
 from .channels import Channel
 from .radio import BASIC, RadioMode
 
@@ -150,6 +150,18 @@ def stations(ap_iface: str) -> Optional[List[str]]:
 
 def deauthenticate(ap_iface: str, mac: str) -> bool:
     return _ok(_cli(ap_iface, "deauthenticate", mac))
+
+
+def write_acl_files(allowed: List[str], blocked: List[str]) -> None:
+    """The MAC lists hostapd reads at start, and again if systemd restarts it after a crash.
+
+    hostapd checks the accept list before the deny list, so a blocked device
+    must be off the accept list too. Kept in step with every block and unblock
+    made while the hotspot runs, which otherwise live only in the running hostapd.
+    """
+    fsutil.atomic_write(paths.HOSTAPD_DENY, render_accept(blocked), mode=0o600)
+    if allowed:
+        fsutil.atomic_write(paths.HOSTAPD_ACCEPT, render_accept([m for m in allowed if m not in blocked]), mode=0o600)
 
 
 def render_accept(macs: List[str]) -> str:

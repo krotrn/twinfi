@@ -93,6 +93,9 @@ class ListTests(unittest.TestCase):
 
 
 class ActionTests(unittest.TestCase):
+    def setUp(self):
+        isolate_paths(self)
+
     def test_disconnect_hostapd(self):
         sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
         clients.disconnect(st(), PHONE, block=False)
@@ -104,8 +107,11 @@ class ActionTests(unittest.TestCase):
         state = st()
         clients.disconnect(state, PHONE, block=True)
         self.assertEqual(state.blocked, [PHONE])
+        # Also in the file hostapd reads when it restarts.
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), f"{PHONE}\n")
         clients.unblock(state, PHONE)
         self.assertEqual(state.blocked, [])
+        self.assertEqual(paths.HOSTAPD_DENY.read_text(), "")
 
     def test_block_with_allowlist_leaves_and_rejoins_the_accept_list(self):
         sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
@@ -156,6 +162,17 @@ class ActionTests(unittest.TestCase):
         self.assertIn("800kbit", added[0])
         self.assertTrue(clients.clear_limit(state, PHONE))
         self.assertFalse(clients.clear_limit(state, PHONE))
+
+    def test_stop_removes_the_limits(self):
+        sh = FakeShell().install(self)
+        state = st("nmcli-single")
+        state.ap_interface = state.base_interface
+        state.client_limits = {PHONE: {"pref": 49152, "kbps": 800}}
+        clients.clear_limits(state)
+        self.assertEqual(state.client_limits, {})
+        self.assertTrue(sh.matching("tc", "filter", "del"))
+        # On the WiFi interface itself, the clsact qdisc twinfi added goes too.
+        self.assertTrue(sh.called("tc", "qdisc", "del", "dev", "wlo1", "clsact"))
 
     def test_limit_errors(self):
         FakeShell().on("tc", "qdisc", rc=2, stderr="no clsact").install(self)

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .backend import Result
 from .compat import Spinner, adaptive_tabs, esc, toolbar
-from .helpers import POLL_INTERVAL
+from .helpers import HIDDEN_POLL_INTERVAL, POLL_INTERVAL
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
@@ -23,6 +26,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.detect: dict = {}
         self.busy = False
         self._refreshing = False
+        self._last_refresh = 0.0
         self.tray = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
 
@@ -62,14 +66,23 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.run_async(self.backend.detect, self._on_detect)
         self._poll_id = GLib.timeout_add_seconds(POLL_INTERVAL, self._on_poll)
         self.connect("close-request", self._on_close)
+        self.connect("notify::visible", self._on_visible)
 
     # ── background work ───────────────────────────────────────────────────────
 
-    def run_async(self, work, done=None) -> None:
-        """Run ``work()`` in a thread, then ``done(result)`` on the main loop."""
+    def run_async(self, work, done=None, on_error=None) -> None:
+        """Run ``work()`` in a thread, then ``done(result)`` on the main loop.
+
+        If ``work`` raises, ``done`` still runs, with ``on_error(exc)`` (or None),
+        so the window can't stay busy forever.
+        """
 
         def runner():
-            result = work()
+            try:
+                result = work()
+            except Exception as exc:
+                logging.getLogger(__name__).exception("Background task failed")
+                result = on_error(exc) if on_error is not None else None
             if done is not None:
                 GLib.idle_add(lambda: done(result) and False)
 
@@ -96,18 +109,25 @@ class TwinfiWindow(Adw.ApplicationWindow):
                 on_success()
             self.refresh()
 
-        self.run_async(work, done)
+        self.run_async(work, done, failed_result)
 
     # ── refresh ───────────────────────────────────────────────────────────────
 
     def _on_poll(self) -> bool:
-        self.refresh()
+        # Hidden in the tray, the status only feeds the tray icon: check less often.
+        if self.get_visible() or time.monotonic() - self._last_refresh >= HIDDEN_POLL_INTERVAL:
+            self.refresh()
         return True
+
+    def _on_visible(self, *_) -> None:
+        if self.get_visible():
+            self.refresh()
 
     def refresh(self) -> None:
         if self._refreshing:
             return
         self._refreshing = True
+        self._last_refresh = time.monotonic()
         self.run_async(self.backend.status, self._on_status)
 
     def _on_status(self, data: dict) -> None:
@@ -176,13 +196,24 @@ class TwinfiWindow(Adw.ApplicationWindow):
                 self.toast(result.message)
                 return
             settings = result.data.get("settings", {})
-            ssid, password = settings.get("ssid"), result.data.get("password")
-            if not password:
+            # "join": the running network's details (the profile may have changed since it started).
+            join = result.data.get("join") or {
+                "ssid": settings.get("ssid"),
+                "password": result.data.get("password"),
+                "hidden": bool(settings.get("hidden")),
+            }
+            if not join.get("password"):
                 self.toast("No password is set yet; start the hotspot once to generate one.")
                 return
-            ShareDialog(self, ssid, password, bool(settings.get("hidden"))).present()
+            ShareDialog(
+                self, join["ssid"], join["password"], bool(join.get("hidden")), bool(join.get("restart_needed"))
+            ).present()
 
-        self.run_async(self.backend.secrets, done)
+        self.run_async(self.backend.secrets, done, failed_result)
+
+
+def failed_result(exc: Exception) -> Result:
+    return Result(False, f"Something went wrong: {exc}")
 
 
 class MissingTwinfiWindow(Adw.ApplicationWindow):

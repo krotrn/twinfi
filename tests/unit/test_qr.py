@@ -5,8 +5,10 @@ import unittest.mock as mock
 from types import SimpleNamespace
 
 from tests.support import as_root, isolate_paths
+from twinfi_cli import state
 from twinfi_cli.cmd import qr
 from twinfi_cli.config import model, store
+from twinfi_cli.core import paths
 from twinfi_cli.core.errors import TwinfiError
 
 
@@ -67,6 +69,22 @@ class QrCommandTests(unittest.TestCase):
             self.assertIsNone(qr.render_qr("x"))
             self.assertEqual(qr.cmd_qr(SimpleNamespace()), 0)
         self.assertIn("QR payload: WIFI:T:WPA;", self.written())
+
+    def test_shows_the_running_network_not_unapplied_changes(self):
+        self.save(ssid="Cafe", password="newpass123")
+        state.save_join("Cafe", "oldpass123", False)
+        self.assertEqual(paths.JOIN_PATH.stat().st_mode & 0o777, 0o600)
+        with mock.patch("twinfi_cli.services.hotspot.current", return_value=object()):
+            with mock.patch.dict(sys.modules, {"qrcode": fake_qrcode()}):
+                self.assertEqual(qr.cmd_qr(SimpleNamespace()), 0)
+        self.assertIn("P:oldpass123;", self.written())
+        self.assertNotIn("newpass123", self.written())
+        # Once the hotspot is down, the saved settings are what the next start uses.
+        state.clear()
+        self.assertFalse(paths.JOIN_PATH.exists())
+        with mock.patch.dict(sys.modules, {"qrcode": fake_qrcode()}):
+            qr.cmd_qr(SimpleNamespace())
+        self.assertIn("P:newpass123;", self.written())
 
     def test_no_password_yet(self):
         with self.assertRaises(TwinfiError):

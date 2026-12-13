@@ -110,6 +110,7 @@ def disconnect(state: HotspotState, mac: str, block: bool) -> None:
                 raise SetupError(f"hostapd refused to block {mac}.")
             if mac not in state.blocked:
                 state.blocked.append(mac)
+            hostapd.write_acl_files(state.allowed_macs, state.blocked)
         if hostapd.deauthenticate(state.ap_interface, mac) or block:
             return
     elif block:
@@ -125,6 +126,7 @@ def unblock(state: HotspotState, mac: str) -> None:
     hostapd.allow(state.ap_interface, mac, allowlisted=mac in state.allowed_macs)
     if mac in state.blocked:
         state.blocked.remove(mac)
+    hostapd.write_acl_files(state.allowed_macs, state.blocked)
 
 
 def allocate_pref(limits: Dict[str, Dict[str, int]], mac: str) -> int:
@@ -184,6 +186,23 @@ def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int):
 def _delete_filters(ap_iface: str, pref: int) -> None:
     for direction in ("ingress", "egress"):
         shell.run(["tc", "filter", "del", "dev", ap_iface, direction, "pref", str(pref)])
+
+
+def clear_limits(state: HotspotState) -> None:
+    """Remove every speed limit from the hotspot's interface, on stop.
+
+    A virtual interface takes its filters with it, but a hotspot on the WiFi
+    interface itself (nmcli-single) would leave them on it after the stop.
+    """
+    for mac in list(state.client_limits):
+        clear_limit(state, mac)
+    if state.ap_interface == state.base_interface:
+        leftover = "".join(
+            shell.out(["tc", "filter", "show", "dev", state.ap_interface, direction])
+            for direction in ("ingress", "egress")
+        )
+        if not leftover.strip():  # nothing else uses the clsact qdisc twinfi added
+            shell.run(["tc", "qdisc", "del", "dev", state.ap_interface, "clsact"])
 
 
 def set_limit(state: HotspotState, mac: str, kbps: int) -> None:

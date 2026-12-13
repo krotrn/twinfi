@@ -191,6 +191,11 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
     state.notes.extend(firewall.caveats(ap, fw))
 
 
+def _remove_acl_files() -> None:
+    for path in (paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY):
+        fsutil.remove(path)
+
+
 def _remove_dnsmasq_files() -> None:
     for path in (paths.DNSMASQ_CONF, paths.DNSMASQ_LEASES):
         fsutil.remove(path)
@@ -240,17 +245,12 @@ class HostapdStrategy(Strategy):
         tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
         nm.set_managed(ap, False)
 
-        accept_file = deny_file = None
-        if ctx.allowed_macs:
-            # hostapd checks the accept list first: a blocked device must not be on it.
-            accepted = [mac for mac in ctx.allowed_macs if mac not in ctx.blocked]
-            fsutil.atomic_write(paths.HOSTAPD_ACCEPT, hostapd.render_accept(accepted), mode=0o600)
-            tx.on_rollback("remove the MAC allowlist", lambda: fsutil.remove(paths.HOSTAPD_ACCEPT))
-            accept_file = str(paths.HOSTAPD_ACCEPT)
-        if ctx.blocked:
-            fsutil.atomic_write(paths.HOSTAPD_DENY, hostapd.render_accept(ctx.blocked), mode=0o600)
-            tx.on_rollback("remove the blocklist", lambda: fsutil.remove(paths.HOSTAPD_DENY))
-            deny_file = str(paths.HOSTAPD_DENY)
+        # The deny file exists even when empty, so devices blocked while the hotspot
+        # runs stay blocked if systemd restarts a crashed hostapd.
+        hostapd.write_acl_files(ctx.allowed_macs, ctx.blocked)
+        tx.on_rollback("remove the MAC lists", _remove_acl_files)
+        accept_file = str(paths.HOSTAPD_ACCEPT) if ctx.allowed_macs else None
+        deny_file = str(paths.HOSTAPD_DENY)
         cfg = hostapd.HostapdConfig(
             ap,
             ctx.ssid,
@@ -294,7 +294,10 @@ class HostapdStrategy(Strategy):
         try:
             mode, _ = radio.first_working(modes, run_hostapd, ctx.fast_until)
         except SetupError as exc:
-            if not cfg.wpa3:
+            # A hostapd that can't do WPA3 exits at once. One still running never
+            # came up for another reason (e.g. NetworkManager holds the interface),
+            # and a WPA2 attempt would only delay the next method.
+            if not cfg.wpa3 or sup.running(hostapd_d):
                 raise
             # Some cards, drivers or hostapd builds can't do WPA3 (SAE) as an access
             # point. Rather than no hotspot, one with WPA2 only, the most compatible way.
