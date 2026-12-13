@@ -45,6 +45,11 @@ All notable changes to this project are documented here. The format follows
   password even when they had changed since the hotspot started, so phones
   couldn't join with them. They now show the running network's, and say
   when the saved settings apply only after a restart.
+- After `twinfi profile use` switched profiles while a hotspot ran,
+  changing `blocked_macs` or `client_limits` changed the running hotspot,
+  which belongs to the other profile. The change now waits for that
+  profile to start, and blocks and limits set with `twinfi clients` are
+  saved in the running hotspot's own profile.
 - A device blocked while the hotspot runs is now also written to hostapd's
   deny file, so the block holds when hostapd itself restarts.
 - `twinfi clients unblock MAC` failed while a NetworkManager or Wi-Fi

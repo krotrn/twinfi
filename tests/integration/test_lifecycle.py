@@ -13,6 +13,7 @@ from pathlib import Path
 from tests.integration import fakeworld
 from tests.integration.base import HOME_24GHZ, FakeWorldTestCase
 from tests.support import FakeBus, FakeWpaSupplicant
+from twinfi_cli.config import store
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import strategies, wpa
@@ -165,6 +166,24 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIsNone(self.twinfi_json("status", "--json")["config"]["client_limits"])
         self.assertIn("had no limit", self.twinfi("clients", "unlimit", PHONE)[1])
         self.assertEqual(self.twinfi("clients", "limit", "phone", "300")[0], 2)
+
+    def test_editing_another_profile_leaves_the_running_hotspot_alone(self):
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().profile, "default")
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertEqual(self.twinfi("profile", "create", "travel")[0], 0)
+        self.assertEqual(self.twinfi("profile", "use", "travel")[0], 0)
+        code, out, _ = self.twinfi("config", "--set", f"blocked_macs={PHONE}", "--set", f"client_limits={PHONE}=500")
+        self.assertEqual(code, 0)
+        self.assertIn("The running hotspot uses profile 'default'", out)
+        self.assertEqual(self.world.get("denied", []), [])
+        self.assertEqual((self.state().blocked, self.state().client_limits), ([], {}))
+
+        # A block made on the running network is saved in that network's profile.
+        self.assertEqual(self.twinfi("clients", "disconnect", PHONE, "--block")[0], 0)
+        profiles = store.load()["profiles"]
+        self.assertEqual((profiles["default"]["blocked_macs"], profiles["travel"]["blocked_macs"]), ([PHONE], [PHONE]))
+        self.twinfi("stop")
 
     def test_a_failed_profile_save_still_records_the_limit(self):
         self.twinfi("start")

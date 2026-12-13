@@ -5,7 +5,7 @@ from __future__ import annotations
 import getpass
 import json
 import sys
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from ..config import model, store
 from ..core import lock, output
@@ -72,8 +72,14 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
             model.set_field(config, key, value)
         store.save(config)
         # Blocks and speed limits work at once; other settings (and a profile switch) at the next start.
-        applied = []
-        if not switched:
+        applied: List[Optional[str]] = []
+        other = None if switched else hotspot.runs_other_profile(config)
+        if other is not None and LIVE_KEYS & set(settings):
+            applied.append(
+                f"The running hotspot uses profile '{other}', so this applies when "
+                f"'{model.active_name(config)}' starts."
+            )
+        elif not switched:
             if "blocked_macs" in settings:
                 applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
             if "client_limits" in settings:

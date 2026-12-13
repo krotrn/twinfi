@@ -171,10 +171,18 @@ def create_profile(config: dict, name: str, from_profile: Optional[str] = None) 
     _resync(config)
 
 
-def set_blocked(config: dict, mac: str, blocked: bool) -> bool:
-    """Add ``mac`` to (or remove it from) the active profile's blocklist; True if that changed it."""
+def _profile_named(config: dict, name: Optional[str]) -> dict:
+    """Profile ``name`` if it exists, else the active one."""
+    return config["profiles"][name if name in config["profiles"] else config["active_profile"]]
+
+
+def set_blocked(config: dict, mac: str, blocked: bool, profile_name: Optional[str] = None) -> bool:
+    """Add ``mac`` to (or remove it from) a profile's blocklist; True if that changed it.
+
+    The profile is ``profile_name`` if it exists, else the active one.
+    """
     mac = validate.mac(mac)
-    profile = config["profiles"][config["active_profile"]]
+    profile = _profile_named(config, profile_name)
     current = list(profile.get("blocked_macs") or [])
     if (mac in current) == blocked:
         return False
@@ -184,12 +192,15 @@ def set_blocked(config: dict, mac: str, blocked: bool) -> bool:
     return True
 
 
-def set_limit(config: dict, mac: str, kbps: Optional[int]) -> bool:
-    """Save (or with None, remove) a speed limit in the active profile; True if that changed it."""
+def set_limit(config: dict, mac: str, kbps: Optional[int], profile_name: Optional[str] = None) -> bool:
+    """Save (or with None, remove) a speed limit in a profile; True if that changed it.
+
+    The profile is ``profile_name`` if it exists, else the active one.
+    """
     mac = validate.mac(mac)
     if kbps is not None:
         kbps = validate.kbps(str(kbps))
-    profile = config["profiles"][config["active_profile"]]
+    profile = _profile_named(config, profile_name)
     current = dict(profile.get("client_limits") or {})
     if current.get(mac) == kbps:
         return False
