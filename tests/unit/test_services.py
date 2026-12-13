@@ -427,6 +427,33 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(stop.call_count, 2)
         self.assertEqual(start.call_count, 2)  # the first start, then the restart after the second stop
 
+    def test_unexpected_errors_are_retried_instead_of_crashing(self):
+        # A restart that hits an error twinfi doesn't expect (here a full disk) must not end
+        # the watcher, or the hotspot would stay down.
+        states = iter([make_state(), make_state(), None])
+        started = mock.Mock(state=make_state())
+        with (
+            mock.patch.object(
+                watch.hotspot, "start", side_effect=[started, OSError(28, "No space left on device"), started]
+            ) as start,
+            mock.patch.object(watch.hotspot, "stop", side_effect=[RuntimeError("bug"), None, None]) as stop,
+            mock.patch.object(watch.state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+            mock.patch("traceback.print_exc"),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, False, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(start.call_count, 3)  # first start; restart fails, is retried and works
+
     def test_adopts_running_hotspot_and_stops_on_signal(self):
         watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)
         with (
@@ -548,6 +575,8 @@ class GuardTests(unittest.TestCase):
         run = next(c for c in self.sh.calls if c[0] == "systemd-run")
         self.assertIn("--unit=twinfi-watch.service", run)
         self.assertIn("--setenv=PYTHONUNBUFFERED=1", run)
+        self.assertIn("Restart=on-failure", run)  # a crashed watcher comes back
+        self.assertIn("StartLimitBurst=5", run)
         self.assertEqual(
             run[run.index("--") + 1 :],
             [

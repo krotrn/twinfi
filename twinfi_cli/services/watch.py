@@ -25,6 +25,7 @@ import dataclasses
 import signal
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -103,6 +104,12 @@ def observe(st: Optional[HotspotState]) -> Observation:
     return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None, age(st))
 
 
+def _report_unexpected(doing: str, exc: Exception) -> None:
+    """Log an error that isn't twinfi's own, with its traceback (it goes to the journal)."""
+    output.err(f"Unexpected error while {doing}: {exc}")
+    traceback.print_exc()
+
+
 class Watcher:
     def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS):
         self.opts = opts
@@ -143,6 +150,10 @@ class Watcher:
             for hint in exc.hints:
                 output.hint(hint)
             return False
+        except Exception as exc:
+            # The start rolled back; a crash here would leave the hotspot down for good.
+            _report_unexpected("starting the hotspot", exc)
+            return False
         output.ok(f"Hotspot '{result.state.ssid}' up on {result.state.ap_interface} (channel {result.state.channel})")
         return True
 
@@ -179,6 +190,9 @@ class Watcher:
                     hotspot.stop()
                 except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
                     output.warn(f"Could not stop the hotspot: {exc.message}")
+                    continue
+                except Exception as exc:
+                    _report_unexpected("stopping the hotspot", exc)
                     continue
                 if not self._start_with_retry():
                     break

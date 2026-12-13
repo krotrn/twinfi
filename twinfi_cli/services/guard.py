@@ -52,6 +52,16 @@ def launch(binary: str, opts: StartOptions) -> bool:
             "--description=twinfi watcher",
             # Line by line into the journal, not in blocks when the buffer fills.
             "--setenv=PYTHONUNBUFFERED=1",
+            # If the watcher itself crashes, run it again: it adopts the running hotspot.
+            # Give up after 5 crashes in 10 minutes instead of restarting forever.
+            "-p",
+            "Restart=on-failure",
+            "-p",
+            "RestartSec=10",
+            "-p",
+            "StartLimitIntervalSec=600",
+            "-p",
+            "StartLimitBurst=5",
             "--",
             *run_argv(binary, opts),
         ]

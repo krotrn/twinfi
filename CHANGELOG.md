@@ -45,6 +45,10 @@ All notable changes to this project are documented here. The format follows
   password even when they had changed since the hotspot started, so phones
   couldn't join with them. They now show the running network's, and say
   when the saved settings apply only after a restart.
+- The watcher `twinfi start` launches could exit on an unexpected error
+  (a full disk, a bug) while restarting the hotspot, leaving it down for
+  good. It now logs the error and tries again, and systemd runs a watcher
+  that crashed again (up to 5 times in 10 minutes).
 - After `twinfi profile use` switched profiles while a hotspot ran,
   changing `blocked_macs` or `client_limits` changed the running hotspot,
   which belongs to the other profile. The change now waits for that
