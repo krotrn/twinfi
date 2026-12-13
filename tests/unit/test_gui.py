@@ -248,6 +248,7 @@ class HelperTests(unittest.TestCase):
     def test_deletable_profiles(self):
         config = {"active_profile": "travel", "profiles": ["default", "travel", "home"]}
         self.assertEqual(helpers.deletable_profiles(config), ["home"])
+        self.assertEqual(helpers.deletable_profiles(config, running="home"), [])
         self.assertEqual(helpers.deletable_profiles({}), [])
 
     def test_method_and_channel_choices(self):

@@ -183,7 +183,21 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("clients", "disconnect", PHONE, "--block")[0], 0)
         profiles = store.load()["profiles"]
         self.assertEqual((profiles["default"]["blocked_macs"], profiles["travel"]["blocked_macs"]), ([PHONE], [PHONE]))
+
         self.twinfi("stop")
+
+    def test_the_running_hotspots_profile_cant_be_deleted(self):
+        self.assertEqual(self.twinfi("profile", "create", "travel")[0], 0)
+        self.assertEqual(self.twinfi("profile", "use", "travel")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.twinfi_json("status", "--json")["hotspot"]["profile"], "travel")
+        self.assertEqual(self.twinfi("profile", "use", "default")[0], 0)
+        code, _, err = self.twinfi("profile", "delete", "travel")
+        self.assertNotEqual(code, 0)
+        self.assertIn("The running hotspot uses profile 'travel'", err)
+        self.assertIn("travel", store.load()["profiles"])
+        self.twinfi("stop")
+        self.assertEqual(self.twinfi("profile", "delete", "travel")[0], 0)
 
     def test_a_failed_profile_save_still_records_the_limit(self):
         self.twinfi("start")

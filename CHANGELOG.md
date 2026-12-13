@@ -49,7 +49,8 @@ All notable changes to this project are documented here. The format follows
   changing `blocked_macs` or `client_limits` changed the running hotspot,
   which belongs to the other profile. The change now waits for that
   profile to start, and blocks and limits set with `twinfi clients` are
-  saved in the running hotspot's own profile.
+  saved in the running hotspot's own profile. The running hotspot's profile
+  can no longer be deleted (in the app it isn't offered) until it stops.
 - A device blocked while the hotspot runs is now also written to hostapd's
   deny file, so the block holds when hostapd itself restarts.
 - `twinfi clients unblock MAC` failed while a NetworkManager or Wi-Fi
