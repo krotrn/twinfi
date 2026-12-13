@@ -50,6 +50,8 @@ class HotspotState:
     # What `twinfi start` was given beyond the profile (--method, --interface,
     # --allow-disconnect), so a start after resume can repeat it.
     start_options: Dict[str, object] = field(default_factory=dict)
+    # The profile it started from (None: started by an older version).
+    profile: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

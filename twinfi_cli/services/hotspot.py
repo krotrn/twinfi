@@ -283,6 +283,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         if result is not None:
             result.generated_password = generated
             result.state.start_options = resume_options(opts)
+            result.state.profile = model.active_name(config)
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
             state_store.save(result.state)
@@ -451,22 +452,31 @@ def status() -> dict:
     }
 
 
-def remember_block(mac: str, blocked: bool) -> bool:
-    """Save ``mac`` in (or remove it from) the active profile's blocklist, for later starts.
+def runs_other_profile(config: dict) -> Optional[str]:
+    """The running hotspot's profile when it isn't the active one, else None."""
+    st = current()
+    if st is None or st.profile is None or st.profile == model.active_name(config):
+        return None
+    return st.profile
 
-    True if that changed the list. The caller holds the command lock.
+
+def remember_block(mac: str, blocked: bool, profile: Optional[str] = None) -> bool:
+    """Save ``mac`` in (or remove it from) a profile's blocklist, for later starts.
+
+    The profile is ``profile`` if it still exists, else the active one. True if
+    that changed the list. The caller holds the command lock.
     """
     config = store.load()
-    changed = model.set_blocked(config, mac, blocked)
+    changed = model.set_blocked(config, mac, blocked, profile)
     if changed:
         store.save(config)
     return changed
 
 
-def remember_limit(mac: str, kbps: Optional[int]) -> bool:
-    """Save a speed limit (None: remove it) in the active profile. The caller holds the command lock."""
+def remember_limit(mac: str, kbps: Optional[int], profile: Optional[str] = None) -> bool:
+    """Save a speed limit (None: remove it) in a profile, as remember_block. The caller holds the command lock."""
     config = store.load()
-    changed = model.set_limit(config, mac, kbps)
+    changed = model.set_limit(config, mac, kbps, profile)
     if changed:
         store.save(config)
     return changed
