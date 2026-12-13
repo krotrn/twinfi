@@ -43,7 +43,8 @@ def cmd_profile(args) -> int:
             model.create_profile(config, args.name, args.from_profile)
             message = f"Created profile: {args.name.strip()}"
         elif action == "delete":
-            model.delete_profile(config, args.name)
+            running = hotspot.current()
+            model.delete_profile(config, args.name, running.profile if running else None)
             message = f"Deleted profile: {args.name}"
         else:
             raise UsageError(f"Unknown profile action: {action}")

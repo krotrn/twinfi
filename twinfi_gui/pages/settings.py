@@ -219,7 +219,7 @@ class SettingsPage:
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
 
-            deletable = deletable_profiles(config)
+            deletable = deletable_profiles(config, (data.get("hotspot") or {}).get("profile"))
             if deletable != self._deletable:
                 self.delete_model.splice(0, self.delete_model.get_n_items(), deletable)
                 self._deletable = deletable

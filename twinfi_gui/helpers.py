@@ -98,10 +98,11 @@ def parse_macs(text: str) -> List[str]:
     return macs
 
 
-def deletable_profiles(config: dict) -> List[str]:
-    """Profiles that ``twinfi profile delete`` accepts: not the active one, not "default"."""
-    active = config.get("active_profile")
-    return [name for name in config.get("profiles") or [] if name not in (active, "default")]
+def deletable_profiles(config: dict, running: Optional[str] = None) -> List[str]:
+    """Profiles that ``twinfi profile delete`` accepts: not the active one, not "default",
+    not ``running``, the running hotspot's."""
+    keep = (config.get("active_profile"), "default", running)
+    return [name for name in config.get("profiles") or [] if name not in keep]
 
 
 def escape_wifi_field(value: str) -> str:

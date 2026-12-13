@@ -213,12 +213,15 @@ def set_limit(config: dict, mac: str, kbps: Optional[int], profile_name: Optiona
     return True
 
 
-def delete_profile(config: dict, name: str) -> None:
+def delete_profile(config: dict, name: str, running: Optional[str] = None) -> None:
+    """Delete profile ``name``; ``running`` is the running hotspot's profile, which must stay."""
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}")
     if name == "default":
         raise UsageError("The default profile cannot be deleted.")
     if name == config["active_profile"]:
         raise UsageError("Cannot delete the active profile.", hints=["Switch first: sudo twinfi profile use default"])
+    if name == running:
+        raise UsageError(f"The running hotspot uses profile '{name}'.", hints=["Stop it first: sudo twinfi stop"])
     del config["profiles"][name]
     _resync(config)
