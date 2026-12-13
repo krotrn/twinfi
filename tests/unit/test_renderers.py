@@ -111,8 +111,23 @@ class HostapdTests(unittest.TestCase):
 
 
 class DnsmasqTests(unittest.TestCase):
+    def test_search_domains(self):
+        text = "# generated\nnameserver 127.0.0.53\nsearch Corp.Example. lan corp.example  # comment\n"
+        self.assertEqual(dnsmasq.search_domains(text), ["corp.example", "lan"])
+        self.assertEqual(dnsmasq.search_domains("domain old.example\nsearch new.example\n"), ["new.example"])
+        self.assertEqual(dnsmasq.search_domains("search .\n"), [])
+        # Nothing that could smuggle another option into dnsmasq.conf.
+        self.assertEqual(dnsmasq.search_domains("search ok.example a,b x=y bad..name\n"), ["ok.example"])
+        self.assertEqual(len(dnsmasq.search_domains("search " + " ".join(f"d{i}.x" for i in range(9)))), 6)
+
     def test_render_uses_host_resolvers(self):
         text = dnsmasq.render(dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l"))
+        self.assertNotIn("domain-search", text)
+        with_domains = dnsmasq.render(
+            dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l", ["corp.example", "lan"])
+        )
+        self.assertIn("dhcp-option=option:domain-name,corp.example\n", with_domains)
+        self.assertIn("dhcp-option=option:domain-search,corp.example,lan\n", with_domains)
         self.assertIn("listen-address=10.0.0.1\n", text)
         self.assertIn("dhcp-range=10.0.0.10,10.0.0.200,255.255.255.0,12h\n", text)
         self.assertNotIn("8.8.8.8", text)

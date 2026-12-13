@@ -57,6 +57,7 @@ LEGACY_RUN_DIR = _env("TWINFI_LEGACY_RUN_DIR", "/run/apsta")
 # Kernel interfaces (overridable so integration tests can run without hardware).
 SYSFS_NET = _env("TWINFI_SYSFS_NET", "/sys/class/net")
 IP_FORWARD = _env("TWINFI_IP_FORWARD", "/proc/sys/net/ipv4/ip_forward")
+RESOLV_CONF = Path("/etc/resolv.conf")  # the host's DNS search domains are passed on to devices
 
 
 def ensure_run_dir() -> Path:

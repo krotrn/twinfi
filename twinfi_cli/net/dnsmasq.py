@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Dict, List
+
+from ..core import paths
+
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$"
+)
+MAX_DOMAINS = 6
 
 
 @dataclass
@@ -13,6 +21,32 @@ class DnsmasqConfig:
     dhcp_start: str
     dhcp_end: str
     leases_file: str
+    # The host's DNS search domains, handed to devices so single-word names
+    # (e.g. "intranet") resolve for them as they do on this computer.
+    search_domains: List[str] = field(default_factory=list)
+
+
+def search_domains(text: str) -> List[str]:
+    """Search domains from resolv.conf text (``search``, or the older ``domain``); the last line wins."""
+    found: List[str] = []
+    for line in text.splitlines():
+        words = line.split("#", 1)[0].split()
+        if words and words[0] in ("search", "domain"):
+            found = words[1:]
+    domains = []
+    for name in found:
+        name = name.lower().rstrip(".")
+        # Only plain names go into dnsmasq.conf: nothing that could add an option.
+        if _DOMAIN_RE.match(name) and name not in domains:
+            domains.append(name)
+    return domains[:MAX_DOMAINS]
+
+
+def host_search_domains() -> List[str]:
+    try:
+        return search_domains(paths.RESOLV_CONF.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return []
 
 
 def render(cfg: DnsmasqConfig) -> str:
@@ -34,6 +68,14 @@ def render(cfg: DnsmasqConfig) -> str:
                 "domain-needed",
                 "bogus-priv",
             ]
+            + (
+                [
+                    f"dhcp-option=option:domain-name,{cfg.search_domains[0]}",
+                    f"dhcp-option=option:domain-search,{','.join(cfg.search_domains)}",
+                ]
+                if cfg.search_domains
+                else []
+            )
         )
         + "\n"
     )

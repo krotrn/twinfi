@@ -236,7 +236,10 @@ class HostapdLifecycleTests(FakeWorldTestCase):
 
     def test_suspend_without_a_watcher_keeps_the_start_options(self):
         self.assertEqual(self.twinfi("start", "--method", "hostapd", "--allow-disconnect")[0], 0)
-        self.assertEqual(self.state().start_options, {"method": "hostapd", "interface": None, "allow_disconnect": True})
+        self.assertEqual(
+            self.state().start_options,
+            {"method": "hostapd", "interface": None, "allow_disconnect": True, "profile": "default"},
+        )
         self.assertEqual(self.twinfi("stop", "--for-resume")[0], 0)
         self.assertIsNone(self.state())
         saved = json.loads(paths.RESUME_MARKER.read_text())
@@ -255,6 +258,31 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(code, 0)
         self.assertIn("No hotspot to restore", out)
         self.assertIsNone(self.state())
+
+    def test_resume_brings_back_the_same_network_after_a_profile_switch(self):
+        self.assertEqual(self.twinfi("config", "--set", "ssid=Home")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.twinfi("profile", "create", "travel")[0], 0)
+        self.assertEqual(self.twinfi("profile", "use", "travel")[0], 0)
+        self.assertEqual(self.twinfi("config", "--set", "ssid=Travel")[0], 0)
+        self.assertEqual(self.twinfi("stop", "--for-resume")[0], 0)
+        code, _, err = self.twinfi("start", "--resume")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.state().ssid, self.state().profile), ("Home", "default"))
+        self.assertIn(f"ssid2={b'Home'.hex()}", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(self.twinfi_json("status", "--json")["config"]["active_profile"], "travel")
+        self.twinfi("stop")
+        # A start of your own uses the active profile.
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.state().ssid, "Travel")
+        self.twinfi("stop")
+
+    def test_devices_get_the_hosts_search_domains(self):
+        paths.RESOLV_CONF.parent.mkdir(parents=True, exist_ok=True)
+        paths.RESOLV_CONF.write_text("nameserver 127.0.0.53\nsearch corp.example\n")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("dhcp-option=option:domain-search,corp.example", paths.DNSMASQ_CONF.read_text())
+        self.twinfi("stop")
 
     def test_clients_when_not_running(self):
         self.assertIn("not running", self.twinfi("clients")[1])

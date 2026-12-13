@@ -35,6 +35,9 @@ All notable changes to this project are documented here. The format follows
 - The app's Settings tab can now set everything a profile holds: it adds
   *Security*, *Only these devices may join* (`allowed_macs`), *New Random
   Password* and deleting a profile (with a second click to confirm).
+- In hostapd and Wi-Fi Direct mode, devices get this computer's DNS search
+  domains over DHCP, so single-word names such as `intranet` resolve for
+  them as they do here.
 - With nftables, `twinfi start` and `twinfi status` warn when another
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.
@@ -49,6 +52,11 @@ All notable changes to this project are documented here. The format follows
   (a full disk, a bug) while restarting the hotspot, leaving it down for
   good. It now logs the error and tries again, and systemd runs a watcher
   that crashed again (up to 5 times in 10 minutes).
+- After `twinfi profile use`, an automatic restart (the WiFi changed
+  channel, resume, a driver reset) brought the hotspot back with the newly
+  chosen profile's name and password, so every connected device dropped off.
+  Automatic restarts now keep the running hotspot's profile; the active
+  profile applies at the next `twinfi start`.
 - After `twinfi profile use` switched profiles while a hotspot ran,
   changing `blocked_macs` or `client_limits` changed the running hotspot,
   which belongs to the other profile. The change now waits for that

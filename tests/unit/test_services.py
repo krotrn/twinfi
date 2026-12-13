@@ -131,13 +131,35 @@ class StartTests(ServiceTestCase):
         opts = hotspot.StartOptions(method="a", allow_disconnect=True)
         hotspot.start(opts, [FakeStrategy("a")])
         saved = state_store.load().start_options
-        self.assertEqual(saved, {"method": "a", "interface": None, "allow_disconnect": True})
+        self.assertEqual(saved, {"method": "a", "interface": None, "allow_disconnect": True, "profile": "default"})
 
         again = hotspot.with_resume_options(hotspot.StartOptions(), saved)
-        self.assertEqual((again.method, again.interface, again.allow_disconnect), ("a", None, True))
+        self.assertEqual(
+            (again.method, again.interface, again.allow_disconnect, again.profile), ("a", None, True, "default")
+        )
         # What is given now wins; junk in the marker is ignored.
         mine = hotspot.with_resume_options(hotspot.StartOptions(method="b"), {"method": "a", "interface": 3})
         self.assertEqual((mine.method, mine.interface, mine.allow_disconnect), ("b", None, False))
+
+    def test_start_with_another_profile_leaves_the_active_one(self):
+        config = store.load()
+        model.create_profile(config, "travel", None)
+        config["profiles"]["travel"]["password"] = "travelpass1"
+        config["profiles"]["travel"]["ssid"] = "Travel"
+        store.save(config)
+        seen = []
+
+        class Recording(FakeStrategy):
+            def start(self, ctx, tx):
+                seen.append((ctx.ssid, ctx.password))
+                return super().start(ctx, tx)
+
+        hotspot.start(hotspot.StartOptions(profile="travel"), [Recording("a")])
+        self.assertEqual(seen, [("Travel", "travelpass1")])
+        self.assertEqual(state_store.load().profile, "travel")
+        self.assertEqual(model.active_name(store.load()), "default")  # nothing switched
+        # A profile that's gone (or has no password yet) means the active one.
+        self.assertEqual(hotspot.load_settings(hotspot.StartOptions(profile="gone"))["active_profile"], "default")
 
     def test_clearing_the_blocklist_of_a_hotspot_that_cant_block(self):
         with mock.patch.object(hotspot, "current", return_value=make_state(method="nmcli")):
@@ -453,6 +475,22 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
         self.assertEqual(stop.call_count, 2)
         self.assertEqual(start.call_count, 3)  # first start; restart fails, is retried and works
+
+    def test_restart_keeps_the_running_hotspots_profile(self):
+        # After `twinfi profile use other`, a restart must not turn the hotspot into another network.
+        states = iter([make_state(profile="home"), None])
+        with (
+            mock.patch.object(watch.hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(watch.hotspot, "stop"),
+            mock.patch.object(watch.state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[watch.Observation(True, False, None), watch.Observation(False, False, None)],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual([c.args[0].profile for c in start.call_args_list], [None, "home"])
 
     def test_adopts_running_hotspot_and_stops_on_signal(self):
         watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)
