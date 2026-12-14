@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+
 from ..config import model, store
 from ..core import lock, output
 from ..core.errors import UsageError
@@ -10,7 +12,7 @@ from ..services import hotspot
 from .config import show_profile
 
 
-def cmd_profile(args) -> int:
+def cmd_profile(args: argparse.Namespace) -> int:
     action = getattr(args, "action", None) or "list"
 
     if action == "list":

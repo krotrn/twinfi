@@ -39,7 +39,7 @@ import os
 import socket
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core import fsutil, output, paths
 from ..core.errors import SetupError
@@ -233,7 +233,7 @@ P2P_INTERFACE = "fi.w1.wpa_supplicant1.Interface.P2PDevice"
 
 # A D-Bus call, before it's turned into a message: (object path, interface,
 # method, signature, body). Built by pure functions so tests don't need a bus.
-Call = Tuple[str, str, str, str, tuple]
+Call = Tuple[str, str, str, str, Tuple[Any, ...]]
 
 
 def get_interface_call(ifname: str) -> Call:
@@ -295,7 +295,7 @@ def jeepney_installed() -> bool:
     return True
 
 
-def _connect():
+def _connect() -> Any:  # a jeepney connection (jeepney has no type information)
     from jeepney.io.blocking import open_dbus_connection
 
     return open_dbus_connection(bus="SYSTEM")
@@ -324,7 +324,7 @@ class DBus(Supplicant):
     kind = "dbus"
     takes_radio_mode = False  # GroupAdd has no width or Wi-Fi 6 options
 
-    def call(self, call: Call, what: str) -> tuple:
+    def call(self, call: Call, what: str) -> Tuple[Any, ...]:
         from jeepney import DBusAddress, new_method_call
         from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
@@ -343,14 +343,14 @@ class DBus(Supplicant):
         finally:
             conn.close()
         output.dbg("wpa_supplicant (D-Bus)", method=method)
-        return reply
+        return tuple(reply)
 
     def _iface_path(self, ifname: str) -> str:
-        return self.call(get_interface_call(ifname), f"to look up {ifname}")[0]
+        return str(self.call(get_interface_call(ifname), f"to look up {ifname}")[0])
 
     def add_group_network(self, ssid: str, password: str, hidden: bool = False) -> str:
         iface = self._iface_path(self.base)
-        return self.call(add_persistent_group_call(iface, ssid, password, hidden), "the Wi-Fi Direct network")[0]
+        return str(self.call(add_persistent_group_call(iface, ssid, password, hidden), "the Wi-Fi Direct network")[0])
 
     def start_group(self, network: str, freq: int, mode: RadioMode = BASIC) -> None:
         self.call(group_add_call(self._iface_path(self.base), network, freq), "to start the Wi-Fi Direct group")

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import json
 import sys
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import model, store
 from ..core import lock, output
@@ -28,7 +29,7 @@ def read_password_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
-def parse_assignment(text: str):
+def parse_assignment(text: str) -> Tuple[str, str]:
     key, sep, value = text.partition("=")
     key = key.strip()
     if not sep:
@@ -38,7 +39,7 @@ def parse_assignment(text: str):
     return key, value
 
 
-def display(key: str, value) -> Optional[str]:
+def display(key: str, value: Any) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
     if key == "hidden":
         return "yes" if value else "no"
@@ -58,7 +59,7 @@ def unset_text(key: str) -> str:
     )
 
 
-def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> dict:
+def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> Dict[str, Any]:
     """Validate everything first, then save once, under the lock."""
     with lock.command_lock("config"):
         config = store.load()
@@ -94,7 +95,7 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> d
     return config
 
 
-def show_profile(name: str, values: dict, reveal: bool) -> None:
+def show_profile(name: str, values: Dict[str, Any], reveal: bool) -> None:
     output.info(f"Profile: {C.BOLD}{name}{C.RESET}")
     for key in model.PROFILE_KEYS:
         value = values.get(key)
@@ -110,7 +111,7 @@ def show_profile(name: str, values: dict, reveal: bool) -> None:
         output.detail(f"{key:<13} {shown}")
 
 
-def cmd_config(args) -> int:
+def cmd_config(args: argparse.Namespace) -> int:
     settings: Dict[str, Optional[str]] = {}
     for item in args.set or []:
         key, value = parse_assignment(item)

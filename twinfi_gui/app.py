@@ -1,6 +1,7 @@
 """twinfi-gtk: application bootstrap."""
 
 import sys
+from typing import Any, Dict, List, Optional
 
 import gi
 
@@ -23,7 +24,7 @@ from .helpers import (  # noqa: E402
     tray_state,
     tray_status,
 )
-from .tray import TrayIcon, svg_pixmaps  # noqa: E402
+from .tray import Pixmap, TrayIcon, svg_pixmaps  # noqa: E402
 from .window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
 TRAY_GRACE = 3  # seconds a --background start waits for a tray before showing the window
@@ -38,7 +39,7 @@ class AppTray:
         # Pictures for trays that can't look up the icon by name, and the only
         # picture when the icons aren't installed in the system theme: the same
         # icons in a grey that reads on light and dark panels.
-        self.pixmaps = {}
+        self.pixmaps: Dict[str, List[Pixmap]] = {}
         for name in TRAY_ICONS:
             try:
                 svg = (ICONS_DIR / "hicolor/symbolic/apps" / f"{name}.svg").read_text()
@@ -60,7 +61,7 @@ class AppTray:
     def available(self) -> bool:
         return self.icon.available
 
-    def update(self, data: dict, busy: bool) -> None:
+    def update(self, data: Dict[str, Any], busy: bool) -> None:
         icon, title, body, items = tray_state(data, busy)
         status = tray_status(data, busy, self.hide_when_off)
         self.icon.update(icon, title, body, items, self.pixmaps[icon], status)
@@ -105,7 +106,7 @@ class TwinfiApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.backend = backend
         self.background = background  # start hidden in the tray (e.g. at login)
-        self.tray = None
+        self.tray: Optional[AppTray] = None
         self.connect("activate", self._on_activate)
         for name, callback, accels in (
             ("quit", lambda *_: self.quit(), ["<Control>q"]),
@@ -118,17 +119,17 @@ class TwinfiApp(Adw.Application):
                 self.set_accels_for_action(f"app.{name}", accels)
         self.set_accels_for_action("win.refresh", ["<Control>r", "F5"])
 
-    def do_startup(self):
+    def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         register_bundled_icons(APP_ID)
         ensure_font_dpi()
 
-    def do_shutdown(self):
+    def do_shutdown(self) -> None:
         if self.tray is not None:
             self.tray.close()
         Adw.Application.do_shutdown(self)
 
-    def _on_activate(self, app):
+    def _on_activate(self, app: Adw.Application) -> None:
         window = self.get_active_window()
         if window is not None:
             window.present()
@@ -136,10 +137,14 @@ class TwinfiApp(Adw.Application):
             MissingTwinfiWindow(app, self.backend.twinfi).present()
         else:
             window = TwinfiWindow(app, self.backend)
-            self.tray = AppTray(self, window)
+            tray = self.tray = AppTray(self, window)
             if self.background:
                 # Show the window after all if no tray turns up to hold the icon.
-                GLib.timeout_add_seconds(TRAY_GRACE, lambda: self.on_tray_change(self.tray.available) and False)
+                def check_tray() -> bool:
+                    self.on_tray_change(tray.available)
+                    return False
+
+                GLib.timeout_add_seconds(TRAY_GRACE, check_tray)
             else:
                 window.present()
 
@@ -150,6 +155,6 @@ class TwinfiApp(Adw.Application):
             window.present()
 
 
-def main():
+def main() -> None:
     background = "--background" in sys.argv[1:]
     raise SystemExit(TwinfiApp(TwinfiBackend(), background=background).run(sys.argv[:1]))

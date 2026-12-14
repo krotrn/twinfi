@@ -11,6 +11,8 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 from . import paths
 
@@ -28,7 +30,7 @@ def debug_enabled() -> bool:
     return os.environ.get("TWINFI_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _json_safe(value):
+def _json_safe(value: Any) -> Any:
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, dict):
@@ -38,7 +40,7 @@ def _json_safe(value):
     return str(value)
 
 
-def _rotate_if_needed(path) -> None:
+def _rotate_if_needed(path: Path) -> None:
     try:
         if path.stat().st_size > MAX_BYTES:
             os.replace(path, path.with_name(path.name + ".1"))
@@ -46,7 +48,7 @@ def _rotate_if_needed(path) -> None:
         pass  # rotation is best-effort; logging continues in the same file
 
 
-def event(level: str, name: str, **fields) -> None:
+def event(level: str, name: str, **fields: Any) -> None:
     if _stopped or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
         return
     record = {

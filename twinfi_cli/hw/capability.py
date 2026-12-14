@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..core import paths, shell
 from . import bands as band_info
@@ -29,7 +29,7 @@ class HardwareCapability:
     p2p_go_own_channel: bool = False  # a Wi-Fi Direct group can use another channel than the STA
     bands: Dict[str, band_info.BandCapability] = field(default_factory=dict)  # by band: "bg", "a"
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 

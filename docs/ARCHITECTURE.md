@@ -395,6 +395,7 @@ flags are completable without extra work.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 (`make check` runs lint, type check and coverage, as CI does). CI enforces
-≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy
-(`check_untyped_defs`) over the same code. GTK widget code is covered by the
-smoke test instead.
+≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
+strict mode over the CLI and the whole GUI; GTK code is checked against the
+pygobject-stubs type stubs. GTK widget code is exercised by the smoke test
+instead of unit tests.

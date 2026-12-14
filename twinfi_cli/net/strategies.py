@@ -19,7 +19,7 @@ import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from ..core import fsutil, output, paths, shell
 from ..core.errors import HardwareError, SetupError, UsageError
@@ -342,7 +342,7 @@ def _group_interfaces(phy: Optional[str]) -> Dict[str, Optional[str]]:
     return {i.name: i.connected_ssid for i in found if i.iftype == "P2P-GO" and (phy is None or i.phy == phy)}
 
 
-def _wait_for_group(phy: Optional[str], before: set, timeout: float = 15.0) -> Optional[str]:
+def _wait_for_group(phy: Optional[str], before: Set[str], timeout: float = 15.0) -> Optional[str]:
     deadline = time.monotonic() + timeout
     while True:
         for name, ssid in _group_interfaces(phy).items():

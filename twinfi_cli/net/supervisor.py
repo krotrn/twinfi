@@ -15,7 +15,7 @@ import signal
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from ..core import fsutil, shell
 
@@ -114,7 +114,10 @@ class PidfileSupervisor:
         return ""
 
 
-def get(kind: Optional[str] = None):
+Supervisor = Union["SystemdSupervisor", "PidfileSupervisor"]
+
+
+def get(kind: Optional[str] = None) -> Supervisor:
     """The supervisor named ``kind``, or the best available one."""
     kind = kind or os.environ.get("TWINFI_SUPERVISOR")
     if kind == "systemd":

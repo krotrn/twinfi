@@ -50,6 +50,18 @@ p2p = ["jeepney>=0.7"]
 # with pip >= 25.1: `pip install -e . --group dev`. Or just `make dev`.
 [dependency-groups]
 dev = ["coverage[toml]>=7.16", "ruff>=0.16", "mypy>=2.4", "jeepney>=0.7"]
+# Type information for the GUI's GTK 4 / libadwaita code. The stubs depend on
+# PyGObject, which needs C libraries to build; the type checker doesn't need it
+# (the app uses the distribution's copy). uv leaves it out (below); with pip,
+# `make dev` installs the stubs with --no-deps.
+typing = ["pygobject-stubs==2.20.0"]
+
+[tool.uv]
+default-groups = ["dev", "typing"]
+override-dependencies = ["pygobject; sys_platform == 'never'"]
+
+[tool.uv.config-settings-package]
+pygobject-stubs = { config = "Gtk4,Gdk4" }
 
 [project.urls]
 Homepage = "https://krotrn.github.io/twinfi/"
@@ -92,12 +104,10 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.10"
-# The GUI's GTK modules need PyGObject from the distribution; its non-GTK
-# logic (unit-tested like the CLI) is checked.
-files = ["twinfi_cli", "twinfi_gui/backend.py", "twinfi_gui/helpers.py"]
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
+# The GUI's GTK code is checked against the GTK 4 / libadwaita stubs of the
+# "typing" dependency group (pygobject-stubs), not PyGObject itself.
+files = ["twinfi_cli", "twinfi_gui"]
+strict = true
 
 [[tool.mypy.overrides]]
 module = ["jeepney.*", "qrcode.*"]  # optional extras without type information

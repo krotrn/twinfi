@@ -9,12 +9,16 @@ PYTHON ?= python3
 
 .PHONY: dev test coverage lint typecheck lint-ci fmt check gui gui-smoke site clean
 
+# GTK 4 type stubs for checking the GUI (see the "typing" group in pyproject.toml).
+GI_STUBS = pygobject-stubs==2.20.0
+
 # uv-managed environments have no pip; use uv when it's available.
 dev:
 	@if command -v uv >/dev/null 2>&1; then \
 		uv sync; \
 	else \
-		$(PYTHON) -m pip install --upgrade "pip>=25.1" && $(PYTHON) -m pip install -e . --group dev; \
+		$(PYTHON) -m pip install --upgrade "pip>=25.1" && $(PYTHON) -m pip install -e . --group dev && \
+		$(PYTHON) -m pip install --no-deps --config-settings=config=Gtk4,Gdk4 "$(GI_STUBS)"; \
 	fi
 
 test:
@@ -30,6 +34,8 @@ lint: _require-dev
 
 # Files and strictness are set in [tool.mypy] in pyproject.toml.
 typecheck: _require-dev
+	@$(PYTHON) -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('gi-stubs') is None)" 2>/dev/null || \
+		{ echo "GTK type stubs missing; run: make dev" >&2; exit 1; }
 	$(PYTHON) -m mypy
 
 # Same shellcheck/actionlint versions as CI (needs Docker).

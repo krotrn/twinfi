@@ -12,7 +12,7 @@ import contextvars
 import logging
 import os
 import sys
-from typing import Iterator
+from typing import Any, Iterator, Optional, TextIO
 
 from . import log
 
@@ -29,7 +29,7 @@ def machine_output(enabled: bool = True) -> Iterator[None]:
         _messages_to_stderr.reset(token)
 
 
-def _stream():
+def _stream() -> TextIO:
     return sys.stderr if _messages_to_stderr.get() else sys.stdout
 
 
@@ -91,7 +91,7 @@ def detail(msg: str) -> None:
     print(f"     {msg}", file=_stream())
 
 
-def reveal_secret(label: str, value: str, stream=None) -> None:
+def reveal_secret(label: str, value: str, stream: Optional[TextIO] = None) -> None:
     """Show a secret the user explicitly asked to see. The only place twinfi prints one.
 
     Never logged; callers only use it for an interactive terminal or for
@@ -109,7 +109,7 @@ def blank() -> None:
     print(file=_stream())
 
 
-def dbg(msg: str, **fields) -> None:
+def dbg(msg: str, **fields: Any) -> None:
     log.event("DEBUG", "debug", message=msg, **fields)
     if log.debug_enabled():
         print(f"  {C.DIM}· {msg}{C.RESET}", file=sys.stderr)

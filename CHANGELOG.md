@@ -42,8 +42,17 @@ All notable changes to this project are documented here. The format follows
   table's input chain drops traffic by default, which keeps devices from
   getting an address or DNS.
 
+### Changed
+
+- The code is type-checked with mypy in strict mode, the desktop app's GTK
+  code included (against the pygobject-stubs type stubs, which `make dev`
+  installs).
+
 ### Fixed
 
+- The app's *Copy* buttons (the network name on the *Hotspot* tab, and the
+  name and password in the *Share* dialog) copied nothing: they called a
+  clipboard function PyGObject doesn't have.
 - `twinfi qr` and the app's *Share* dialog showed the saved name and
   password even when they had changed since the hotspot started, so phones
   couldn't join with them. They now show the running network's, and say

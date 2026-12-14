@@ -15,11 +15,14 @@ registers itself then.
 from __future__ import annotations
 
 import os
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from gi.repository import Gio, GLib
 
 from .helpers import MenuItem
+
+# One IconPixmap entry: (width, height, ARGB32 bytes in network byte order).
+Pixmap = Tuple[int, int, bytes]
 
 WATCHERS = ("org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatcher")
 ITEM_PATH = "/StatusNotifierItem"
@@ -98,7 +101,7 @@ MENU_XML = """<node>
 </node>"""
 
 
-def svg_pixmaps(svg: bytes, sizes=(16, 22, 24, 32, 48)) -> list:
+def svg_pixmaps(svg: bytes, sizes: Sequence[int] = (16, 22, 24, 32, 48)) -> List[Pixmap]:
     """``IconPixmap`` renderings of ``svg`` (ARGB32, network byte order).
 
     The fallback for trays whose icon theme lacks ``IconName``, and the only
@@ -111,15 +114,18 @@ def svg_pixmaps(svg: bytes, sizes=(16, 22, 24, 32, 48)) -> list:
         from gi.repository import GdkPixbuf
     except (ImportError, ValueError):
         return []
-    pixmaps = []
+    pixmaps: List[Pixmap] = []
     for size in sizes:
         try:
             loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
             loader.set_size(size, size)
             loader.write(svg)
             loader.close()
-            pixbuf = loader.get_pixbuf().add_alpha(False, 0, 0, 0)
+            rendered = loader.get_pixbuf()
+            pixbuf = rendered.add_alpha(False, 0, 0, 0) if rendered is not None else None
         except GLib.Error:
+            return []
+        if pixbuf is None:
             return []
         width, height, stride = pixbuf.get_width(), pixbuf.get_height(), pixbuf.get_rowstride()
         pixels = pixbuf.get_pixels()
@@ -130,17 +136,22 @@ def svg_pixmaps(svg: bytes, sizes=(16, 22, 24, 32, 48)) -> list:
     return pixmaps
 
 
-def register_object(bus: Gio.DBusConnection, path: str, iface: Gio.DBusInterfaceInfo, method_call) -> int:
+# Quoted: evaluated at import, and the unit tests stand in a minimal fake for Gio.
+MethodCall = Callable[["Gio.DBusConnection", str, str, str, str, "GLib.Variant", "Gio.DBusMethodInvocation"], None]
+
+
+def register_object(bus: Gio.DBusConnection, path: str, iface: Gio.DBusInterfaceInfo, method_call: MethodCall) -> int:
     """Export ``iface`` at ``path``; Properties calls also go to ``method_call``.
 
     GLib 2.84 added register_object_with_closures2 and PyGObject now deprecates
     the older closure form, which is all GLib < 2.84 has.
     """
     register = getattr(bus, "register_object_with_closures2", None) or bus.register_object
-    return register(path, iface, method_call, None, None)
+    reg_id: int = register(path, iface, method_call, None, None)
+    return reg_id
 
 
-def _props_call(props: dict, method: str, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+def _props_call(props: Dict[str, Any], method: str, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
     """Answer org.freedesktop.DBus.Properties calls from a dict of variants."""
     if method == "Get":
         name = params.unpack()[1]
@@ -178,7 +189,7 @@ class TrayIcon:
         self.on_activate, self.on_menu, self.on_change = on_activate, on_menu, on_change
         self.icon = ""  # the icon shown, whether or not its name is published
         self.icon_name = ""  # the published IconName: "" when the panel can't look it up
-        self.pixmaps: list = []
+        self.pixmaps: List[Pixmap] = []
         self.status = "Active"
         self.tooltip = ("", "")
         self.items: List[MenuItem] = []
@@ -189,6 +200,7 @@ class TrayIcon:
         self._have_name = False
         self._token: Optional[str] = None
         self.name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
+        self.bus: Optional[Gio.DBusConnection]
         try:
             self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         except GLib.Error:
@@ -213,7 +225,13 @@ class TrayIcon:
     # ── public ────────────────────────────────────────────────────────────────
 
     def update(
-        self, icon: str, title: str, body: str, items: List[MenuItem], pixmaps: list = (), status: str = "Active"
+        self,
+        icon: str,
+        title: str,
+        body: str,
+        items: List[MenuItem],
+        pixmaps: Sequence[Pixmap] = (),
+        status: str = "Active",
     ) -> None:
         """Show a new state; emits only the change signals that apply.
 
@@ -249,16 +267,16 @@ class TrayIcon:
 
     # ── registration with the tray ────────────────────────────────────────────
 
-    def _on_name_acquired(self, *_):
+    def _on_name_acquired(self, *_: object) -> None:
         self._have_name = True
         self._register()
 
-    def _on_watcher_appeared(self, _bus, name, _owner):
+    def _on_watcher_appeared(self, _bus: Gio.DBusConnection, name: str, _owner: str) -> None:
         if self._watcher is None:
             self._watcher = name
             self._register()
 
-    def _on_watcher_vanished(self, _bus, name):
+    def _on_watcher_vanished(self, _bus: Gio.DBusConnection, name: str) -> None:
         if name == self._watcher:
             self._watcher = None
             self._set_available(False)
@@ -268,7 +286,7 @@ class TrayIcon:
             return
         watcher = self._watcher
 
-        def done(bus, result):
+        def done(bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
             try:
                 bus.call_finish(result)
             except GLib.Error:
@@ -305,7 +323,7 @@ class TrayIcon:
 
     # ── org.kde.StatusNotifierItem ────────────────────────────────────────────
 
-    def _item_props(self) -> dict:
+    def _item_props(self) -> Dict[str, Any]:
         v = GLib.Variant
         return {
             "Category": v("s", "Hardware"),
@@ -326,7 +344,16 @@ class TrayIcon:
             "Menu": v("o", MENU_PATH),
         }
 
-    def _item_call(self, _bus, _sender, _path, iface, method, params, invocation):
+    def _item_call(
+        self,
+        _bus: Gio.DBusConnection,
+        _sender: str,
+        _path: str,
+        iface: str,
+        method: str,
+        params: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
         if iface == PROPERTIES:
             _props_call(self._item_props(), method, params, invocation)
             return
@@ -355,7 +382,7 @@ class TrayIcon:
             add(item, 0)
         return nodes
 
-    def _menu_item_props(self, item_id: int) -> dict:
+    def _menu_item_props(self, item_id: int) -> Dict[str, Any]:
         v = GLib.Variant
         item, children = self._nodes[item_id]
         if item is None:
@@ -375,7 +402,7 @@ class TrayIcon:
             props["toggle-state"] = v("i", int(item.checked))
         return props
 
-    def _layout(self, item_id: int) -> tuple:
+    def _layout(self, item_id: int) -> Tuple[int, Dict[str, Any], List[GLib.Variant]]:
         """``(ia{sv}av)`` for an item and everything below it."""
         children = [GLib.Variant("(ia{sv}av)", self._layout(child)) for child in self._nodes[item_id][1]]
         return item_id, self._menu_item_props(item_id), children
@@ -389,7 +416,16 @@ class TrayIcon:
             key = item.key
             GLib.idle_add(lambda: self.on_menu(key) and False)
 
-    def _menu_call(self, _bus, _sender, _path, iface, method, params, invocation):
+    def _menu_call(
+        self,
+        _bus: Gio.DBusConnection,
+        _sender: str,
+        _path: str,
+        iface: str,
+        method: str,
+        params: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
         v = GLib.Variant
         if iface == PROPERTIES:
             props = {

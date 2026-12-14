@@ -17,7 +17,8 @@ import secrets as _secrets
 import string
 from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import Path
+from typing import Any, Dict, Optional, Union
 
 from ..core import fsutil, paths
 from . import model
@@ -32,13 +33,13 @@ class _Unreadable:
 UNREADABLE = _Unreadable()
 
 
-def _read_json(path) -> Optional[dict]:
+def _read_json(path: Path) -> Optional[Dict[str, Any]]:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return data if isinstance(data, dict) else None
 
 
-def _load_secrets():
+def _load_secrets() -> Union[Dict[str, Any], _Unreadable]:
     try:
         return _read_json(paths.SECRETS_PATH) or {}
     except FileNotFoundError:
@@ -50,7 +51,7 @@ def _load_secrets():
         return {}
 
 
-def _backup_corrupt(path) -> None:
+def _backup_corrupt(path: Path) -> None:
     if os.geteuid() != 0:
         return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -62,9 +63,9 @@ def _backup_corrupt(path) -> None:
         pass  # couldn't move it aside; the warning above still tells the user
 
 
-def load() -> dict:
+def load() -> Dict[str, Any]:
     """Load the config. Passwords are ``None`` when the caller can't read secrets."""
-    raw: dict = {}
+    raw: Dict[str, Any] = {}
     try:
         raw = _read_json(paths.CONFIG_PATH) or {}
     except FileNotFoundError:
@@ -76,7 +77,7 @@ def load() -> dict:
     config = model.normalize(raw)
     stored = _load_secrets()
     for name, profile in config["profiles"].items():
-        if stored is UNREADABLE:
+        if isinstance(stored, _Unreadable):
             profile["password"] = None
         elif isinstance(stored.get(name), str) and stored[name] not in model.INSECURE_PASSWORDS:
             profile["password"] = stored[name]
@@ -84,19 +85,19 @@ def load() -> dict:
 
     # Migrate files written by older versions (plaintext passwords, runtime keys).
     needs_migration = model.had_legacy_runtime_keys(raw) or _has_plaintext_password(raw)
-    if needs_migration and stored is not UNREADABLE and os.geteuid() == 0:
+    if needs_migration and not isinstance(stored, _Unreadable) and os.geteuid() == 0:
         save(config)
     return config
 
 
-def _has_plaintext_password(raw: dict) -> bool:
+def _has_plaintext_password(raw: Dict[str, Any]) -> bool:
     profiles = raw.get("profiles")
     if not isinstance(profiles, dict):
         profiles = {}
     return "password" in raw or any(isinstance(p, dict) and "password" in p for p in profiles.values())
 
 
-def save(config: dict) -> None:
+def save(config: Dict[str, Any]) -> None:
     config = model.normalize(config)
     paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
 

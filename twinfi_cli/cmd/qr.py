@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 from typing import Optional
 
@@ -38,7 +39,7 @@ def render_qr(payload: str) -> Optional[str]:
     return buf.getvalue()
 
 
-def cmd_qr(args) -> int:
+def cmd_qr(args: argparse.Namespace) -> int:
     hotspot.require_root("Showing the password")
     join = hotspot.join_details(store.load())
     if join is None:

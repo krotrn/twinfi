@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..core import paths, shell
 
@@ -20,7 +20,7 @@ class WifiInterface:
     connected_ssid: Optional[str]
 
 
-def to_json(iface: WifiInterface) -> dict:
+def to_json(iface: WifiInterface) -> Dict[str, Any]:
     """The interface shape used by every ``--json`` output."""
     return {
         "name": iface.name,

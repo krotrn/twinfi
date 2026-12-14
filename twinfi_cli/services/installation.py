@@ -85,7 +85,8 @@ class Release:
 def _download(url: str) -> bytes:
     try:
         with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
-            return response.read()
+            data: bytes = response.read()
+        return data
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
         raise SetupError(f"Could not download {url}: {reason}", hints=["Check the internet connection."]) from exc

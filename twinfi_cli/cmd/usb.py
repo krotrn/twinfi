@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """USB scan and recommendation command implementations."""
 
+import argparse
 import platform
 from typing import List, Tuple
 
@@ -13,7 +14,7 @@ def _kernel_version() -> str:
     return platform.release().split("-")[0]
 
 
-def cmd_scan_usb(args):
+def cmd_scan_usb(args: argparse.Namespace) -> int:
     head("twinfi — USB WiFi Adapter Scan")
     print()
 
@@ -25,7 +26,7 @@ def cmd_scan_usb(args):
         print()
         info("Don't have one? Run:  twinfi recommend")
         print()
-        return
+        return 0
 
     info(f"Found {len(devices)} USB WiFi device(s):")
     print()
@@ -75,9 +76,10 @@ def cmd_scan_usb(args):
 
     kernel_ver = _kernel_version()
     _warn_kernel_if_needed(devices, kernel_ver)
+    return 0
 
 
-def _warn_kernel_if_needed(devices: List[UsbWifiDevice], kernel_ver: str):
+def _warn_kernel_if_needed(devices: List[UsbWifiDevice], kernel_ver: str) -> None:
     def parse_ver(v: str) -> Tuple[int, ...]:
         try:
             return tuple(int(x) for x in v.split(".")[:2])
@@ -96,7 +98,7 @@ def _warn_kernel_if_needed(devices: List[UsbWifiDevice], kernel_ver: str):
                 info("AP mode will not work until you upgrade your kernel.")
 
 
-def cmd_recommend(args):
+def cmd_recommend(args: argparse.Namespace) -> int:
     head("twinfi — USB Adapter Recommendations")
     print()
 
@@ -105,7 +107,7 @@ def cmd_recommend(args):
         ok("You don't need a USB dongle.")
         info("Run:  sudo twinfi start")
         print()
-        return
+        return 0
 
     capable_plugged = detect.capable_usb_adapters()
     if capable_plugged:
@@ -119,7 +121,7 @@ def cmd_recommend(args):
         info("Configure it:  sudo twinfi config --set interface=<iface>")
         info("Then start:    sudo twinfi start")
         print()
-        return
+        return 0
 
     warn("Your built-in card does not support concurrent AP+STA.")
     warn("A USB WiFi dongle is needed to run a hotspot without dropping WiFi.")
@@ -144,3 +146,4 @@ def cmd_recommend(args):
     kernel_ver = _kernel_version()
     info(f"Your kernel: {kernel_ver}")
     print()
+    return 0

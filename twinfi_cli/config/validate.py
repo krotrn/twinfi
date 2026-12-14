@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..core.errors import UsageError
 
@@ -165,7 +165,7 @@ VALIDATORS = {
 _UNSET = {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto", "security": "auto"}
 
 
-def profile_value(key: str, value: Optional[str]):
+def profile_value(key: str, value: Optional[str]) -> Any:
     if key not in VALIDATORS:
         raise UsageError(f"Unknown profile key: {key}")
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):

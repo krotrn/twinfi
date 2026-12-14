@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 APP_ID = "com.github.twinfi.Gtk"
 # The tray shows the app's own icon: theme Wi-Fi icons look like the network applet's.
@@ -19,7 +19,7 @@ POLL_INTERVAL = 5  # seconds between status refreshes
 HIDDEN_POLL_INTERVAL = 15  # the same while only the tray shows the status
 
 
-def tray_icons_installed(environ: Optional[dict] = None) -> bool:
+def tray_icons_installed(environ: Optional[Dict[str, Any]] = None) -> bool:
     """True when the system icon theme has the tray icons.
 
     Looks in ``$XDG_DATA_HOME/icons`` and each ``$XDG_DATA_DIRS`` entry's
@@ -74,12 +74,12 @@ CHANNELS = {
 CHANNELS["auto"] = CHANNELS["bg"] + CHANNELS["a"]
 
 
-def channel_options(band: str) -> list:
+def channel_options(band: str) -> List[Tuple[str, str]]:
     """(value, label) choices for the channel setting on ``band``, "auto" first."""
     return [("auto", "Automatic (least crowded)")] + [(c, f"Channel {c}") for c in CHANNELS.get(band, CHANNELS["bg"])]
 
 
-def index_of(options: list, value) -> int:
+def index_of(options: Sequence[Tuple[Any, ...]], value: object) -> int:
     """Position of ``value`` among (value, ...) tuples, or 0 (the first, "automatic") if absent."""
     return next((i for i, option in enumerate(options) if option[0] == value), 0)
 
@@ -98,7 +98,7 @@ def parse_macs(text: str) -> List[str]:
     return macs
 
 
-def deletable_profiles(config: dict, running: Optional[str] = None) -> List[str]:
+def deletable_profiles(config: Dict[str, Any], running: Optional[str] = None) -> List[str]:
     """Profiles that ``twinfi profile delete`` accepts: not the active one, not "default",
     not ``running``, the running hotspot's."""
     keep = (config.get("active_profile"), "default", running)
@@ -147,18 +147,18 @@ def format_rate(kbps: Optional[int]) -> str:
     return f"{kbps / 1000:g} Mbit/s" if kbps >= 1000 else f"{kbps} kbit/s"
 
 
-def client_title(client: dict) -> str:
+def client_title(client: Dict[str, Any]) -> str:
     return client.get("hostname") or "Unknown device"
 
 
-def client_subtitle(client: dict) -> str:
+def client_subtitle(client: Dict[str, Any]) -> str:
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
     if client.get("limit_kbps"):
         parts.append(f"limited to {format_rate(client['limit_kbps'])}")
     return " · ".join(p for p in parts if p)
 
 
-def hero_text(data: dict) -> tuple:
+def hero_text(data: Dict[str, Any]) -> Tuple[str, str, str]:
     """(title, subtitle, icon) for the status hero."""
     hotspot = data.get("hotspot")
     if not data:
@@ -170,23 +170,23 @@ def hero_text(data: dict) -> tuple:
     return "Hotspot is off", "Share this computer's internet over Wi-Fi.", "network-wireless-offline-symbolic"
 
 
-def uplink(data: dict) -> Optional[str]:
+def uplink(data: Dict[str, Any]) -> Optional[str]:
     """SSID of the Wi-Fi connection the hotspot shares, if still connected."""
     hotspot = data.get("hotspot") or {}
     for iface in data.get("interfaces") or []:
         if iface.get("name") == hotspot.get("base_interface") and iface.get("connected_ssid"):
-            return iface["connected_ssid"]
+            return str(iface["connected_ssid"])
     return None
 
 
-def capability_rows(detect: dict) -> list:
+def capability_rows(detect: Dict[str, Any]) -> List[Tuple[str, str, bool]]:
     """(title, subtitle, ok) rows describing the hardware report."""
     cap = detect.get("capability") or {}
     if not cap:
         return []
     rows = [
-        ("Hotspot (AP mode)", "The card can act as an access point", cap.get("supports_ap")),
-        ("Keep Wi-Fi while hosting", "Hotspot and Wi-Fi connection at the same time", cap.get("ap_sta")),
+        ("Hotspot (AP mode)", "The card can act as an access point", bool(cap.get("supports_ap"))),
+        ("Keep Wi-Fi while hosting", "Hotspot and Wi-Fi connection at the same time", bool(cap.get("ap_sta"))),
     ]
     if cap.get("ap_sta"):
         p2p_ready = (detect.get("methods") or {}).get("p2p") == "ready"
@@ -216,14 +216,14 @@ class MenuItem(NamedTuple):
     visible: bool = True
     toggle: str = ""  # "radio" or "checkmark" to show ``checked``
     checked: bool = False
-    children: tuple = ()
+    children: Tuple[MenuItem, ...] = ()
 
 
 SEPARATOR = MenuItem("-")
 AUTOSTART_INITS = ("systemd", "openrc", "runit")
 
 
-def tray_state(data: dict, busy: bool = False) -> tuple:
+def tray_state(data: Dict[str, Any], busy: bool = False) -> Tuple[str, str, str, List[MenuItem]]:
     """(icon, tooltip title, tooltip body, menu items) for the tray icon.
 
     Like the window, profile and band can be changed only while the hotspot is
@@ -271,7 +271,7 @@ def tray_state(data: dict, busy: bool = False) -> tuple:
     return icon, title, subtitle, items
 
 
-def tray_status(data: dict, busy: bool = False, hide_when_off: bool = False) -> str:
+def tray_status(data: Dict[str, Any], busy: bool = False, hide_when_off: bool = False) -> str:
     """StatusNotifierItem ``Status``: "Passive" lets the panel hide the icon.
 
     Only while the hotspot is known to be off and nothing is in progress, so an
@@ -282,7 +282,7 @@ def tray_status(data: dict, busy: bool = False, hide_when_off: bool = False) -> 
     return "Active"
 
 
-def band_change(config: dict, band: str) -> dict:
+def band_change(config: Dict[str, Any], band: str) -> Dict[str, Any]:
     """Settings to save for a band switch; a fixed channel that doesn't fit it becomes automatic."""
     changes = {"band": band}
     channel = config.get("channel") or "auto"
@@ -292,7 +292,7 @@ def band_change(config: dict, band: str) -> dict:
     return changes
 
 
-def login_entry_path(env=os.environ) -> Path:
+def login_entry_path(env: Mapping[str, str] = os.environ) -> Path:
     """The XDG autostart entry that starts the app in the tray at login."""
     config = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
     return Path(config) / "autostart" / f"{APP_ID}.desktop"
@@ -335,13 +335,13 @@ def set_login_start(enabled: bool, path: Optional[Path] = None) -> None:
         path.unlink()
 
 
-def gui_prefs_path(env=os.environ) -> Path:
+def gui_prefs_path(env: Mapping[str, str] = os.environ) -> Path:
     """Per-user settings of the GTK app (the hotspot's own settings are system-wide)."""
     config = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
     return Path(config) / "twinfi" / "gui.json"
 
 
-def load_gui_prefs(path: Optional[Path] = None) -> dict:
+def load_gui_prefs(path: Optional[Path] = None) -> Dict[str, Any]:
     """The saved settings; {} when there are none or the file is unreadable."""
     try:
         prefs = json.loads((path or gui_prefs_path()).read_text(encoding="utf-8"))
@@ -350,7 +350,7 @@ def load_gui_prefs(path: Optional[Path] = None) -> dict:
     return prefs if isinstance(prefs, dict) else {}
 
 
-def save_gui_prefs(prefs: dict, path: Optional[Path] = None) -> None:
+def save_gui_prefs(prefs: Dict[str, Any], path: Optional[Path] = None) -> None:
     """Write the settings (raises OSError)."""
     path = path or gui_prefs_path()
     path.parent.mkdir(parents=True, exist_ok=True)

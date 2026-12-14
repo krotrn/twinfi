@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ..core import paths, shell
 from ..core.errors import SetupError
@@ -78,7 +78,7 @@ class IptablesBackend:
             ("filter", "INPUT", ["-i", ap_iface, "-p", "tcp", "--dport", "53", *tag, "-j", "ACCEPT"]),
         ]
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
+    def apply(self, ap_iface: str, subnet: str) -> Dict[str, Any]:
         applied = []
         try:
             for table, chain, spec in self.rules(ap_iface, subnet):
@@ -90,7 +90,7 @@ class IptablesBackend:
             raise
         return {}
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
+    def revert(self, ap_iface: str, subnet: str, data: Dict[str, Any]) -> None:
         for table, chain, spec in self.rules(ap_iface, subnet):
             shell.run(["iptables", "-w", "-t", table, "-D", chain, *spec])
 
@@ -118,7 +118,7 @@ table ip {cls.TABLE} {{
 }}
 """
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
+    def apply(self, ap_iface: str, subnet: str) -> Dict[str, Any]:
         shell.run(["nft", "-f", "-"], input=self.ruleset(ap_iface, subnet)).check("Loading nftables rules")
         return {}
 
@@ -126,7 +126,7 @@ table ip {cls.TABLE} {{
     def caveats(ap_iface: str) -> List[str]:
         return nft_drop_caveats(ap_iface, skip_tables={("ip", NftablesBackend.TABLE)})
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
+    def revert(self, ap_iface: str, subnet: str, data: Dict[str, Any]) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])
 
 
@@ -183,7 +183,7 @@ class FirewalldBackend:
         text = shell.out(["ip", "-4", "route", "show", "default"])
         return sorted(set(re.findall(r"\bdev\s+(\S+)", text)))
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
+    def apply(self, ap_iface: str, subnet: str) -> Dict[str, Any]:
         self._fw("--zone=trusted", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
         added: List[str] = []
         try:
@@ -200,7 +200,7 @@ class FirewalldBackend:
             raise
         return {"masquerade_zones": added}
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
+    def revert(self, ap_iface: str, subnet: str, data: Dict[str, Any]) -> None:
         self._fw("--zone=trusted", f"--remove-interface={ap_iface}")
         for zone in data.get("masquerade_zones", []):
             self._fw(f"--zone={zone}", "--remove-masquerade")
@@ -209,7 +209,10 @@ class FirewalldBackend:
 BACKENDS = {b.name: b for b in (FirewalldBackend, IptablesBackend, NftablesBackend)}
 
 
-def detect():
+Backend = Union[FirewalldBackend, IptablesBackend, NftablesBackend]
+
+
+def detect() -> Backend:
     if shell.have("firewall-cmd") and shell.run(["firewall-cmd", "--state"]).ok:
         return FirewalldBackend()
     if shell.have("iptables"):
@@ -222,11 +225,11 @@ def detect():
     )
 
 
-def by_name(name: str):
+def by_name(name: str) -> Backend:
     return BACKENDS[name]()
 
 
-def apply(ap_iface: str, subnet: str) -> Dict:
+def apply(ap_iface: str, subnet: str) -> Dict[str, Any]:
     """Enable forwarding + NAT. Returns undo data for :func:`revert`."""
     backend = detect()
     previous = enable_forwarding()
@@ -238,12 +241,12 @@ def apply(ap_iface: str, subnet: str) -> Dict:
     return {"backend": backend.name, "ip_forward_prev": previous, "data": data}
 
 
-def caveats(ap_iface: str, record: Dict) -> List[str]:
+def caveats(ap_iface: str, record: Dict[str, Any]) -> List[str]:
     """Problems outside twinfi's rules that may stop clients reaching the internet, in words for the user."""
     return by_name(record["backend"]).caveats(ap_iface)
 
 
-def revert(ap_iface: str, subnet: str, record: Dict) -> None:
+def revert(ap_iface: str, subnet: str, record: Dict[str, Any]) -> None:
     if not record:
         return
     by_name(record["backend"]).revert(ap_iface, subnet, record.get("data", {}))
