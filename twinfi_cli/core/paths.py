@@ -30,6 +30,7 @@ STATE_PATH = RUN_DIR / "state.json"
 JOIN_PATH = RUN_DIR / "join.json"  # 0600: name and password of the running network
 LOCK_PATH = RUN_DIR / "lock"
 RESUME_MARKER = RUN_DIR / "resume-pending"
+STOP_REQUEST = RUN_DIR / "stop-requested"  # `twinfi stop` ran: watchers must not restart the hotspot
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist

@@ -1,5 +1,6 @@
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
@@ -140,6 +141,15 @@ class StartTests(ServiceTestCase):
         # What is given now wins; junk in the marker is ignored.
         mine = hotspot.with_resume_options(hotspot.StartOptions(method="b"), {"method": "a", "interface": 3})
         self.assertEqual((mine.method, mine.interface, mine.allow_disconnect), ("b", None, False))
+
+    def test_a_stop_request_holds_off_automatic_restarts_only(self):
+        hotspot.request_stop()
+        with self.assertRaises(hotspot.StopRequested):
+            hotspot.start(hotspot.StartOptions(automatic=True), [FakeStrategy("a")])
+        self.assertIsNone(state_store.load())
+        # A start someone asks for goes ahead, and lets restarts happen again.
+        hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
+        self.assertFalse(paths.STOP_REQUEST.exists())
 
     def test_start_with_another_profile_leaves_the_active_one(self):
         config = store.load()
@@ -492,6 +502,36 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
         self.assertEqual([c.args[0].profile for c in start.call_args_list], [None, "home"])
 
+    def test_twinfi_stop_during_a_restart_is_not_undone(self):
+        # The watcher saw the hotspot down while `twinfi stop` took it apart, and restarts it;
+        # the start finds the stop request and the watcher ends instead.
+        starts = [mock.Mock(state=make_state()), hotspot.StopRequested("stopped")]
+        with (
+            mock.patch.object(watch.hotspot, "start", side_effect=starts) as start,
+            mock.patch.object(watch.hotspot, "stop"),
+            mock.patch.object(watch.state_store, "load", return_value=make_state()),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+            mock.patch.object(watch, "observe", return_value=watch.Observation(True, False, None)),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(start.call_count, 2)  # no retries
+        self.assertEqual([c.args[0].automatic for c in start.call_args_list], [False, True])
+
+    def test_waiting_for_wifi_ends_on_a_stop_request(self):
+        watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "stop-requested"
+            marker.write_text("")
+            with (
+                mock.patch.object(watch.paths, "STOP_REQUEST", marker),
+                mock.patch.object(watch.hotspot, "select_interface", return_value=IFACE),
+                mock.patch.object(watch.hotspot, "load_settings", return_value={}),
+                mock.patch.object(watch.interfaces, "sta_link", return_value=None),
+            ):
+                began = time.monotonic()
+                watcher._wait_for_wifi()
+            self.assertLess(time.monotonic() - began, 1)
+
     def test_adopts_running_hotspot_and_stops_on_signal(self):
         watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)
         with (
@@ -549,7 +589,7 @@ class WatcherTests(unittest.TestCase):
         links = iter([None, None, StaLink("Home", 2437)])
         result = mock.Mock(state=make_state())
         with (
-            mock.patch.object(watch.store, "load", return_value={}),
+            mock.patch.object(watch.hotspot, "load_settings", return_value={}),
             mock.patch.object(watch.hotspot, "select_interface", return_value=IFACE),
             mock.patch.object(watch.interfaces, "sta_link", side_effect=lambda name: next(links)),
             mock.patch.object(watcher.stop_event, "wait", return_value=False) as wait,
@@ -563,7 +603,7 @@ class WatcherTests(unittest.TestCase):
         watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
         watcher.stop_event.set()
         with (
-            mock.patch.object(watch.store, "load", return_value={}),
+            mock.patch.object(watch.hotspot, "load_settings", return_value={}),
             mock.patch.object(watch.hotspot, "select_interface", return_value=IFACE),
             mock.patch.object(watch.interfaces, "sta_link", return_value=None),
             mock.patch.object(watch.hotspot, "start") as start,

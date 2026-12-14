@@ -31,7 +31,6 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from .. import state as state_store
-from ..config import store
 from ..core import fsutil, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
@@ -128,10 +127,12 @@ class Watcher:
         """
         deadline = time.monotonic() + self.opts.wait_sta
         try:
-            name = hotspot.select_interface(store.load(), self.opts.interface).name
+            name = hotspot.select_interface(hotspot.load_settings(self.opts), self.opts.interface).name
         except TwinfiError:
             return
         while time.monotonic() < deadline and interfaces.sta_link(name) is None:
+            if paths.STOP_REQUEST.exists():
+                return  # `twinfi stop` ran: the start refuses at once
             if self.stop_event.wait(1.0):
                 return
 
@@ -145,6 +146,10 @@ class Watcher:
         except AlreadyRunning:
             output.info("Adopting the hotspot that is already running.")
             return True
+        except hotspot.StopRequested as exc:
+            output.info(exc.message)
+            self.stop_event.set()  # done watching, as when the hotspot is stopped while up
+            return False
         except TwinfiError as exc:
             output.err(exc.message)
             for hint in exc.hints:
@@ -183,6 +188,8 @@ class Watcher:
                 return 0
             if action:
                 output.warn(f"Restarting the hotspot: {action}.")
+                # From here on, starts are restarts: they give way to `twinfi stop`.
+                self.opts = dataclasses.replace(self.opts, automatic=True)
                 if st is not None and st.profile:
                     # Come back as the same network, even after `twinfi profile use`.
                     self.opts = dataclasses.replace(self.opts, profile=st.profile)

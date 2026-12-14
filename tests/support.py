@@ -33,6 +33,7 @@ def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
         "KEEP_MARKER": run / "keep-hotspot",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
+        "STOP_REQUEST": run / "stop-requested",
         "HOSTAPD_CONF": run / "hostapd.conf",
         "HOSTAPD_ACCEPT": run / "hostapd.accept",
         "HOSTAPD_DENY": run / "hostapd.deny",

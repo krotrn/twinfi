@@ -48,6 +48,15 @@ All notable changes to this project are documented here. The format follows
   password even when they had changed since the hotspot started, so phones
   couldn't join with them. They now show the running network's, and say
   when the saved settings apply only after a restart.
+- With `twinfi.service` (or the OpenRC service) watching, `twinfi stop` and
+  the app's *Stop* could be undone: if the watcher looked while the stop was
+  taking the hotspot down, or while it waited for the WiFi before a
+  restart, it started the hotspot again. A stop now holds off the
+  watcher's restarts until the next start.
+- Arch with `nftables.service`: the default `/etc/nftables.conf` drops
+  forwarded and incoming traffic, so clients got no address or internet,
+  and because twinfi used iptables (iptables-nft) it didn't say why. The
+  warning about another table's drop policy now appears with iptables too.
 - The watcher `twinfi start` launches could exit on an unexpected error
   (a full disk, a bug) while restarting the hotspot, leaving it down for
   good. It now logs the error and tries again, and systemd runs a watcher

@@ -284,6 +284,19 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIn("dhcp-option=option:domain-search,corp.example", paths.DNSMASQ_CONF.read_text())
         self.twinfi("stop")
 
+    def test_stop_holds_off_watcher_restarts_until_the_next_start(self):
+        from twinfi_cli.services import hotspot
+
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertTrue(paths.STOP_REQUEST.exists())
+        with self.assertRaises(hotspot.StopRequested):
+            hotspot.start(hotspot.StartOptions(automatic=True))
+        self.assertIsNone(self.state())
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertFalse(paths.STOP_REQUEST.exists())
+        self.twinfi("stop")
+
     def test_clients_when_not_running(self):
         self.assertIn("not running", self.twinfi("clients")[1])
         self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 1)

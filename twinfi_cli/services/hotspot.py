@@ -14,7 +14,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .. import state as state_store
 from ..config import model, store
-from ..core import lock, log, output
+from ..core import fsutil, lock, log, output, paths
 from ..core.errors import AlreadyRunning, HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from ..hw import capability, interfaces
 from ..net import channels, clients, iface, nm, strategies
@@ -39,6 +39,23 @@ class StartOptions:
     # Start with this profile without making it the active one: an automatic restart
     # keeps the running hotspot's profile even after `twinfi profile use`. None: the active one.
     profile: Optional[str] = None
+    # A restart by a watcher, not a start someone asked for: it gives way to `twinfi stop`.
+    automatic: bool = False
+
+
+class StopRequested(TwinfiError):
+    """An automatic restart was refused because `twinfi stop` ran meanwhile."""
+
+
+def request_stop() -> None:
+    """Note that the user stopped the hotspot, so no watcher brings it back.
+
+    A watcher may be about to restart it (it saw the hotspot go down while
+    ``stop`` took it apart, or it waits for the WiFi). Cleared by the next
+    start that isn't automatic.
+    """
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.STOP_REQUEST, "", mode=0o644)
 
 
 def load_settings(opts: StartOptions) -> dict:
@@ -285,6 +302,11 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         _wait_for_wifi(opts)
         opts = replace(opts, wait_sta=0.0)
     with lock.command_lock("start"):
+        if opts.automatic:
+            if paths.STOP_REQUEST.exists():
+                raise StopRequested("The hotspot was stopped with twinfi stop; not restarting it.")
+        else:
+            fsutil.remove(paths.STOP_REQUEST)
         _reap_stale()
         config = load_settings(opts)
         generated = ensure_password(config)  # only ever the active profile's: the others have one
