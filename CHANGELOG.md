@@ -53,6 +53,8 @@ All notable changes to this project are documented here. The format follows
   taking the hotspot down, or while it waited for the WiFi before a
   restart, it started the hotspot again. A stop now holds off the
   watcher's restarts until the next start.
+- A failed first start of the service (no WiFi at boot) kept retrying
+  after `twinfi stop`; the retries now end there too.
 - Arch with `nftables.service`: the default `/etc/nftables.conf` drops
   forwarded and incoming traffic, so clients got no address or internet,
   and because twinfi used iptables (iptables-nft) it didn't say why. The

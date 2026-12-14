@@ -367,6 +367,8 @@ class BackendTests(unittest.TestCase):
             self.assertIn("pkexec", self.b.stop().message)
         with mock.patch.object(backend.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)):
             self.assertIn("timed out", self.b.stop().message)
+        with mock.patch.object(backend.subprocess, "run", side_effect=PermissionError(1, "Operation not permitted")):
+            self.assertEqual(self.b.stop().message, "Could not run twinfi: Operation not permitted")
 
     def test_secrets(self):
         payload = {"settings": {"ssid": "S"}, "password": "p4ssword"}

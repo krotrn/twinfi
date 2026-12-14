@@ -50,7 +50,8 @@ class ShareDialog:
         body.append(hint)
         if restart_needed:
             note = Gtk.Label(
-                label="This is the running network. Your saved changes apply when the hotspot restarts.", wrap=True
+                label="This is the running network. Your saved changes apply when you next start the hotspot.",
+                wrap=True,
             )
             note.add_css_class("warning")
             body.append(note)

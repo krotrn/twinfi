@@ -58,6 +58,6 @@ def cmd_qr(args) -> int:
     output.info(f"Network: {join['ssid']}{' (hidden)' if join['hidden'] else ''}")
     output.reveal_secret("Password", join["password"])
     if join["restart_needed"]:
-        output.warn("This is the running network; the saved settings differ until the hotspot restarts.")
+        output.warn("This is the running network; the saved settings apply when you next start the hotspot.")
     output.blank()
     return 0
