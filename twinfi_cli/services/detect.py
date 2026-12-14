@@ -6,7 +6,7 @@ Used by ``twinfi detect`` and ``twinfi recommend``; the commands only present it
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core import shell
 from ..core.errors import HardwareError
@@ -22,7 +22,7 @@ def target_interface(ifaces: List[WifiInterface]) -> WifiInterface:
     return connected or next((i for i in ifaces if i.state == "UP"), ifaces[0])
 
 
-def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: bool = False) -> dict:
+def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: bool = False) -> Dict[str, Any]:
     if cap.ap_sta:
         messages = ["Your card can run a hotspot while staying connected to WiFi."]
         if cap.same_channel_required:
@@ -101,9 +101,9 @@ class Report:
     target: WifiInterface
     cap: HardwareCapability
     methods: Dict[str, str]
-    verdict: dict
+    verdict: Dict[str, Any]
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Dict[str, Any]:
         """The ``detect --json`` document (a public interface, see docs/json-output.md)."""
         return {
             "interfaces": [interfaces.to_json(i) for i in self.ifaces],

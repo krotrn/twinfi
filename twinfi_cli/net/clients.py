@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..core import paths, shell
 from ..core.errors import SetupError, UsageError
@@ -23,7 +23,7 @@ class Client:
     limit_kbps: Optional[int] = None
     blocked: bool = False
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
@@ -144,7 +144,7 @@ def allocate_pref(limits: Dict[str, Dict[str, int]], mac: str) -> int:
     return pref
 
 
-def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int):
+def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int) -> List[List[str]]:
     police = ["action", "police", "rate", f"{kbps}kbit", "burst", "64k", "conform-exceed", "drop"]
     # ingress on the AP = client upload; egress = client download.
     return [

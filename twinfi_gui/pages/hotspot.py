@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, Dict, List
+
 from gi.repository import Adw, Gtk
 
 from ..compat import copy_to_clipboard, esc, switch_row
 from ..helpers import band_label, hero_text, uplink
 
+if TYPE_CHECKING:
+    from ..window import TwinfiWindow
+
 
 class HotspotPage:
-    def __init__(self, window):
+    def __init__(self, window: TwinfiWindow):
         self.window = window
         self._updating = False
-        self._profiles: list = []
+        self._profiles: List[str] = []
         self.widget = Adw.PreferencesPage()
 
         # ── hero ──────────────────────────────────────────────────────────────
@@ -64,7 +69,7 @@ class HotspotPage:
         self.why_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6)
         self.why.add(self.why_box)
         self.widget.add(self.why)
-        self._notes: list = []
+        self._notes: List[str] = []
 
         # ── options (while stopped) ───────────────────────────────────────────
         self.options = Adw.PreferencesGroup(title="Options")
@@ -82,7 +87,7 @@ class HotspotPage:
 
     # ── updates ───────────────────────────────────────────────────────────────
 
-    def update(self, data: dict, detect: dict) -> None:
+    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
         hotspot = data.get("hotspot")
         title, subtitle, icon = hero_text(data)
         self.icon.set_from_icon_name(icon)
@@ -118,7 +123,7 @@ class HotspotPage:
         has_options = self.profile_row.get_visible() or self.allow_row.get_visible()
         self.options.set_visible(bool(data) and not hotspot and has_options)
 
-    def _update_why(self, notes: list) -> None:
+    def _update_why(self, notes: List[str]) -> None:
         self.why.set_visible(bool(notes))
         if notes == self._notes:
             return
@@ -131,7 +136,7 @@ class HotspotPage:
             label = Gtk.Label(label=note, xalign=0, wrap=True, selectable=True)
             self.why_box.append(label)
 
-    def _update_note(self, data: dict, detect: dict) -> None:
+    def _update_note(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
         for cls in ("success", "warning", "dim-label"):
             self.note.remove_css_class(cls)
         text, cls = "", "dim-label"
@@ -149,7 +154,7 @@ class HotspotPage:
         self.note.add_css_class(cls)
         self.note.set_visible(bool(text))
 
-    def _update_profiles(self, config: dict) -> None:
+    def _update_profiles(self, config: Dict[str, Any]) -> None:
         names = config.get("profiles") or []
         active = config.get("active_profile")
         self._updating = True
@@ -174,7 +179,7 @@ class HotspotPage:
             allow = self.allow_switch.get_active()
             self.window.run_privileged(lambda: self.window.backend.start(allow_disconnect=allow))
 
-    def _on_profile_selected(self, *_):
+    def _on_profile_selected(self, *_: object) -> None:
         if self._updating:
             return
         index = self.profile_row.get_selected()

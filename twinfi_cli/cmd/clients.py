@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
-from typing import List
+from typing import Any, Dict, List, Optional
 
 from .. import state as state_store
 from ..config import validate
@@ -11,9 +12,10 @@ from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients
 from ..services import hotspot
+from ..state import HotspotState
 
 
-def print_clients(items: List[dict], active: bool) -> None:
+def print_clients(items: List[Dict[str, Any]], active: bool) -> None:
     output.head("twinfi — Connected clients")
     output.blank()
     if not active:
@@ -28,7 +30,7 @@ def print_clients(items: List[dict], active: bool) -> None:
     output.blank()
 
 
-def cmd_clients(args) -> int:
+def cmd_clients(args: argparse.Namespace) -> int:
     action = getattr(args, "action", None) or "list"
     if action == "list":
         data = hotspot.status()
@@ -82,7 +84,7 @@ def cmd_clients(args) -> int:
     return 0
 
 
-def _change_saved(action: str, client: str, kbps, running) -> int:
+def _change_saved(action: str, client: str, kbps: Optional[int], running: Optional[HotspotState]) -> int:
     """Unblock or (un)limit while the hotspot is off (or unblock while it can't block devices):
     only the profile's saved settings change (the running hotspot's profile, if one runs)."""
     profile = running.profile if running is not None else None

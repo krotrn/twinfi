@@ -462,6 +462,20 @@ def check_tray(app: Adw.Application) -> None:
     pump(0.2)
 
 
+def check_clipboard() -> None:
+    """The Copy buttons' helper puts the text on the clipboard."""
+    label = Gtk.Label()
+    compat.copy_to_clipboard(label, "Smoke Test network")
+    read: list = []
+    label.get_clipboard().read_text_async(
+        None, lambda clipboard, result: read.append(clipboard.read_text_finish(result))
+    )
+    deadline = time.monotonic() + 5
+    while not read and time.monotonic() < deadline:
+        pump(0.05)
+    assert read == ["Smoke Test network"], read
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import SECURITY
@@ -602,6 +616,8 @@ def run(app: Adw.Application, out: Path) -> None:
     check_tray_icons()
     print("QR code without Pillow", flush=True)
     check_qr_without_pillow()
+    print("clipboard", flush=True)
+    check_clipboard()
 
     missing = MissingTwinfiWindow(app, "/usr/bin/twinfi")
     missing.present()

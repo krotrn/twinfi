@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -23,7 +23,7 @@ TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 class Result:
     ok: bool
     message: str
-    data: dict = field(default_factory=dict)
+    data: Dict[str, Any] = field(default_factory=dict)
 
 
 def strip_ansi(text: str) -> str:
@@ -50,7 +50,7 @@ def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
     return None
 
 
-def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> subprocess.CompletedProcess:
+def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
         input=stdin,
@@ -70,17 +70,17 @@ class TwinfiBackend:
 
     # ── unprivileged ──────────────────────────────────────────────────────────
 
-    def _json(self, *args: str) -> dict:
+    def _json(self, *args: str) -> Dict[str, Any]:
         try:
             proc = _run([self.twinfi, *args], timeout=30)
             return json.loads(proc.stdout) if proc.returncode == 0 else {}
         except (OSError, subprocess.SubprocessError, ValueError):
             return {}
 
-    def status(self) -> dict:
+    def status(self) -> Dict[str, Any]:
         return self._json("status", "--json")
 
-    def detect(self) -> dict:
+    def detect(self) -> Dict[str, Any]:
         return self._json("detect", "--json")
 
     def text(self, *args: str) -> str:
@@ -169,7 +169,7 @@ class TwinfiBackend:
             self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
         )
 
-    def set_config(self, changes: dict, success: str = "Settings saved.") -> Result:
+    def set_config(self, changes: Dict[str, Any], success: str = "Settings saved.") -> Result:
         """Save some settings of the active profile, e.g. {"band": "a"}."""
         args = ["config"]
         for key, value in changes.items():

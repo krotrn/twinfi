@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from ..core import paths, shell
 
@@ -117,7 +117,7 @@ class UsbWifiDevice:
 
 
 def scan_usb_wifi() -> List[UsbWifiDevice]:
-    lsusb_names: dict = {}
+    lsusb_names: Dict[Tuple[str, str], str] = {}
     lsusb_out = shell.out(["lsusb"])
     for line in lsusb_out.splitlines():
         m = re.match(r"Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4}\s+(.*)", line, re.IGNORECASE)

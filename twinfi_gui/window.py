@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from .backend import Result
+from .backend import Result, TwinfiBackend
 from .compat import Spinner, adaptive_tabs, esc, toolbar
 from .helpers import HIDDEN_POLL_INTERVAL, POLL_INTERVAL
 from .pages.clients import ClientsPage
@@ -16,18 +17,21 @@ from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
 from .share import ShareDialog
 
+if TYPE_CHECKING:
+    from .app import AppTray
+
 
 class TwinfiWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, backend):
+    def __init__(self, app: Adw.Application, backend: TwinfiBackend):
         super().__init__(application=app, title="Hotspot", default_width=640, default_height=760)
         self.set_size_request(360, 480)
         self.backend = backend
-        self.data: dict = {}
-        self.detect: dict = {}
+        self.data: Dict[str, Any] = {}
+        self.detect: Dict[str, Any] = {}
         self.busy = False
         self._refreshing = False
         self._last_refresh = 0.0
-        self.tray = None  # set by the app when a system tray shows its icon
+        self.tray: Optional[AppTray] = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
 
         self.hotspot_page = HotspotPage(self)
@@ -70,21 +74,32 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     # ── background work ───────────────────────────────────────────────────────
 
-    def run_async(self, work, done=None, on_error=None) -> None:
+    def run_async(
+        self,
+        work: Callable[[], Any],
+        done: Optional[Callable[[Any], object]] = None,
+        on_error: Optional[Callable[[Exception], Any]] = None,
+    ) -> None:
         """Run ``work()`` in a thread, then ``done(result)`` on the main loop.
 
         If ``work`` raises, ``done`` still runs, with ``on_error(exc)`` (or None),
         so the window can't stay busy forever.
         """
 
-        def runner():
+        def runner() -> None:
             try:
                 result = work()
             except Exception as exc:
                 logging.getLogger(__name__).exception("Background task failed")
                 result = on_error(exc) if on_error is not None else None
             if done is not None:
-                GLib.idle_add(lambda: done(result) and False)
+                finish = done
+
+                def deliver() -> bool:
+                    finish(result)
+                    return False
+
+                GLib.idle_add(deliver)
 
         threading.Thread(target=runner, daemon=True).start()
 
@@ -94,14 +109,14 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.hotspot_page.toggle.set_sensitive(not busy)
         self.update_tray()
 
-    def run_privileged(self, work, on_success=None) -> None:
+    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:
         """Run a privileged backend call, show its outcome as a toast and refresh."""
         if self.busy:
             self.toast("Please wait for the current action to finish.")
             return
         self.set_busy(True)
 
-        def done(result):
+        def done(result: Result) -> None:
             self.set_busy(False)
             if result.message:
                 self.toast(result.message)
@@ -119,7 +134,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             self.refresh()
         return True
 
-    def _on_visible(self, *_) -> None:
+    def _on_visible(self, *_: object) -> None:
         if self.get_visible():
             self.refresh()
 
@@ -130,19 +145,19 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self._last_refresh = time.monotonic()
         self.run_async(self.backend.status, self._on_status)
 
-    def _on_status(self, data: dict) -> None:
+    def _on_status(self, data: Dict[str, Any]) -> None:
         self._refreshing = False
         self.data = data or {}
         for page in self.pages:
             page.update(self.data, self.detect)
         self.update_tray()
 
-    def _on_detect(self, detect: dict) -> None:
+    def _on_detect(self, detect: Dict[str, Any]) -> None:
         self.detect = detect or {}
         self.settings_page.update_hardware(self.detect)
         self.hotspot_page.update(self.data, self.detect)
 
-    def _on_close(self, *_):
+    def _on_close(self, *_: object) -> bool:
         if self.tray is not None and self.tray.available:
             # Keep running in the tray; Quit (menu, tray or Ctrl+Q) exits.
             self.set_visible(False)
@@ -159,7 +174,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         if self.tray is not None:
             self.tray.update(self.data, self.busy)
 
-    def toggle_visible(self, token=None) -> None:
+    def toggle_visible(self, token: Optional[str] = None) -> None:
         """Tray click: hide the window if it's in front, otherwise bring it up."""
         if self.get_visible() and self.is_active():
             self.set_visible(False)
@@ -175,7 +190,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
             # Hidden in the tray: a desktop notification instead of a toast.
             notification = Gio.Notification.new("Hotspot")
             notification.set_body(message)
-            self.get_application().send_notification("twinfi", notification)
+            app = self.get_application()
+            if app is not None:
+                app.send_notification("twinfi", notification)
             return
         toast = Adw.Toast.new(esc(message))
         toast.set_timeout(4)
@@ -190,7 +207,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             return
         self.set_busy(True)
 
-        def done(result):
+        def done(result: Result) -> None:
             self.set_busy(False)
             if not result.ok:
                 self.toast(result.message)

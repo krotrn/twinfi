@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field, fields
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .core import fsutil, paths
 
@@ -32,7 +32,7 @@ class HotspotState:
     subnet: Optional[str] = None
     gateway: Optional[str] = None
     supervisor: Optional[str] = None
-    firewall: Dict = field(default_factory=dict)
+    firewall: Dict[str, Any] = field(default_factory=dict)
     # p2p strategy: how wpa_supplicant was reached ("socket"/"dbus") and the
     # group's network (an id or a D-Bus object path), for stop
     p2p_backend: Optional[str] = None
@@ -53,11 +53,11 @@ class HotspotState:
     # The profile it started from (None: started by an older version).
     profile: Optional[str] = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict) -> HotspotState:
+    def from_dict(cls, data: Dict[str, Any]) -> HotspotState:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -92,7 +92,7 @@ def save_join(ssid: str, password: str, hidden: bool) -> None:
     fsutil.atomic_write(paths.JOIN_PATH, json.dumps(data, indent=2) + "\n", mode=0o600)
 
 
-def load_join() -> Optional[dict]:
+def load_join() -> Optional[Dict[str, Any]]:
     try:
         data = json.loads(paths.JOIN_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):

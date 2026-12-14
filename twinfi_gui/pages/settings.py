@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
+
 from gi.repository import Adw, Gtk
 
-from ..compat import EntryField, button_row, esc, switch_row
+from ..backend import Result
+from ..compat import EntryField, Toggle, button_row, esc, switch_row
 from ..helpers import (
     AUTOSTART_INITS,
     BANDS,
@@ -23,15 +26,18 @@ from ..helpers import (
     set_login_start,
 )
 
+if TYPE_CHECKING:
+    from ..window import TwinfiWindow
+
 
 class SettingsPage:
-    def __init__(self, window):
+    def __init__(self, window: TwinfiWindow):
         self.window = window
-        self._synced: dict = {}
-        self._ifaces: list = []
+        self._synced: Dict[str, Any] = {}
+        self._ifaces: List[str] = []
         self._updating = False
-        self._hw_rows: list = []
-        self._deletable: list = []
+        self._hw_rows: List[Adw.ActionRow] = []
+        self._deletable: List[str] = []
         self.widget = Adw.PreferencesPage()
 
         # ── network ───────────────────────────────────────────────────────────
@@ -52,7 +58,7 @@ class SettingsPage:
         self.channel = Adw.ComboRow(title="Channel", subtitle="Used when the hotspot has a channel of its own")
         self.channel_model = Gtk.StringList()
         self.channel.set_model(self.channel_model)
-        self._channels: list = []
+        self._channels: List[Tuple[str, str]] = []
         self._fill_channels()
         self.speed = Adw.ComboRow(title="Speed")
         self.speed.set_model(Gtk.StringList.new([label for _, label, _ in WIDTHS]))
@@ -63,7 +69,7 @@ class SettingsPage:
         self.security.connect("notify::selected", lambda *_: self._describe_security())
         self.method = Adw.ComboRow(title="Method")
         self.method.set_model(Gtk.StringList.new([label for _, label, _ in METHODS]))
-        self.method.connect("notify::selected", lambda *_: (self._describe_method(), self._describe_security()))
+        self.method.connect("notify::selected", self._on_method_selected)
         self._describe_method()
         self._describe_security()
         self.iface = Adw.ComboRow(title="Wi-Fi interface")
@@ -106,7 +112,7 @@ class SettingsPage:
         self.delete_btn.connect("clicked", lambda *_: self._on_delete_profile())
         self.delete_row.add_suffix(self.delete_btn)
         self.delete_row.connect("notify::selected", lambda *_: self._disarm_delete())
-        self._delete_armed = None  # the profile a second click deletes
+        self._delete_armed: Optional[str] = None  # the profile a second click deletes
         self.delete_row.set_visible(False)
         profiles.add(self.delete_row)
         self.widget.add(profiles)
@@ -179,18 +185,22 @@ class SettingsPage:
         selected = self.method.get_selected()
         self.security.set_subtitle(security_note(security, METHODS[selected][0] if selected < len(METHODS) else "auto"))
 
+    def _on_method_selected(self, *_: object) -> None:
+        self._describe_method()
+        self._describe_security()
+
     def _describe_method(self) -> None:
         index = self.method.get_selected()
         self.method.set_subtitle(METHODS[index][2] if index < len(METHODS) else "")
 
-    def _sync(self, key, current, value, setter) -> None:
+    def _sync(self, key: str, current: object, value: Any, setter: Callable[[Any], object]) -> None:
         """Only overwrite a field the user hasn't changed since the last sync."""
         last = self._synced.get(key)
         if last is None or current == last:
             setter(value)
             self._synced[key] = value
 
-    def update(self, data: dict, detect: dict) -> None:
+    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
         config = data.get("config") or {}
         if not config:
             return
@@ -232,7 +242,7 @@ class SettingsPage:
         finally:
             self._updating = False
 
-    def update_hardware(self, detect: dict) -> None:
+    def update_hardware(self, detect: Dict[str, Any]) -> None:
         for row in self._hw_rows:
             self.hardware.remove(row)
         self._hw_rows = []
@@ -279,7 +289,7 @@ class SettingsPage:
             self.window.toast(f"“{exc}” isn't a MAC address. Use the form aa:bb:cc:dd:ee:ff.")
             return
 
-        def work():
+        def work() -> Result:
             result = self.window.backend.save_config(
                 ssid, password, band, iface, hidden, method, channel, width, security, allowed
             )
@@ -318,19 +328,19 @@ class SettingsPage:
             lambda: self.window.backend.create_profile(name), on_success=lambda: self.new_profile.set_text("")
         )
 
-    def _on_autostart(self, switch, _pspec) -> None:
+    def _on_autostart(self, switch: Toggle, _pspec: object) -> None:
         if self._updating:
             return
         enabled = switch.get_active()
         self.window.run_privileged(lambda: self.window.backend.set_autostart(enabled))
 
-    def _on_login_start(self, switch, _pspec) -> None:
+    def _on_login_start(self, switch: Toggle, _pspec: object) -> None:
         try:
             set_login_start(switch.get_active())
         except OSError as exc:
             self.window.toast(f"Could not change the login setting: {exc.strerror or exc}")
 
-    def _on_tray_hide(self, switch, _pspec) -> None:
+    def _on_tray_hide(self, switch: Toggle, _pspec: object) -> None:
         hide = switch.get_active()
         try:
             save_gui_prefs({**load_gui_prefs(), "tray_hide_when_off": hide})
@@ -339,7 +349,7 @@ class SettingsPage:
         if self.window.tray is not None:
             self.window.tray.set_hide_when_off(hide)
 
-    def _run_text(self, args) -> None:
+    def _run_text(self, args: Sequence[str]) -> None:
         self.usb_label.set_label("Working…")
         self.window.run_async(
             lambda: self.window.backend.text(*args),

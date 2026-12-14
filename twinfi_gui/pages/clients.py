@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, List
 
 from gi.repository import Adw, Gtk
 
+from ..backend import Result, TwinfiBackend
 from ..compat import esc
 from ..helpers import client_subtitle, client_title, format_rate
+
+if TYPE_CHECKING:
+    from ..window import TwinfiWindow
 
 
 class ClientRow:
@@ -52,23 +56,23 @@ class ClientRow:
             box.append(w)
         self.popover.set_child(box)
 
-    def update(self, client: dict, can_block: bool) -> None:
+    def update(self, client: Dict[str, Any], can_block: bool) -> None:
         self.widget.set_title(esc(client_title(client)))
         self.widget.set_subtitle(esc(client_subtitle(client)))
         self.remove_btn.set_sensitive(bool(client.get("limit_kbps")))
         self.block.set_visible(can_block)
 
-    def _limit(self, backend):
+    def _limit(self, backend: TwinfiBackend) -> Result:
         return backend.limit(self.mac, int(self.rate.get_value() * 1000))
 
-    def _act(self, call) -> None:
+    def _act(self, call: Callable[[TwinfiBackend], Result]) -> None:
         self.popover.popdown()
         backend = self.page.window.backend
         self.page.window.run_privileged(lambda: call(backend))
 
 
 class ClientsPage:
-    def __init__(self, window):
+    def __init__(self, window: TwinfiWindow):
         self.window = window
         self.rows: Dict[str, ClientRow] = {}
         self.blocked_rows: Dict[str, Adw.ActionRow] = {}
@@ -93,7 +97,7 @@ class ClientsPage:
         self.page.add(self.limits)
         self.widget.add_named(self.page, "list")
 
-    def update(self, data: dict, detect: dict) -> None:
+    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
         hotspot = data.get("hotspot")
         clients = data.get("clients") or []
         # Blocks are saved in the profile: while the hotspot is off, show those, so they can be lifted.
@@ -132,7 +136,7 @@ class ClientsPage:
         self._sync_blocked(blocked)
         self._sync_limits(limits)
 
-    def _sync_rows(self, clients, can_block) -> None:
+    def _sync_rows(self, clients: List[Dict[str, Any]], can_block: bool) -> None:
         seen = set()
         for client in clients:
             mac = client["mac"]
@@ -147,7 +151,7 @@ class ClientsPage:
         self.group.set_visible(bool(self.rows))
         self.group.set_title(f"Connected devices ({len(self.rows)})")
 
-    def _sync_blocked(self, blocked) -> None:
+    def _sync_blocked(self, blocked: Collection[str]) -> None:
         for mac in list(self.blocked_rows):
             if mac not in blocked:
                 self.blocked.remove(self.blocked_rows.pop(mac))

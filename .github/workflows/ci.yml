@@ -33,8 +33,11 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install ruff and mypy
-        run: python -m pip install ruff mypy
+      - name: Install ruff, mypy and the GTK type stubs
+        # The stubs only: their dependency on PyGObject would build it from source.
+        run: |
+          python -m pip install ruff mypy
+          python -m pip install --no-deps --config-settings=config=Gtk4,Gdk4 pygobject-stubs==2.20.0
 
       - name: Ruff lint
         run: ruff check --output-format=github .

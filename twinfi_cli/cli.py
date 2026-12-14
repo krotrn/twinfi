@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from . import __version__
 from .core import output, shell
@@ -153,7 +153,7 @@ REQUIRED_TOOLS = {
 }
 
 
-def _handler(command: str):
+def _handler(command: str) -> Callable[[argparse.Namespace], int]:
     from .cmd import clients, completion, config, detect, hotspot, install, profile, qr, service, status, usb
 
     return {

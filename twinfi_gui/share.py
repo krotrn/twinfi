@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 from .compat import Dialog, copy_to_clipboard
 from .helpers import qr_pixels, wifi_share_string
 
 
-def qr_texture(payload: str):
+def qr_texture(payload: str) -> Optional[Gdk.Texture]:
     """A Gdk.Texture of the QR code, or None if the qrcode module is missing."""
     drawn = qr_pixels(payload)
     if drawn is None:

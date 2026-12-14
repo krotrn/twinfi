@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+from typing import Optional
 
 from ..core import output
 from ..core.errors import UsageError
@@ -12,7 +14,7 @@ from ..services import hotspot
 EXIT_INACTIVE = 3
 
 
-def cmd_status(args) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     deprecated = _forward_deprecated(args)
     if deprecated is not None:
         return deprecated
@@ -68,22 +70,22 @@ def cmd_status(args) -> int:
     return 0
 
 
-def _forward_deprecated(args):
+def _forward_deprecated(args: argparse.Namespace) -> Optional[int]:
     """Old ``status --disconnect/--limit-client/--use-profile`` flags still work, with a warning."""
-    from types import SimpleNamespace
-
     from .clients import cmd_clients
     from .profile import cmd_profile
 
     if getattr(args, "use_profile", None):
         output.warn("'status --use-profile' is deprecated; use 'twinfi profile use NAME'.")
-        return cmd_profile(SimpleNamespace(action="use", name=args.use_profile))
+        return cmd_profile(argparse.Namespace(action="use", name=args.use_profile))
     if getattr(args, "disconnect", None):
         output.warn("'status --disconnect' is deprecated; use 'twinfi clients disconnect CLIENT'.")
-        return cmd_clients(SimpleNamespace(action="disconnect", client=args.disconnect, block=False, json=False))
+        return cmd_clients(argparse.Namespace(action="disconnect", client=args.disconnect, block=False, json=False))
     if getattr(args, "limit_client", None) or getattr(args, "limit_kbps", None):
         output.warn("'status --limit-client' is deprecated; use 'twinfi clients limit CLIENT KBPS'.")
         if not args.limit_client or args.limit_kbps is None:
             raise UsageError("--limit-client and --limit-kbps must be used together.")
-        return cmd_clients(SimpleNamespace(action="limit", client=args.limit_client, kbps=args.limit_kbps, json=False))
+        return cmd_clients(
+            argparse.Namespace(action="limit", client=args.limit_client, kbps=args.limit_kbps, json=False)
+        )
     return None

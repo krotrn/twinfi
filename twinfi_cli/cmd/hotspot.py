@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from ..core import fsutil, output, paths
 from ..core.output import C
@@ -12,7 +13,7 @@ from ..services import guard, hotspot, watch
 from .service import twinfi_binary
 
 
-def _options(args) -> hotspot.StartOptions:
+def _options(args: argparse.Namespace) -> hotspot.StartOptions:
     return hotspot.StartOptions(
         method=getattr(args, "method", None) or None,  # None: the profile's setting
         allow_disconnect=bool(getattr(args, "allow_disconnect", False)),
@@ -21,7 +22,7 @@ def _options(args) -> hotspot.StartOptions:
     )
 
 
-def _apply_overrides(args) -> None:
+def _apply_overrides(args: argparse.Namespace) -> None:
     """``start --ssid/--password-stdin``: save to the active profile first (one pkexec prompt for the GUI)."""
     from .config import apply_settings, read_password_stdin
 
@@ -35,7 +36,7 @@ def _apply_overrides(args) -> None:
         apply_settings(settings, quiet=True)
 
 
-def _resume_marker() -> Optional[dict]:
+def _resume_marker() -> Optional[Dict[str, Any]]:
     """The options `stop --for-resume` saved, or None if there is nothing to resume. Removes the marker."""
     try:
         text = paths.RESUME_MARKER.read_text(encoding="utf-8")
@@ -52,7 +53,7 @@ def _resume_marker() -> Optional[dict]:
     return saved if isinstance(saved, dict) else {}
 
 
-def cmd_start(args) -> int:
+def cmd_start(args: argparse.Namespace) -> int:
     hotspot.require_root("Starting the hotspot")
     opts = _options(args)
     if getattr(args, "resume", False):
@@ -101,7 +102,7 @@ def cmd_start(args) -> int:
     return 0
 
 
-def cmd_stop(args) -> int:
+def cmd_stop(args: argparse.Namespace) -> int:
     hotspot.require_root("Stopping the hotspot")
     output.head("twinfi — Stopping hotspot")
     before = hotspot.current()
@@ -118,7 +119,7 @@ def cmd_stop(args) -> int:
     return 0
 
 
-def cmd_run(args) -> int:
+def cmd_run(args: argparse.Namespace) -> int:
     hotspot.require_root("Running the hotspot service")
     watcher = watch.Watcher(_options(args))
     watcher.install_signal_handlers()

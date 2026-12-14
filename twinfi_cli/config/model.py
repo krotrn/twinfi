@@ -64,7 +64,7 @@ INSECURE_PASSWORDS = frozenset({"changeme123"})
 _LEGACY_RUNTIME_KEYS = ("ap_interface", "base_interface", "active_con_name", "start_method")
 
 
-def _normalize_profile(values: dict) -> dict:
+def _normalize_profile(values: Dict[str, Any]) -> Dict[str, Any]:
     profile = {}
     for key in PROFILE_KEYS:
         val = values.get(key, DEFAULT_PROFILE[key])
@@ -82,7 +82,7 @@ def _normalize_profile(values: dict) -> dict:
     return profile
 
 
-def _coerce(key: str, val):
+def _coerce(key: str, val: Any) -> Any:
     """Hand-edited files may hold strings for these; fall back to the default if invalid."""
     try:
         if key == "hidden":
@@ -100,7 +100,7 @@ def _coerce(key: str, val):
         return DEFAULT_PROFILE[key]
 
 
-def normalize(raw: Optional[dict]) -> dict:
+def normalize(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Return a complete, canonical config from whatever was on disk."""
     raw = raw if isinstance(raw, dict) else {}
     profiles_in = raw.get("profiles") if isinstance(raw.get("profiles"), dict) else None
@@ -124,43 +124,44 @@ def normalize(raw: Optional[dict]) -> dict:
     return config
 
 
-def had_legacy_runtime_keys(raw: dict) -> bool:
+def had_legacy_runtime_keys(raw: Dict[str, Any]) -> bool:
     return any(raw.get(k) is not None for k in _LEGACY_RUNTIME_KEYS)
 
 
-def profile_names(config: dict) -> List[str]:
+def profile_names(config: Dict[str, Any]) -> List[str]:
     return sorted(config["profiles"])
 
 
-def active_name(config: dict) -> str:
-    return config["active_profile"]
+def active_name(config: Dict[str, Any]) -> str:
+    name: str = config["active_profile"]
+    return name
 
 
-def active_profile(config: dict) -> dict:
+def active_profile(config: Dict[str, Any]) -> Dict[str, Any]:
     return dict(config["profiles"][config["active_profile"]])
 
 
-def _resync(config: dict) -> dict:
+def _resync(config: Dict[str, Any]) -> Dict[str, Any]:
     synced = normalize(config)
     config.clear()
     config.update(synced)
     return config
 
 
-def use_profile(config: dict, name: str) -> None:
+def use_profile(config: Dict[str, Any], name: str) -> None:
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}", hints=["List profiles with: twinfi profile list"])
     config["active_profile"] = name
     _resync(config)
 
 
-def set_field(config: dict, key: str, value: Optional[str]) -> None:
+def set_field(config: Dict[str, Any], key: str, value: Optional[str]) -> None:
     """Validate and set ``key`` on the active profile."""
     config["profiles"][config["active_profile"]][key] = validate.profile_value(key, value)
     _resync(config)
 
 
-def create_profile(config: dict, name: str, from_profile: Optional[str] = None) -> None:
+def create_profile(config: Dict[str, Any], name: str, from_profile: Optional[str] = None) -> None:
     name = validate.profile_name(name)
     if name in config["profiles"]:
         raise UsageError(f"Profile already exists: {name}")
@@ -171,12 +172,13 @@ def create_profile(config: dict, name: str, from_profile: Optional[str] = None) 
     _resync(config)
 
 
-def _profile_named(config: dict, name: Optional[str]) -> dict:
+def _profile_named(config: Dict[str, Any], name: Optional[str]) -> Dict[str, Any]:
     """Profile ``name`` if it exists, else the active one."""
-    return config["profiles"][name if name in config["profiles"] else config["active_profile"]]
+    profile: Dict[str, Any] = config["profiles"][name if name in config["profiles"] else config["active_profile"]]
+    return profile
 
 
-def set_blocked(config: dict, mac: str, blocked: bool, profile_name: Optional[str] = None) -> bool:
+def set_blocked(config: Dict[str, Any], mac: str, blocked: bool, profile_name: Optional[str] = None) -> bool:
     """Add ``mac`` to (or remove it from) a profile's blocklist; True if that changed it.
 
     The profile is ``profile_name`` if it exists, else the active one.
@@ -192,7 +194,7 @@ def set_blocked(config: dict, mac: str, blocked: bool, profile_name: Optional[st
     return True
 
 
-def set_limit(config: dict, mac: str, kbps: Optional[int], profile_name: Optional[str] = None) -> bool:
+def set_limit(config: Dict[str, Any], mac: str, kbps: Optional[int], profile_name: Optional[str] = None) -> bool:
     """Save (or with None, remove) a speed limit in a profile; True if that changed it.
 
     The profile is ``profile_name`` if it exists, else the active one.
@@ -213,7 +215,7 @@ def set_limit(config: dict, mac: str, kbps: Optional[int], profile_name: Optiona
     return True
 
 
-def delete_profile(config: dict, name: str, running: Optional[str] = None) -> None:
+def delete_profile(config: Dict[str, Any], name: str, running: Optional[str] = None) -> None:
     """Delete profile ``name``; ``running`` is the running hotspot's profile, which must stay."""
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}")
