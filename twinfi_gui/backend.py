@@ -112,6 +112,12 @@ class TwinfiBackend:
                 return Result(False, reason)
         return Result(False, first_error(proc.stderr or proc.stdout))
 
+    def _changed(self, result: Result) -> Result:
+        """Say so when the change waits for a restart (the CLI tells, knowing what changed)."""
+        if result.ok and "Restart the hotspot to apply" in result.data.get("stdout", ""):
+            result.message = f"{result.message} Restart the hotspot to use them."
+        return result
+
     def start(self, allow_disconnect: bool = False) -> Result:
         args = ["start"] + (["--allow-disconnect"] if allow_disconnect else [])
         return self.privileged(*args, success="Hotspot started.", timeout=180)  # it may try several methods
@@ -159,14 +165,16 @@ class TwinfiBackend:
             args += ["--set", f"allowed_macs={','.join(allowed_macs)}"]
         if password:
             args.append("--password-stdin")
-        return self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
+        return self._changed(
+            self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
+        )
 
     def set_config(self, changes: dict, success: str = "Settings saved.") -> Result:
         """Save some settings of the active profile, e.g. {"band": "a"}."""
         args = ["config"]
         for key, value in changes.items():
             args += ["--set", f"{key}={value}"]
-        return self.privileged(*args, success=success)
+        return self._changed(self.privileged(*args, success=success))
 
     def generate_password(self) -> Result:
         return self.privileged(
@@ -177,7 +185,10 @@ class TwinfiBackend:
         return self.privileged("profile", "delete", name, success=f"Deleted profile “{name}”.")
 
     def use_profile(self, name: str) -> Result:
-        return self.privileged("profile", "use", name, success=f"Using profile “{name}”.")
+        result = self.privileged("profile", "use", name, success=f"Using profile “{name}”.")
+        if result.ok and "Restart the hotspot to apply" in result.data.get("stdout", ""):
+            result.message = f"Using profile “{name}” from the next start."
+        return result
 
     def create_profile(self, name: str) -> Result:
         return self.privileged("profile", "create", name, success=f"Created profile “{name}”.")

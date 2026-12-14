@@ -231,6 +231,17 @@ class UninstallTests(unittest.TestCase):
         self.assertFalse(paths.LOG_PATH.exists())
         self.assertIn("removed completely", out)
 
+    def test_holds_off_the_service_watcher_before_stopping(self):
+        self.installed("deb")
+        order = mock.Mock()
+        with (
+            mock.patch("twinfi_cli.cmd.install.hotspot.request_stop", order.request_stop),
+            mock.patch("twinfi_cli.cmd.install.hotspot.stop", order.stop, create=False),
+        ):
+            order.stop.return_value = None
+            self.assertEqual(run_cli("uninstall", "-y", "--keep-config")[0], 0)
+        self.assertEqual([c[0] for c in order.mock_calls[:2]], ["request_stop", "stop"])
+
     def test_keep_config(self):
         self.installed("deb")
         code, out, _ = run_cli("uninstall", "-y", "--keep-config")
