@@ -44,9 +44,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The code is type-checked with mypy in strict mode, the desktop app's GTK
-  code included (against the pygobject-stubs type stubs, which `make dev`
-  installs).
+- The code is type-checked with mypy in strict mode, with no `Any` written
+  anywhere: the CLI, the desktop app's GTK code (against the pygobject-stubs
+  type stubs, which `make dev` installs), the tests and the scripts. The
+  `--json` documents are typed in `twinfi_cli/schema.py`, which the CLI
+  builds them from and the app reads them as, and the tests check every
+  command's `--json` output against its type.
+- A state file (`/run/twinfi/state.json`) with a value of the wrong type is
+  treated as unreadable, like a corrupt one, instead of being used.
 
 ### Fixed
 

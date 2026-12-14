@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, List
+from typing import Callable, Collection, Dict, List, Optional
 
 from gi.repository import Adw, Gtk
+
+from twinfi_cli.schema import ClientJson, Detect, Status
 
 from ..backend import Result, TwinfiBackend
 from ..compat import esc
 from ..helpers import client_subtitle, client_title, format_rate
-
-if TYPE_CHECKING:
-    from ..window import TwinfiWindow
+from ..protocols import Window
 
 
 class ClientRow:
@@ -56,7 +56,7 @@ class ClientRow:
             box.append(w)
         self.popover.set_child(box)
 
-    def update(self, client: Dict[str, Any], can_block: bool) -> None:
+    def update(self, client: ClientJson, can_block: bool) -> None:
         self.widget.set_title(esc(client_title(client)))
         self.widget.set_subtitle(esc(client_subtitle(client)))
         self.remove_btn.set_sensitive(bool(client.get("limit_kbps")))
@@ -72,7 +72,7 @@ class ClientRow:
 
 
 class ClientsPage:
-    def __init__(self, window: TwinfiWindow):
+    def __init__(self, window: Window):
         self.window = window
         self.rows: Dict[str, ClientRow] = {}
         self.blocked_rows: Dict[str, Adw.ActionRow] = {}
@@ -97,15 +97,16 @@ class ClientsPage:
         self.page.add(self.limits)
         self.widget.add_named(self.page, "list")
 
-    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
-        hotspot = data.get("hotspot")
-        clients = data.get("clients") or []
+    def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
+        hotspot = data.get("hotspot") if data else None
+        clients = (data.get("clients") if data else None) or []
+        config = data.get("config") if data else None
         # Blocks are saved in the profile: while the hotspot is off, show those, so they can be lifted.
-        source = hotspot.get("blocked") if hotspot else (data.get("config") or {}).get("blocked_macs")
+        source = hotspot.get("blocked") if hotspot else config.get("blocked_macs") if config else None
         blocked = source or []
         # Saved speed limits; those of connected devices show in their rows.
         connected = {c["mac"] for c in clients}
-        saved = (data.get("config") or {}).get("client_limits") or {}
+        saved = (config.get("client_limits") if config else None) or {}
         limits = {mac: kbps for mac, kbps in saved.items() if mac not in connected}
         if not hotspot and not blocked and not limits:
             self.empty.set_title("Hotspot is off")
@@ -136,7 +137,7 @@ class ClientsPage:
         self._sync_blocked(blocked)
         self._sync_limits(limits)
 
-    def _sync_rows(self, clients: List[Dict[str, Any]], can_block: bool) -> None:
+    def _sync_rows(self, clients: List[ClientJson], can_block: bool) -> None:
         seen = set()
         for client in clients:
             mac = client["mac"]

@@ -18,12 +18,14 @@ and exercises every view but skips the PNGs.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -31,7 +33,7 @@ sys.path.insert(0, str(ROOT))
 DISPLAY = os.environ.get("BROADWAY_DISPLAY", f":{40 + os.getpid() % 50}")
 
 
-def start_display():
+def start_display() -> subprocess.Popen[bytes]:
     """Start a headless display server and point GDK at it."""
     broadwayd = shutil.which("gtk4-broadwayd") or shutil.which("broadwayd")
     if broadwayd:
@@ -51,7 +53,7 @@ def start_display():
 
 
 DISPLAY_SERVER = start_display()
-SCREENSHOTS = {"enabled": True}
+SCREENSHOTS: Dict[str, bool] = {"enabled": True}
 
 import gi  # noqa: E402
 
@@ -59,6 +61,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from tests import documents  # noqa: E402
+from twinfi_cli.schema import ClientJson, Detect, HotspotJson, Status, StatusConfig  # noqa: E402
 from twinfi_gui import compat  # noqa: E402
 
 # PyGObject < 3.44 can't return GskRenderNode from Gtk.Snapshot.to_node()
@@ -67,118 +71,114 @@ if gi.version_info < (3, 44, 0):
     print(f"note: PyGObject {gi.__version__} is too old for screenshots; building views only")
     SCREENSHOTS["enabled"] = False
 from twinfi_gui.app import AppTray  # noqa: E402
-from twinfi_gui.backend import Result  # noqa: E402
+from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, tray_icons_installed  # noqa: E402
 from twinfi_gui.tray import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
-HOTSPOT = {
-    "method": "hostapd",
-    "base_interface": "wlo1",
-    "ap_interface": "wlo1_ap",
-    "ssid": "Café <Laptop> & co",
-    "channel": 6,
-    "band": "bg",
-    "subnet": "192.168.42.0/24",
-    "gateway": "192.168.42.1",
-    "blocked": ["de:ad:be:ef:00:01"],
-    "notes": [
-        "Method hostapd: the best one for this card and setup.",
-        "Your band setting is 5 GHz, but the hotspot is on 2.4 GHz because it shares your WiFi's channel. ",
-        "To always use your band, set method to p2p (Wi-Fi Direct; shares the radio's speed).",
-        "Channel 6 (2.4 GHz): the same as your WiFi's (this card uses one channel for both).",
-    ],
-}
-CLIENTS = [
-    {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "limit_kbps": 8000, "blocked": False},
-    {"mac": "11:22:33:44:55:66", "ip": "", "hostname": "", "limit_kbps": None, "blocked": False},
-]
-BASE = {
-    "stale": False,
-    "interfaces": [{"name": "wlo1", "mac": "x", "type": "managed", "state": "UP", "connected_ssid": "Home"}],
-    "autostart": {"init": "systemd", "enabled": False, "running": False},
-    "config": {
-        "active_profile": "default",
-        "profiles": ["default", "travel"],
-        "ssid": HOTSPOT["ssid"],
-        "band": "a",
-        "channel": "157",
-        "method": "p2p",
-        "security": "wpa2",
-        "interface": None,
-        "allowed_macs": ["aa:bb:cc:dd:ee:ff"],
+SSID = "Café <Laptop> & co"
+
+
+def smoke_hotspot(blocked: Sequence[str] = ("de:ad:be:ef:00:01",)) -> HotspotJson:
+    return documents.hotspot(
+        ssid=SSID,
+        subnet="192.168.42.0/24",
+        gateway="192.168.42.1",
+        blocked=blocked,
+        notes=[
+            "Method hostapd: the best one for this card and setup.",
+            "Your band setting is 5 GHz, but the hotspot is on 2.4 GHz because it shares your WiFi's channel. ",
+            "To always use your band, set method to p2p (Wi-Fi Direct; shares the radio's speed).",
+            "Channel 6 (2.4 GHz): the same as your WiFi's (this card uses one channel for both).",
+        ],
+    )
+
+
+def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
+    return documents.status_config(
+        profiles=["default", "travel"],
+        ssid=SSID,
+        band="a",
+        channel="157",
+        method="p2p",
+        security="wpa2",
+        allowed_macs=["aa:bb:cc:dd:ee:ff"],
+        blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
-        "client_limits": {"aa:bb:cc:dd:ee:ff": 8000, "12:34:56:78:9a:bc": 2000},
-    },
-}
-DETECT_OK = {
-    "capability": {
-        "interface": "wlo1",
-        "supports_ap": True,
-        "ap_sta": True,
-        "same_channel_required": True,
-        "driver": "iwlwifi",
-        "chipset": "Intel Wi-Fi 6 AX201",
-    },
-    "methods": {"hostapd": "ready", "nmcli": "ready"},
-    "verdict": {"mode": "ap+sta"},
-}
-DETECT_SINGLE = {
-    "capability": {"interface": "wlo1", "supports_ap": True, "ap_sta": False, "driver": "rtl88x2bu"},
-    "methods": {"hostapd": "needs hostapd, dnsmasq", "nmcli": "ready"},
-    "verdict": {"mode": "single"},
-}
+        client_limits={"aa:bb:cc:dd:ee:ff": 8000, "12:34:56:78:9a:bc": 2000},
+    )
 
-SCENARIOS = {
-    "on": ({**BASE, "active": True, "hotspot": HOTSPOT, "clients": CLIENTS}, DETECT_OK),
-    "on-empty": ({**BASE, "active": True, "hotspot": {**HOTSPOT, "blocked": []}, "clients": []}, DETECT_OK),
-    "off": ({**BASE, "active": False, "hotspot": None, "clients": []}, DETECT_OK),
+
+def smoke_status(
+    hotspot: Optional[HotspotJson],
+    clients: Sequence[ClientJson] = (),
+    config: Optional[StatusConfig] = None,
+    stale: bool = False,
+) -> Status:
+    return documents.status(
+        hotspot=hotspot,
+        clients=clients,
+        interfaces=[documents.interface("wlo1", "Home")],
+        autostart=documents.autostart("systemd", enabled=False, running=False),
+        config=config or smoke_config(),
+        stale=stale,
+    )
+
+
+CLIENTS = [
+    documents.client("aa:bb:cc:dd:ee:ff", ip="192.168.42.17", hostname="pixel-8", limit_kbps=8000),
+    documents.client("11:22:33:44:55:66"),
+]
+DETECT_OK = documents.detect(
+    documents.capability(driver="iwlwifi", chipset="Intel Wi-Fi 6 AX201", ap_frequencies=[2412, 2437, 5180, 5745])
+)
+DETECT_SINGLE = documents.detect(
+    documents.capability(ap_sta=False, driver="rtl88x2bu", chipset=""),
+    methods={"hostapd": "needs hostapd, dnsmasq", "nmcli": "ready"},
+)
+
+SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
+    "on": (smoke_status(smoke_hotspot(), CLIENTS), DETECT_OK),
+    "on-empty": (smoke_status(smoke_hotspot(blocked=())), DETECT_OK),
+    "off": (smoke_status(None), DETECT_OK),
     # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
-    "off-blocked": (
-        {
-            **BASE,
-            "active": False,
-            "hotspot": None,
-            "clients": [],
-            "config": {**BASE["config"], "blocked_macs": ["de:ad:be:ef:00:01"]},
-        },
-        DETECT_OK,
-    ),
-    "off-single-radio": ({**BASE, "active": False, "hotspot": None, "clients": [], "stale": True}, DETECT_SINGLE),
-    "unavailable": ({}, {}),
+    "off-blocked": (smoke_status(None, config=smoke_config(blocked_macs=["de:ad:be:ef:00:01"])), DETECT_OK),
+    "off-single-radio": (smoke_status(None, stale=True), DETECT_SINGLE),
+    "unavailable": (None, None),
 }
 
 
-class FakeBackend:
-    twinfi = "/usr/bin/twinfi"
+class FakeBackend(TwinfiBackend):
+    """Answers with fixed documents; privileged commands are recorded instead of run."""
 
-    def __init__(self, status, detect):
+    def __init__(self, status: Optional[Status], detect: Optional[Detect]) -> None:
+        super().__init__("/usr/bin/twinfi")
         self._status, self._detect = status, detect
-        self.calls = []
-        self.call_args: dict = {}
+        self.commands: List[Tuple[str, ...]] = []
 
-    def available(self):
+    def available(self) -> bool:
         return True
 
-    def status(self):
+    def status(self) -> Optional[Status]:
         return self._status
 
-    def detect(self):
+    def detect(self) -> Optional[Detect]:
         return self._detect
 
-    def text(self, *args):
+    def text(self, *args: str) -> str:
         return "No USB WiFi adapters detected."
 
-    def secrets(self):
-        return Result(True, "", {"settings": {"ssid": HOTSPOT["ssid"]}, "password": "kd7Ws3qPzT9mXbR2"})
+    def privileged(
+        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+    ) -> Result:
+        self.commands.append(args)
+        if args[:3] == ("config", "--json", "--show-password"):
+            return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
+        return Result(True, success)
 
-    def __getattr__(self, name):
-        def call(*args, **kwargs):
-            self.calls.append(name)
-            self.call_args[name] = args
-            return Result(True, f"{name} done")
-
-        return call
+    def ran(self, *prefix: str) -> Optional[Tuple[str, ...]]:
+        """The last twinfi command run that starts with ``prefix``."""
+        return next((c for c in reversed(self.commands) if c[: len(prefix)] == prefix), None)
 
 
 def pump(seconds: float) -> None:
@@ -216,13 +216,15 @@ def screenshot(widget: Gtk.Widget, path: Path) -> None:
             SCREENSHOTS["enabled"] = False
             pump(0.3)
             return
-        if node is not None:
-            widget.get_native().get_renderer().render_texture(node, None).save_to_png(str(path))
+        native = widget.get_native()
+        renderer = native.get_renderer() if native else None
+        if node is not None and renderer is not None:
+            renderer.render_texture(node, None).save_to_png(str(path))
             return
     raise RuntimeError(f"nothing rendered for {path.name}")
 
 
-def capture_dialog(main, path: Path) -> None:
+def capture_dialog(main: Adw.ApplicationWindow, path: Path) -> None:
     """Screenshot and close the dialog the main window just opened.
 
     libadwaita >= 1.5 shows Adw.Dialog inside its parent window; older versions
@@ -239,7 +241,8 @@ def capture_dialog(main, path: Path) -> None:
     assert others, f"no dialog opened for {path.name}"
     screenshot(others[0], path)
     for window in others:
-        window.close()
+        if isinstance(window, Gtk.Window):
+            window.close()
 
 
 WATCHER_XML = """<node><interface name="org.kde.StatusNotifierWatcher">
@@ -247,12 +250,20 @@ WATCHER_XML = """<node><interface name="org.kde.StatusNotifierWatcher">
 </interface></node>"""
 
 
-def fake_tray_watcher(bus: Gio.DBusConnection) -> list:
+def fake_tray_watcher(bus: Gio.DBusConnection) -> List[str]:
     """Stand in for a panel's tray: own the watcher name and record registrations."""
-    items = []
+    items: List[str] = []
 
-    def call(_bus, _sender, _path, _iface, _method, params, invocation):
-        items.append(params.unpack()[0])
+    def call(
+        _bus: Gio.DBusConnection,
+        _sender: str,
+        _path: str,
+        _iface: str,
+        _method: str,
+        params: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
+        items.append(str(params.unpack()[0]))
         invocation.return_value(None)
 
     iface = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML).interfaces[0]
@@ -261,7 +272,7 @@ def fake_tray_watcher(bus: Gio.DBusConnection) -> list:
     return items
 
 
-def visible_share(texture, rgb) -> float:
+def visible_share(texture: Gdk.Texture, rgb: Tuple[int, int, int]) -> float:
     """Share of a texture's opaque pixels close to ``rgb`` (0 when nothing is drawn)."""
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
@@ -269,7 +280,10 @@ def visible_share(texture, rgb) -> float:
     loader = GdkPixbuf.PixbufLoader.new_with_type("png")
     loader.write(texture.save_to_png_bytes().get_data())
     loader.close()
-    pixbuf = loader.get_pixbuf().add_alpha(False, 0, 0, 0)
+    loaded = loader.get_pixbuf()
+    assert loaded is not None, "the texture isn't a PNG"
+    pixbuf = loaded.add_alpha(False, 0, 0, 0)
+    assert pixbuf is not None
     pixels, stride = pixbuf.get_pixels(), pixbuf.get_rowstride()
     seen = close = 0
     for y in range(pixbuf.get_height()):
@@ -295,7 +309,9 @@ def check_tray_icons() -> None:
         paintable = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path(str(path)), 64, 1)
         snapshot = Gtk.Snapshot.new()
         paintable.snapshot_symbolic(snapshot, 64, 64, [red])
-        texture = host.get_renderer().render_texture(snapshot.to_node(), None)
+        renderer, node = host.get_renderer(), snapshot.to_node()
+        assert renderer is not None and node is not None, name
+        texture = renderer.render_texture(node, None)
         share = visible_share(texture, (255, 0, 0))
         assert share > 0.95, f"{name}: only {share:.0%} of the icon took the panel colour"
     host.close()
@@ -313,7 +329,8 @@ def check_qr_without_pillow() -> None:
     payload = "WIFI:T:WPA;S:Smoke Test;P:kd7Ws3qPzT9mXbR2;;"
     blocked = ("PIL", "PIL.Image", "qrcode.image.pil")
     saved = {name: sys.modules.get(name) for name in blocked}
-    sys.modules.update(dict.fromkeys(blocked))  # None: any import of them fails
+    for name in blocked:
+        sys.modules[name] = None  # type: ignore[assignment]  # None: any import of it fails
     try:
         texture = share.qr_texture(payload)
     finally:
@@ -338,12 +355,29 @@ def check_qr_without_pillow() -> None:
     loader.write(texture.save_to_png_bytes().get_data())
     loader.close()
     pixbuf = loader.get_pixbuf()
+    assert pixbuf is not None, "the QR texture isn't a PNG"
     pixels, stride, step = pixbuf.get_pixels(), pixbuf.get_rowstride(), pixbuf.get_n_channels()
     for y, row in enumerate(matrix):
         for x, dark in enumerate(row):
             cx, cy = x * scale + scale // 2, y * scale + scale // 2
             red = pixels[cy * stride + cx * step]
             assert (red < 64) == dark, f"module ({x}, {y}) drawn {'light' if dark else 'dark'}"
+
+
+class MenuEntry(NamedTuple):
+    """One entry of a dbusmenu layout: (id, properties, children)."""
+
+    id: int
+    props: Dict[str, object]
+    children: List[MenuEntry]
+
+
+def menu_entry(value: object) -> MenuEntry:
+    """A dbusmenu ``(ia{sv}av)`` layout as unpacked by GLib."""
+    assert isinstance(value, tuple) and len(value) == 3, value
+    item_id, props, children = value
+    assert isinstance(item_id, int) and isinstance(props, dict) and isinstance(children, list), value
+    return MenuEntry(item_id, {str(k): v for k, v in props.items()}, [menu_entry(c) for c in children])
 
 
 def check_tray(app: Adw.Application) -> None:
@@ -357,10 +391,10 @@ def check_tray(app: Adw.Application) -> None:
     class AppStub:
         quit_called = False
 
-        def on_tray_change(self, available):
+        def on_tray_change(self, available: bool) -> None:
             pass
 
-        def quit(self):
+        def quit(self) -> None:
             AppStub.quit_called = True
 
     tray = AppTray(AppStub(), win)
@@ -371,19 +405,23 @@ def check_tray(app: Adw.Application) -> None:
     assert tray.available and registered == [tray.icon.name], registered
     assert win.data, "no status after 10 s"
 
-    def call(path, iface, method, args):
+    def call(path: str, iface: str, method: str, args: GLib.Variant) -> Tuple[object, ...]:
         """Call the tray like a panel would; async, as the tray answers on this main loop."""
-        reply = []
-        bus.call(
-            tray.icon.name, path, iface, method, args, None, 0, 2000, None, lambda b, r: reply.append(b.call_finish(r))
-        )
+        reply: List[GLib.Variant] = []
+
+        def finish(conn: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+            reply.append(conn.call_finish(result))
+
+        bus.call(tray.icon.name, path, iface, method, args, None, Gio.DBusCallFlags.NONE, 2000, None, finish)
         for _ in range(100):
             pump(0.02)
             if reply:
-                return reply[0].unpack()
+                values = reply[0].unpack()
+                assert isinstance(values, tuple), values
+                return values
         raise RuntimeError(f"no reply to {method}")
 
-    def click(item_id):
+    def click(item_id: int) -> None:
         call(
             "/MenuBar",
             "com.canonical.dbusmenu",
@@ -392,11 +430,10 @@ def check_tray(app: Adw.Application) -> None:
         )
         pump(0.5)
 
-    _root, _props, children = call(
-        "/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, []))
-    )[1]
+    layout = call("/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))[1]
+    children = menu_entry(layout).children
 
-    def item_prop(name):
+    def item_prop(name: str) -> object:
         args = GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", name))
         return call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", args)[0]
 
@@ -405,25 +442,39 @@ def check_tray(app: Adw.Application) -> None:
     tray.set_hide_when_off(False)  # whatever this user's saved setting is
     named = tray_icons_installed()
 
-    def shown(name):
+    def shown(name: str) -> str:
         return name if named else ""
 
     assert item_prop("IconName") == shown(f"{APP_ID}-symbolic"), item_prop("IconName")
     assert item_prop("IconThemePath") == "", item_prop("IconThemePath")
     assert item_prop("IconPixmap"), "no pixmaps"
     assert item_prop("Status") == "Active"
-    statuses = []
+    statuses: List[str] = []
+
+    def new_status(
+        _conn: Gio.DBusConnection,
+        _sender: Optional[str],
+        _path: str,
+        _iface: str,
+        _signal: str,
+        params: GLib.Variant,
+    ) -> None:
+        statuses.append(str(params.unpack()[0]))
+
     bus.signal_subscribe(
         tray.icon.name,
         "org.kde.StatusNotifierItem",
         "NewStatus",
         "/StatusNotifierItem",
         None,
-        0,
-        lambda *a: statuses.append(a[-1].unpack()[0]),
+        Gio.DBusSignalFlags.NONE,
+        new_status,
     )
     saved = win.data
-    win.data = {**saved, "hotspot": None}
+    assert saved is not None
+    off = saved.copy()
+    off["hotspot"] = None
+    win.data = off
     tray.set_hide_when_off(True)
     pump(0.2)
     assert item_prop("Status") == "Passive" and statuses == ["Passive"], statuses
@@ -435,17 +486,17 @@ def check_tray(app: Adw.Application) -> None:
     pump(0.2)
     assert item_prop("Status") == "Active" and statuses == ["Passive", "Active"], statuses
 
-    labels = {props.get("label"): item_id for item_id, props, _ in children if "label" in props}
+    labels = {str(e.props["label"]): e.id for e in children if "label" in e.props}
     assert "Stop Hotspot" in labels and "Quit" in labels, labels
-    submenus = {props.get("label"): sub for _, props, sub in children if sub}
-    profiles = {props["label"]: props.get("toggle-state") for _, props, _ in submenus["Profile"]}
+    submenus = {str(e.props.get("label")): e.children for e in children if e.children}
+    profiles = {str(e.props["label"]): e.props.get("toggle-state") for e in submenus["Profile"]}
     assert profiles == {"default": 1, "travel": 0}, profiles
-    bands = {props["label"]: props.get("toggle-state") for _, props, _ in submenus["Band"]}
+    bands = {str(e.props["label"]): e.props.get("toggle-state") for e in submenus["Band"]}
     assert bands == {"Automatic": 0, "2.4 GHz": 0, "5 GHz": 1}, bands
     click(labels["Settings…"])
     assert win.stack.get_visible_child_name() == "settings"
     click(labels["Stop Hotspot"])
-    assert "stop" in backend.calls, backend.calls
+    assert backend.ran("stop"), backend.commands
 
     win.close()  # with a tray: hide, don't quit
     pump(0.2)
@@ -466,10 +517,12 @@ def check_clipboard() -> None:
     """The Copy buttons' helper puts the text on the clipboard."""
     label = Gtk.Label()
     compat.copy_to_clipboard(label, "Smoke Test network")
-    read: list = []
-    label.get_clipboard().read_text_async(
-        None, lambda clipboard, result: read.append(clipboard.read_text_finish(result))
-    )
+    read: List[Optional[str]] = []
+
+    def finish(clipboard: Gdk.Clipboard, result: Gio.AsyncResult) -> None:
+        read.append(clipboard.read_text_finish(result))
+
+    label.get_clipboard().read_text_async(None, finish)
     deadline = time.monotonic() + 5
     while not read and time.monotonic() < deadline:
         pump(0.05)
@@ -493,32 +546,36 @@ def check_settings(app: Adw.Application) -> None:
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
     page._on_save()
     pump(0.3)
-    assert "save_config" not in backend.calls, "saved a list with a bad MAC address"
+    assert not backend.ran("config", "--set"), "saved a list with a bad MAC address"
     page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
     page.security.set_selected(0)
     page._on_save()
     pump(0.5)
-    args = backend.call_args["save_config"]
-    assert args[-2:] == ("auto", ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]), args
+    saved = backend.ran("config", "--set")
+    assert saved and "security=auto" in saved, saved
+    assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()
     pump(0.5)
-    assert "generate_password" in backend.calls, backend.calls
+    assert backend.ran("config", "--generate-password"), backend.commands
     # Wi-Fi Direct can't offer WPA3: the Security row says so.
     page.security.set_selected(0)
     page.method.set_selected(3)
-    assert "WPA2 only" in page.security.get_subtitle(), page.security.get_subtitle()
+    assert "WPA2 only" in (page.security.get_subtitle() or ""), page.security.get_subtitle()
     page.delete_btn.emit("clicked")
     pump(0.5)
-    assert "delete_profile" not in backend.calls, "deleted a profile without confirmation"
+    assert not backend.ran("profile", "delete"), "deleted a profile without confirmation"
     assert page.delete_btn.get_label() == "Confirm Delete", page.delete_btn.get_label()
     page.delete_btn.emit("clicked")
     pump(0.5)
-    assert backend.call_args.get("delete_profile") == ("travel",), backend.call_args
+    assert backend.ran("profile", "delete", "travel"), backend.commands
     assert page.delete_btn.get_label() == "Delete"
 
     # A background task that crashes must not leave the window busy.
-    win.run_privileged(lambda: 1 / 0)
+    def crash() -> Result:
+        raise ZeroDivisionError
+
+    win.run_privileged(crash)
     pump(0.5)
     assert not win.busy, "a crashed task left the window busy"
     win.close()
@@ -530,7 +587,9 @@ def run(app: Adw.Application, out: Path) -> None:
     compat.ensure_font_dpi()  # same startup steps as twinfi_gui.app
     # Headless displays have no frame clock driving animations, so dialogs would
     # stay at their first (transparent) frame. Real sessions are unaffected.
-    Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+    settings = Gtk.Settings.get_default()
+    assert settings is not None, "no display"
+    settings.set_property("gtk-enable-animations", False)
     for name, (status, detect) in SCENARIOS.items():
         print(f"scenario {name}", flush=True)
         backend = FakeBackend(status, detect)
@@ -541,26 +600,26 @@ def run(app: Adw.Application, out: Path) -> None:
             print(f"  page {page}", flush=True)
             win.show_page(page)
             screenshot(win, out / f"{name}-{page}.png")
-        blocked_macs = (status.get("config") or {}).get("blocked_macs")
-        if blocked_macs and not status.get("hotspot"):
+        blocked_macs = status["config"]["blocked_macs"] if status else None
+        if status and blocked_macs and not status["hotspot"]:
             print("  unblock while off", flush=True)
             assert set(win.clients_page.blocked_rows) == set(blocked_macs), win.clients_page.blocked_rows
             assert win.clients_page.widget.get_visible_child_name() == "list"
             win.show_page("clients")
             win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
             pump(0.5)
-            assert "unblock" in backend.calls, backend.calls
-            assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"]), "saved limits"
+            assert backend.ran("clients", "unblock"), backend.commands
+            assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"] or {}), "saved limits"
             win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
             pump(0.5)
-            assert backend.call_args.get("unlimit") == ("12:34:56:78:9a:bc",), backend.call_args
-        if status.get("hotspot"):
+            assert backend.ran("clients", "unlimit", "12:34:56:78:9a:bc"), backend.commands
+        if status and status["hotspot"]:
             win.show_page("hotspot")
             print("  share dialog", flush=True)
             win.share()
             capture_dialog(win, out / f"{name}-share.png")
             # A connected device's limit is in its row, not again under Speed limits.
-            connected = {c["mac"] for c in status.get("clients") or []}
+            connected = {c["mac"] for c in status["clients"]}
             assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
             assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
             if win.clients_page.rows:
@@ -572,12 +631,12 @@ def run(app: Adw.Application, out: Path) -> None:
                 pump(0.3)
                 row.apply_btn.emit("clicked")
                 pump(0.5)
-                assert "limit" in backend.calls, backend.calls
+                assert backend.ran("clients", "limit"), backend.commands
         print("  toggle", flush=True)
         win.hotspot_page.toggle.emit("clicked")
         pump(0.5)
         if status:
-            assert {"stop", "start"} & set(backend.calls), backend.calls
+            assert backend.ran("stop") or backend.ran("start"), backend.commands
         else:
             assert win.hotspot_page.toggle.get_label() == "Try Again"
         win.close()
@@ -629,9 +688,9 @@ def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "gui-screenshots")
     out.mkdir(parents=True, exist_ok=True)
     app = Adw.Application(application_id="com.github.twinfi.Smoke")
-    failure = []
+    failure: List[Exception] = []
 
-    def activate(app):
+    def activate(app: Adw.Application) -> None:
         app.hold()
         try:
             run(app, out)

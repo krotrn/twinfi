@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import List, Optional
 
 from gi.repository import Adw, Gtk
 
+from twinfi_cli.schema import Detect, Status, StatusConfig
+
 from ..compat import copy_to_clipboard, esc, switch_row
 from ..helpers import band_label, hero_text, uplink
-
-if TYPE_CHECKING:
-    from ..window import TwinfiWindow
+from ..protocols import Window
 
 
 class HotspotPage:
-    def __init__(self, window: TwinfiWindow):
+    def __init__(self, window: Window):
         self.window = window
         self._updating = False
         self._profiles: List[str] = []
@@ -87,8 +87,9 @@ class HotspotPage:
 
     # ── updates ───────────────────────────────────────────────────────────────
 
-    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
-        hotspot = data.get("hotspot")
+    def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
+        hotspot = data.get("hotspot") if data else None
+        clients = (data.get("clients") if data else None) or []
         title, subtitle, icon = hero_text(data)
         self.icon.set_from_icon_name(icon)
         (self.icon.remove_css_class if hotspot else self.icon.add_css_class)("dim-label")
@@ -106,19 +107,19 @@ class HotspotPage:
         self.toggle.set_sensitive(not self.window.busy)
 
         self._update_note(data, detect)
-        self._update_why((hotspot or {}).get("notes") or [])
+        self._update_why((hotspot.get("notes") if hotspot else None) or [])
         self.details.set_visible(bool(hotspot))
         self.options.set_visible(bool(data) and not hotspot)
         if hotspot:
             self.ssid_row.set_subtitle(esc(hotspot["ssid"]))
             self.channel_row.set_subtitle(f"{band_label(hotspot['band'])}, channel {hotspot['channel']}")
-            self.clients_row.set_subtitle(str(len(data.get("clients") or [])))
+            self.clients_row.set_subtitle(str(len(clients)))
             self.iface_row.set_subtitle(esc(f"{hotspot['ap_interface']} ({hotspot['method']})"))
             self.addr_row.set_visible(bool(hotspot.get("subnet")))
             self.addr_row.set_subtitle(esc(hotspot.get("subnet") or ""))
-        self._update_profiles(data.get("config") or {})
+        self._update_profiles(data.get("config") if data else None)
 
-        cap = (detect or {}).get("capability") or {}
+        cap = detect.get("capability") if detect else None
         self.allow_row.set_visible(not cap or not cap.get("ap_sta"))
         has_options = self.profile_row.get_visible() or self.allow_row.get_visible()
         self.options.set_visible(bool(data) and not hotspot and has_options)
@@ -136,27 +137,29 @@ class HotspotPage:
             label = Gtk.Label(label=note, xalign=0, wrap=True, selectable=True)
             self.why_box.append(label)
 
-    def _update_note(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
+    def _update_note(self, data: Optional[Status], detect: Optional[Detect]) -> None:
         for cls in ("success", "warning", "dim-label"):
             self.note.remove_css_class(cls)
         text, cls = "", "dim-label"
-        if data.get("hotspot"):
+        hotspot = data.get("hotspot") if data else None
+        verdict = detect.get("verdict") if detect else None
+        if data and hotspot:
             ssid = uplink(data)
             if ssid:
                 text, cls = f"Still connected to {ssid}", "success"
-            elif data["hotspot"]["method"] == "nmcli-single":
+            elif hotspot.get("method") == "nmcli-single":
                 text, cls = "Wi-Fi is disconnected while the hotspot runs", "warning"
-        elif data.get("stale"):
+        elif data and data.get("stale"):
             text, cls = "The last hotspot stopped unexpectedly. Starting again cleans it up.", "warning"
-        elif (detect or {}).get("verdict", {}).get("mode") == "single":
+        elif verdict and verdict.get("mode") == "single":
             text, cls = "This Wi-Fi card can't host and stay connected at the same time.", "warning"
         self.note.set_label(text)
         self.note.add_css_class(cls)
         self.note.set_visible(bool(text))
 
-    def _update_profiles(self, config: Dict[str, Any]) -> None:
-        names = config.get("profiles") or []
-        active = config.get("active_profile")
+    def _update_profiles(self, config: Optional[StatusConfig]) -> None:
+        names = (config.get("profiles") if config else None) or []
+        active = config.get("active_profile") if config else None
         self._updating = True
         try:
             if names != self._profiles:
@@ -171,9 +174,10 @@ class HotspotPage:
     # ── actions ───────────────────────────────────────────────────────────────
 
     def toggle_hotspot(self) -> None:
-        if not self.window.data:
+        data = self.window.data
+        if not data:
             self.window.refresh()
-        elif self.window.data.get("hotspot"):
+        elif data.get("hotspot"):
             self.window.run_privileged(self.window.backend.stop)
         else:
             allow = self.allow_switch.get_active()
@@ -185,11 +189,12 @@ class HotspotPage:
         index = self.profile_row.get_selected()
         if 0 <= index < len(self._profiles):
             name = self._profiles[index]
-            if name != (self.window.data.get("config") or {}).get("active_profile"):
+            config = self.window.data.get("config") if self.window.data else None
+            if not config or name != config.get("active_profile"):
                 self.window.run_privileged(lambda: self.window.backend.use_profile(name))
 
     def _copy_ssid(self) -> None:
-        hotspot = self.window.data.get("hotspot") or {}
-        if hotspot.get("ssid"):
+        hotspot = self.window.data.get("hotspot") if self.window.data else None
+        if hotspot and hotspot.get("ssid"):
             copy_to_clipboard(self.widget, hotspot["ssid"])
             self.window.toast("Network name copied.")

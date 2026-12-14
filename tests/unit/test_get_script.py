@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import List
 
 GET = Path(__file__).resolve().parents[2] / "get.sh"
 if not GET.exists():
@@ -15,7 +16,7 @@ if not GET.exists():
 
 @unittest.skipUnless(shutil.which("sh"), "needs a POSIX shell")
 class GetScriptTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         # The expected commands are a regular user's (with sudo), so run as one even under root.
         bin_dir = tempfile.TemporaryDirectory()
         self.addCleanup(bin_dir.cleanup)
@@ -24,7 +25,7 @@ class GetScriptTests(unittest.TestCase):
         fake_id.chmod(0o755)
         self.path = f"{bin_dir.name}{os.pathsep}{os.environ.get('PATH', '')}"
 
-    def dry_run(self, os_release, *args, display=False):
+    def dry_run(self, os_release: str, *args: str, display: bool = False) -> List[str]:
         with tempfile.NamedTemporaryFile("w", suffix="os-release") as f:
             f.write(os_release)
             f.flush()
@@ -39,37 +40,37 @@ class GetScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
 
-    def test_arch_uses_the_pacman_repository(self):
+    def test_arch_uses_the_pacman_repository(self) -> None:
         commands = self.dry_run("ID=endeavouros\nID_LIKE=arch\n")
         self.assertEqual(commands[-1], "sudo pacman -Sy --needed --noconfirm twinfi hostapd dnsmasq")
 
-    def test_ubuntu_derivatives_use_the_ppa(self):
+    def test_ubuntu_derivatives_use_the_ppa(self) -> None:
         commands = self.dry_run('ID=linuxmint\nID_LIKE="ubuntu debian"\n')
         self.assertIn("sudo add-apt-repository -y ppa:krotrn/apsta", commands)
         self.assertEqual(commands[-1], "sudo apt-get install -y twinfi")
 
-    def test_debian_uses_the_release_deb(self):
+    def test_debian_uses_the_release_deb(self) -> None:
         commands = self.dry_run("ID=debian\n")
         self.assertIn("download and verify twinfi_VERSION-1_all.deb", commands)
 
-    def test_other_distributions_install_from_source_with_their_dependencies(self):
+    def test_other_distributions_install_from_source_with_their_dependencies(self) -> None:
         commands = self.dry_run('ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n')
         self.assertEqual(commands[0], "sudo zypper --non-interactive install python3 NetworkManager iw iproute2")
         self.assertEqual(commands[-1], "sudo bash twinfi-VERSION/install.sh")
 
-    def test_source_flag_skips_packages(self):
+    def test_source_flag_skips_packages(self) -> None:
         commands = self.dry_run("ID=arch\n", "--source")
         self.assertEqual(commands[0], "sudo pacman -Sy --needed --noconfirm python networkmanager iw iproute2")
         self.assertNotIn("twinfi", commands[0].split())
         self.assertEqual(commands[-1], "sudo bash twinfi-VERSION/install.sh")
 
-    def test_desktop_libraries_follow_the_session(self):
+    def test_desktop_libraries_follow_the_session(self) -> None:
         self.assertNotIn("gtk4", " ".join(self.dry_run("ID=arch\n")))
         self.assertIn("gtk4", " ".join(self.dry_run("ID=arch\n", display=True)))
         self.assertNotIn("gtk4", " ".join(self.dry_run("ID=arch\n", "--cli-only", display=True)))
         self.assertIn("gtk4", " ".join(self.dry_run("ID=arch\n", "--gui")))
 
-    def test_unknown_option_fails(self):
+    def test_unknown_option_fails(self) -> None:
         result = subprocess.run(["sh", str(GET), "--bogus"], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertIn("Unknown option", result.stderr)

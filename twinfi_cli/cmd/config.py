@@ -6,12 +6,13 @@ import argparse
 import getpass
 import json
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from ..config import model, store
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..core.output import C
+from ..schema import Config, ConfigJson
 from ..services import hotspot
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
@@ -39,17 +40,17 @@ def parse_assignment(text: str) -> Tuple[str, str]:
     return key, value
 
 
-def display(key: str, value: Any) -> Optional[str]:
+def display(key: str, value: object) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
     if key == "hidden":
         return "yes" if value else "no"
-    if key in model.MAC_LIST_KEYS:
-        return ", ".join(value) if value else None
-    if key == "client_limits":
-        return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) if value else None
+    if isinstance(value, list):  # allowed_macs, blocked_macs
+        return ", ".join(value) or None
+    if isinstance(value, dict):  # client_limits
+        return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
-    return value or None
+    return str(value) if value else None
 
 
 def unset_text(key: str) -> str:
@@ -59,7 +60,7 @@ def unset_text(key: str) -> str:
     )
 
 
-def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> Dict[str, Any]:
+def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> Config:
     """Validate everything first, then save once, under the lock."""
     with lock.command_lock("config"):
         config = store.load()
@@ -95,7 +96,7 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> D
     return config
 
 
-def show_profile(name: str, values: Dict[str, Any], reveal: bool) -> None:
+def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
     output.info(f"Profile: {C.BOLD}{name}{C.RESET}")
     for key in model.PROFILE_KEYS:
         value = values.get(key)
@@ -103,7 +104,7 @@ def show_profile(name: str, values: Dict[str, Any], reveal: bool) -> None:
             if value is None:
                 shown = f"{C.DIM}(not set or not readable — use sudo){C.RESET}"
             else:
-                shown = value if reveal else f"{C.DIM}(hidden — --show-password){C.RESET}"
+                shown = str(value) if reveal else f"{C.DIM}(hidden — --show-password){C.RESET}"
         elif display(key, value):
             shown = f"{C.YELLOW}{display(key, value)}{C.RESET}"
         else:
@@ -121,8 +122,9 @@ def cmd_config(args: argparse.Namespace) -> int:
         settings[key] = value
     if args.password_stdin:
         settings["password"] = read_password_stdin()
-    if args.generate_password:
-        settings["password"] = store.generate_password()
+    generated = store.generate_password() if args.generate_password else None
+    if generated is not None:
+        settings["password"] = generated
 
     if settings:
         hotspot.require_root("Changing the configuration")
@@ -136,8 +138,8 @@ def cmd_config(args: argparse.Namespace) -> int:
             for key in model.PROFILE_KEYS
             if key not in LIVE_KEYS
         )
-        if args.generate_password:
-            output.reveal_secret("New password", config["password"])
+        if generated is not None:
+            output.reveal_secret("New password", generated)
         if needs_restart and hotspot.current():
             output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
         output.blank()
@@ -147,10 +149,23 @@ def cmd_config(args: argparse.Namespace) -> int:
         hotspot.require_root("Showing the password")
     config = store.load()
     if getattr(args, "json", False):
-        data: Dict[str, object] = {
+        profile = model.active_profile(config)
+        data: ConfigJson = {
             "active_profile": model.active_name(config),
             "profiles": model.profile_names(config),
-            "settings": {k: v for k, v in model.active_profile(config).items() if k != "password"},
+            "settings": {
+                "ssid": profile["ssid"],
+                "band": profile["band"],
+                "channel": profile["channel"],
+                "width": profile["width"],
+                "security": profile["security"],
+                "method": profile["method"],
+                "interface": profile["interface"],
+                "hidden": profile["hidden"],
+                "allowed_macs": profile["allowed_macs"],
+                "blocked_macs": profile["blocked_macs"],
+                "client_limits": profile["client_limits"],
+            },
         }
         if args.show_password:
             data["password"] = config["password"]

@@ -1,17 +1,19 @@
 import unittest
+from typing import Dict
 
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.net import clients
 from twinfi_cli.net.clients import Client
+from twinfi_cli.schema import LimitRecord
 from twinfi_cli.state import HotspotState
 
 PHONE = "aa:bb:cc:dd:ee:ff"
 LAPTOP = "11:22:33:44:55:66"
 
 
-def st(method="hostapd"):
+def st(method: str = "hostapd") -> HotspotState:
     return HotspotState(
         method=method,
         base_interface="wlo1",
@@ -31,42 +33,42 @@ class ResolveTests(unittest.TestCase):
         Client("77:88:99:aa:bb:cd", "10.0.0.23", "dup"),
     ]
 
-    def test_mac_ip_hostname_precedence(self):
+    def test_mac_ip_hostname_precedence(self) -> None:
         self.assertEqual(clients.resolve(self.clients_, PHONE.upper()).mac, PHONE)
         self.assertEqual(clients.resolve(self.clients_, "10.0.0.20").mac, PHONE)  # IP beats spoofed hostname
         self.assertEqual(clients.resolve(self.clients_, "phone").mac, PHONE)
 
-    def test_ambiguous_hostname(self):
+    def test_ambiguous_hostname(self) -> None:
         with self.assertRaises(UsageError):
             clients.resolve(self.clients_, "dup")
 
-    def test_unknown_and_empty(self):
+    def test_unknown_and_empty(self) -> None:
         with self.assertRaises(UsageError):
             clients.resolve(self.clients_, "tablet")
         with self.assertRaises(UsageError):
             clients.resolve(self.clients_, " ")
 
-    def test_disconnected_mac_still_resolves(self):
+    def test_disconnected_mac_still_resolves(self) -> None:
         self.assertEqual(clients.resolve([], "de:ad:be:ef:00:01").mac, "de:ad:be:ef:00:01")
 
 
 class ParsingTests(unittest.TestCase):
-    def test_station_dump(self):
+    def test_station_dump(self) -> None:
         text = f"Station {PHONE.upper()} (on wlo1_ap)\n\tinactive time: 10 ms\nStation {LAPTOP} (on wlo1_ap)\n"
         self.assertEqual(clients.parse_station_dump(text), [PHONE, LAPTOP])
 
-    def test_neigh(self):
+    def test_neigh(self) -> None:
         text = f"10.0.0.5 lladdr {PHONE.upper()} REACHABLE\n10.0.0.6 FAILED\n"
         self.assertEqual(clients.parse_neigh(text), {PHONE: "10.0.0.5"})
 
 
 class ListTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
         paths.RUN_DIR.mkdir()
         paths.DNSMASQ_LEASES.write_text(f"1 {PHONE} 10.0.0.20 phone *\n1 {LAPTOP} 10.0.0.21 gone *\n")
 
-    def test_only_associated_stations_listed(self):
+    def test_only_associated_stations_listed(self) -> None:
         FakeShell().on("hostapd_cli", stdout=f"{PHONE}\nflags=[AUTH]\n").install(self)
         state = st()
         state.client_limits = {PHONE: {"pref": 49152, "kbps": 500}}
@@ -78,7 +80,7 @@ class ListTests(unittest.TestCase):
             {"mac": PHONE, "ip": "10.0.0.20", "hostname": "phone", "limit_kbps": 500, "blocked": True},
         )
 
-    def test_falls_back_to_iw_and_neigh(self):
+    def test_falls_back_to_iw_and_neigh(self) -> None:
         sh = FakeShell().install(self)
         sh.on("hostapd_cli", rc=1)
         sh.on("iw", "dev", "wlo1_ap", "station", "dump", stdout="Station de:ad:be:ef:00:01 (on wlo1_ap)\n")
@@ -86,23 +88,23 @@ class ListTests(unittest.TestCase):
         result = clients.list_clients(st())
         self.assertEqual((result[0].mac, result[0].ip), ("de:ad:be:ef:00:01", "10.0.0.99"))
 
-    def test_missing_leases_file(self):
+    def test_missing_leases_file(self) -> None:
         paths.DNSMASQ_LEASES.unlink()
         FakeShell().on("iw", "dev", "wlo1_ap", "station", "dump", stdout=f"Station {PHONE}\n").install(self)
         self.assertEqual(clients.list_clients(st("nmcli"))[0].ip, "")
 
 
 class ActionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_disconnect_hostapd(self):
+    def test_disconnect_hostapd(self) -> None:
         sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
         clients.disconnect(st(), PHONE, block=False)
         self.assertTrue(any("deauthenticate" in c for c in sh.calls))
         self.assertFalse(sh.called("iw"))
 
-    def test_block_records_and_unblock(self):
+    def test_block_records_and_unblock(self) -> None:
         FakeShell().on("hostapd_cli", stdout="OK").install(self)
         state = st()
         clients.disconnect(state, PHONE, block=True)
@@ -113,7 +115,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(state.blocked, [])
         self.assertEqual(paths.HOSTAPD_DENY.read_text(), "")
 
-    def test_block_with_allowlist_leaves_and_rejoins_the_accept_list(self):
+    def test_block_with_allowlist_leaves_and_rejoins_the_accept_list(self) -> None:
         sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
         state = st()
         state.allowed_macs = [PHONE]
@@ -126,32 +128,32 @@ class ActionTests(unittest.TestCase):
         clients.unblock(state, PHONE)  # not allowlisted: must not be added to the accept list
         self.assertFalse(any("ADD_MAC" in c and "accept_acl" in c for c in sh.calls))
 
-    def test_block_failure(self):
+    def test_block_failure(self) -> None:
         FakeShell().on("hostapd_cli", stdout="FAIL").install(self)
         with self.assertRaises(SetupError):
             clients.disconnect(st(), PHONE, block=True)
 
-    def test_disconnect_falls_back_to_iw(self):
+    def test_disconnect_falls_back_to_iw(self) -> None:
         sh = FakeShell().on("hostapd_cli", stdout="FAIL").install(self)
         clients.disconnect(st(), PHONE, block=False)
         self.assertTrue(sh.called("iw", "dev", "wlo1_ap", "station", "del", PHONE))
 
-    def test_block_needs_hostapd(self):
+    def test_block_needs_hostapd(self) -> None:
         FakeShell().install(self)
         with self.assertRaises(UsageError):
             clients.disconnect(st("nmcli"), PHONE, block=True)
         with self.assertRaises(UsageError):
             clients.unblock(st("nmcli"), PHONE)
 
-    def test_allocate_pref_is_unique(self):
-        limits = {}
+    def test_allocate_pref_is_unique(self) -> None:
+        limits: Dict[str, LimitRecord] = {}
         for i in range(20):
             mac = f"aa:bb:cc:dd:ee:{i:02x}"
             limits[mac] = {"pref": clients.allocate_pref(limits, mac), "kbps": 1}
         self.assertEqual(len({v["pref"] for v in limits.values()}), 20)
         self.assertEqual(clients.allocate_pref(limits, "aa:bb:cc:dd:ee:00"), clients.PREF_BASE)
 
-    def test_set_and_clear_limit(self):
+    def test_set_and_clear_limit(self) -> None:
         sh = FakeShell().on("tc", "qdisc", rc=2, stderr="RTNETLINK answers: File exists").install(self)
         state = st()
         clients.set_limit(state, PHONE, 800)
@@ -163,7 +165,7 @@ class ActionTests(unittest.TestCase):
         self.assertTrue(clients.clear_limit(state, PHONE))
         self.assertFalse(clients.clear_limit(state, PHONE))
 
-    def test_stop_removes_the_limits(self):
+    def test_stop_removes_the_limits(self) -> None:
         sh = FakeShell().install(self)
         state = st("nmcli-single")
         state.ap_interface = state.base_interface
@@ -174,14 +176,14 @@ class ActionTests(unittest.TestCase):
         # On the WiFi interface itself, the clsact qdisc twinfi added goes too.
         self.assertTrue(sh.called("tc", "qdisc", "del", "dev", "wlo1", "clsact"))
 
-    def test_limit_errors(self):
+    def test_limit_errors(self) -> None:
         FakeShell().on("tc", "qdisc", rc=2, stderr="no clsact").install(self)
         with self.assertRaises(UsageError):
             clients.set_limit(st(), PHONE, 0)
         with self.assertRaises(SetupError):
             clients.set_limit(st(), PHONE, 10)
 
-    def test_limit_filter_failure_cleans_up(self):
+    def test_limit_filter_failure_cleans_up(self) -> None:
         sh = FakeShell().on("tc", "filter", "add", rc=2, stderr="unknown filter flower").install(self)
         state = st()
         with self.assertRaises(SetupError):

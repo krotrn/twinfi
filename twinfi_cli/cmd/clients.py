@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from .. import state as state_store
 from ..config import validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients
+from ..schema import ClientJson
 from ..services import hotspot
 from ..state import HotspotState
 
 
-def print_clients(items: List[Dict[str, Any]], active: bool) -> None:
+def print_clients(items: List[ClientJson], active: bool) -> None:
     output.head("twinfi — Connected clients")
     output.blank()
     if not active:

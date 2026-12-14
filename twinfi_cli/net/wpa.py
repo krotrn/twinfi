@@ -39,7 +39,7 @@ import os
 import socket
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Protocol, Tuple
 
 from ..core import fsutil, output, paths
 from ..core.errors import SetupError
@@ -233,7 +233,7 @@ P2P_INTERFACE = "fi.w1.wpa_supplicant1.Interface.P2PDevice"
 
 # A D-Bus call, before it's turned into a message: (object path, interface,
 # method, signature, body). Built by pure functions so tests don't need a bus.
-Call = Tuple[str, str, str, str, Tuple[Any, ...]]
+Call = Tuple[str, str, str, str, Tuple[object, ...]]
 
 
 def get_interface_call(ifname: str) -> Call:
@@ -295,10 +295,19 @@ def jeepney_installed() -> bool:
     return True
 
 
-def _connect() -> Any:  # a jeepney connection (jeepney has no type information)
+class _Connection(Protocol):
+    """What twinfi uses of a jeepney connection (jeepney has no type information)."""
+
+    def send_and_get_reply(self, message: object, timeout: Optional[float] = None) -> object: ...
+
+    def close(self) -> None: ...
+
+
+def _connect() -> _Connection:
     from jeepney.io.blocking import open_dbus_connection
 
-    return open_dbus_connection(bus="SYSTEM")
+    connection: _Connection = open_dbus_connection(bus="SYSTEM")
+    return connection
 
 
 def dbus_available() -> bool:
@@ -324,7 +333,7 @@ class DBus(Supplicant):
     kind = "dbus"
     takes_radio_mode = False  # GroupAdd has no width or Wi-Fi 6 options
 
-    def call(self, call: Call, what: str) -> Tuple[Any, ...]:
+    def call(self, call: Call, what: str) -> Tuple[object, ...]:
         from jeepney import DBusAddress, new_method_call
         from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
@@ -370,18 +379,29 @@ class DBus(Supplicant):
         return True
 
     def persistent_groups(self, ssid: str) -> List[str]:
-        # Properties.Get returns a variant: (signature, value).
         try:
-            groups = self.call(persistent_groups_call(self._iface_path(self.base)), "the persistent groups")[0][1]
-            found = []
-            for path in groups:
-                props = self.call(group_properties_call(path), "a persistent group")[0][1]
-                value = props.get("ssid", ("s", ""))[1]
+            groups = _variant_value(
+                self.call(persistent_groups_call(self._iface_path(self.base)), "the persistent groups")
+            )
+            found: List[str] = []
+            for path in groups if isinstance(groups, list) else []:
+                props = _variant_value(self.call(group_properties_call(str(path)), "a persistent group"))
+                value = _unvariant(props.get("ssid")) if isinstance(props, dict) else None
                 if isinstance(value, str) and ssid_matches(value, ssid):
-                    found.append(path)
+                    found.append(str(path))
             return found
-        except (SetupError, IndexError, TypeError, AttributeError):
+        except SetupError:
             return []
+
+
+def _unvariant(variant: object) -> object:
+    """The value of a D-Bus variant as jeepney gives it, (signature, value); None if it isn't one."""
+    return variant[1] if isinstance(variant, tuple) and len(variant) == 2 else None
+
+
+def _variant_value(reply: Tuple[object, ...]) -> object:
+    """The value a Properties.Get reply carries (a variant)."""
+    return _unvariant(reply[0]) if reply else None
 
 
 # ── choosing a backend ────────────────────────────────────────────────────────

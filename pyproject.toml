@@ -106,8 +106,10 @@ ignore = [
 python_version = "3.10"
 # The GUI's GTK code is checked against the GTK 4 / libadwaita stubs of the
 # "typing" dependency group (pygobject-stubs), not PyGObject itself.
-files = ["twinfi_cli", "twinfi_gui"]
+files = ["twinfi_cli", "twinfi_gui", "tests", "scripts"]
 strict = true
+# No `Any` written in the code: JSON documents are typed in twinfi_cli/schema.py.
+disallow_any_explicit = true
 
 [[tool.mypy.overrides]]
 module = ["jeepney.*", "qrcode.*"]  # optional extras without type information
@@ -117,11 +119,13 @@ ignore_missing_imports = true
 branch = true
 source = ["twinfi_cli", "twinfi_gui"]
 # GTK widget code needs a display, and the tray needs PyGObject and a D-Bus
-# session; scripts/gui_smoke.py exercises both in the CI "gui" job.
+# session; scripts/gui_smoke.py exercises both in the CI "gui" job. The
+# window's protocols are type declarations for mypy, imported only by the GTK code.
 omit = [
   "*/__main__.py",
   "twinfi_gui/app.py",
   "twinfi_gui/compat.py",
+  "twinfi_gui/protocols.py",
   "twinfi_gui/share.py",
   "twinfi_gui/tray.py",
   "twinfi_gui/window.py",

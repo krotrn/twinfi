@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from gi.repository import Adw, Gtk
+
+from twinfi_cli.schema import Detect, Status
 
 from ..backend import Result
 from ..compat import EntryField, Toggle, button_row, esc, switch_row
@@ -25,15 +27,15 @@ from ..helpers import (
     security_note,
     set_login_start,
 )
+from ..protocols import Window
 
-if TYPE_CHECKING:
-    from ..window import TwinfiWindow
+T = TypeVar("T")
 
 
 class SettingsPage:
-    def __init__(self, window: TwinfiWindow):
+    def __init__(self, window: Window):
         self.window = window
-        self._synced: Dict[str, Any] = {}
+        self._synced: Dict[str, object] = {}
         self._ifaces: List[str] = []
         self._updating = False
         self._hw_rows: List[Adw.ActionRow] = []
@@ -193,16 +195,16 @@ class SettingsPage:
         index = self.method.get_selected()
         self.method.set_subtitle(METHODS[index][2] if index < len(METHODS) else "")
 
-    def _sync(self, key: str, current: object, value: Any, setter: Callable[[Any], object]) -> None:
+    def _sync(self, key: str, current: T, value: T, setter: Callable[[T], object]) -> None:
         """Only overwrite a field the user hasn't changed since the last sync."""
         last = self._synced.get(key)
         if last is None or current == last:
             setter(value)
             self._synced[key] = value
 
-    def update(self, data: Dict[str, Any], detect: Dict[str, Any]) -> None:
-        config = data.get("config") or {}
-        if not config:
+    def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
+        config = data.get("config") if data else None
+        if not data or not config:
             return
         self._updating = True
         try:
@@ -229,24 +231,25 @@ class SettingsPage:
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
 
-            deletable = deletable_profiles(config, (data.get("hotspot") or {}).get("profile"))
+            hotspot = data.get("hotspot")
+            deletable = deletable_profiles(config, hotspot.get("profile") if hotspot else None)
             if deletable != self._deletable:
                 self.delete_model.splice(0, self.delete_model.get_n_items(), deletable)
                 self._deletable = deletable
                 self._disarm_delete()
             self.delete_row.set_visible(bool(deletable))
 
-            autostart = data.get("autostart") or {}
-            self.autostart_row.set_sensitive(autostart.get("init") in AUTOSTART_INITS)
-            self.autostart.set_active(bool(autostart.get("enabled")))
+            autostart = data.get("autostart")
+            self.autostart_row.set_sensitive(bool(autostart and autostart.get("init") in AUTOSTART_INITS))
+            self.autostart.set_active(bool(autostart and autostart.get("enabled")))
         finally:
             self._updating = False
 
-    def update_hardware(self, detect: Dict[str, Any]) -> None:
+    def update_hardware(self, detect: Optional[Detect]) -> None:
         for row in self._hw_rows:
             self.hardware.remove(row)
         self._hw_rows = []
-        cap = detect.get("capability") or {}
+        cap = detect.get("capability") if detect else None
         if not cap:
             self.card_row.set_subtitle("No Wi-Fi card found" if detect else "Could not run detection")
             return

@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
+from .schema import FirewallRecord, HotspotJson, Join, LimitRecord, ResumeOptions, problems
 
 
 @dataclass
@@ -32,7 +33,7 @@ class HotspotState:
     subnet: Optional[str] = None
     gateway: Optional[str] = None
     supervisor: Optional[str] = None
-    firewall: Dict[str, Any] = field(default_factory=dict)
+    firewall: FirewallRecord = field(default_factory=lambda: FirewallRecord())
     # p2p strategy: how wpa_supplicant was reached ("socket"/"dbus") and the
     # group's network (an id or a D-Bus object path), for stop
     p2p_backend: Optional[str] = None
@@ -40,7 +41,7 @@ class HotspotState:
     # nmcli strategies
     connection_id: Optional[str] = None
     # client management
-    client_limits: Dict[str, Dict[str, int]] = field(default_factory=dict)  # mac -> {pref, kbps}
+    client_limits: Dict[str, LimitRecord] = field(default_factory=dict)  # mac -> {pref, kbps}
     blocked: List[str] = field(default_factory=list)
     allowed_macs: List[str] = field(default_factory=list)  # hostapd MAC allowlist; empty = none
     # Why it runs this way (method, channel, settings not honoured), for status and the GUI.
@@ -49,17 +50,29 @@ class HotspotState:
     security: str = "wpa2"
     # What `twinfi start` was given beyond the profile (--method, --interface,
     # --allow-disconnect), so a start after resume can repeat it.
-    start_options: Dict[str, object] = field(default_factory=dict)
+    start_options: ResumeOptions = field(default_factory=lambda: ResumeOptions())
     # The profile it started from (None: started by an older version).
     profile: Optional[str] = None
 
-    def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> HotspotJson:
+        # The fields are HotspotJson's keys (tests/unit/test_schema.py checks).
+        return cast(HotspotJson, asdict(self))
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> HotspotState:
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in known})
+    def from_dict(cls, data: object) -> HotspotState:
+        """From :meth:`to_dict` output read back from the state file.
+
+        A file from another version may lack fields (they get their defaults) or
+        have others (ignored). ValueError if a field has the wrong type, TypeError
+        if a required one is missing.
+        """
+        if not isinstance(data, dict):
+            raise ValueError("The hotspot state is not an object.")
+        known: Dict[str, object] = {f.name: data[f.name] for f in fields(cls) if f.name in data}
+        found = problems(known, HotspotJson, strict=False)
+        if found:
+            raise ValueError(f"Unexpected hotspot state: {'; '.join(found)}")
+        return cls(**cast(HotspotJson, known))
 
 
 def load() -> Optional[HotspotState]:
@@ -92,7 +105,7 @@ def save_join(ssid: str, password: str, hidden: bool) -> None:
     fsutil.atomic_write(paths.JOIN_PATH, json.dumps(data, indent=2) + "\n", mode=0o600)
 
 
-def load_join() -> Optional[Dict[str, Any]]:
+def load_join() -> Optional[Join]:
     try:
         data = json.loads(paths.JOIN_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):

@@ -1,18 +1,23 @@
 import unittest
 import unittest.mock as mock
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from tests.support import FakeBus, FakeShell, FakeWpaSupplicant, isolate_paths
-from twinfi_cli.core import paths
+from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import strategies, wpa
+from twinfi_cli.net import hostapd, strategies, wpa
 from twinfi_cli.net.channels import Channel
+from twinfi_cli.net.supervisor import Daemon
 from twinfi_cli.net.transaction import Transaction
+from twinfi_cli.state import HotspotState
 
 
-def ctx(ap_sta=True, supports_ap=True, sta_ssid="Home", allow=False):
+def ctx(
+    ap_sta: bool = True, supports_ap: bool = True, sta_ssid: Optional[str] = "Home", allow: bool = False
+) -> strategies.StartContext:
     cap = HardwareCapability("wlo1", "phy0", supports_ap, True, ap_sta, True, 1)
     return strategies.StartContext(
         base=WifiInterface("wlo1", "aa", "phy0", "managed", "UP", sta_ssid),
@@ -26,9 +31,9 @@ def ctx(ap_sta=True, supports_ap=True, sta_ssid="Home", allow=False):
     )
 
 
-def wide_ctx(width="wide", **kw):
+def wide_ctx(width: str = "wide") -> strategies.StartContext:
     """A Wi-Fi 6 card on 5 GHz channel 149 with room for 80 MHz."""
-    c = ctx(**kw)
+    c = ctx()
     c.width = width
     c.channel = Channel(149, "a")
     c.capability.ap_frequencies = [5745, 5765, 5785, 5805]
@@ -37,25 +42,34 @@ def wide_ctx(width="wide", **kw):
 
 
 class FakeSup:
+    """A supervisor that runs nothing: ``on_start`` stands in for a daemon's
+    side effects, ``alive`` says whether a daemon is still running."""
+
     kind = "fake"
 
-    def __init__(self):
-        self.started, self.stopped = [], []
+    def __init__(self) -> None:
+        self.started: List[str] = []
+        self.stopped: List[str] = []
+        self.on_start: Callable[[], object] = lambda: None
+        self.alive: Callable[[], bool] = lambda: True
 
-    def start(self, d):
+    def start(self, d: Daemon) -> None:
         self.started.append(d.name)
+        self.on_start()
 
-    def stop(self, d):
+    def stop(self, d: Daemon) -> None:
         self.stopped.append(d.name)
 
-    def running(self, d):
-        return True
+    def running(self, d: Daemon) -> bool:
+        return self.alive()
 
-    def logs(self, d):
+    def logs(self, d: Daemon) -> str:
         return "hostapd: nl80211 driver init failed\nmore"
 
 
-def ap_mode_shell(testcase, tools=("hostapd", "dnsmasq", "nmcli", "iptables"), ap_up=True):
+def ap_mode_shell(
+    testcase: unittest.TestCase, tools: Sequence[str] = ("hostapd", "dnsmasq", "nmcli", "iptables"), ap_up: bool = True
+) -> FakeShell:
     sh = FakeShell(tools)
     # A freshly created AP vif is "type AP" either way; only a running AP has an SSID.
     up_info = "Interface x\n\tssid Cafe\n\ttype AP\n"
@@ -65,15 +79,15 @@ def ap_mode_shell(testcase, tools=("hostapd", "dnsmasq", "nmcli", "iptables"), a
     sh.on("nmcli", "-g", "GENERAL.STATE", stdout="30 (disconnected)")
     sh.on("ip", "-4", "-o", "addr", "show", stdout="3: wlo1 inet 192.168.42.7/24 brd x")
 
-    def add_iface(argv):
+    def add_iface(argv: List[str]) -> shell.Result:
         (paths.SYSFS_NET / argv[5]).mkdir(exist_ok=True)
-        return strategies.shell.Result(argv, 0, "", "")
+        return shell.Result(argv, 0, "", "")
 
-    def del_iface(argv):
+    def del_iface(argv: List[str]) -> shell.Result:
         path = paths.SYSFS_NET / argv[2]
         if path.exists():
             path.rmdir()
-        return strategies.shell.Result(argv, 0, "", "")
+        return shell.Result(argv, 0, "", "")
 
     sh.on("iw", "dev", "wlo1", "interface", "add", fn=add_iface)
     sh.on("iw", "dev", "wlo1_ap", "del", fn=del_iface)
@@ -81,77 +95,77 @@ def ap_mode_shell(testcase, tools=("hostapd", "dnsmasq", "nmcli", "iptables"), a
 
 
 class AvailabilityTests(unittest.TestCase):
-    def test_reasons(self):
+    def test_reasons(self) -> None:
         FakeShell(["nmcli"]).install(self)
-        self.assertIn("not installed", strategies.HostapdStrategy().unavailable(ctx()))
-        self.assertIn("cannot run", strategies.HostapdStrategy().unavailable(ctx(ap_sta=False)))
+        self.assertIn("not installed", strategies.HostapdStrategy().unavailable(ctx()) or "")
+        self.assertIn("cannot run", strategies.HostapdStrategy().unavailable(ctx(ap_sta=False)) or "")
         self.assertIsNone(strategies.NmVirtualStrategy().unavailable(ctx()))
-        self.assertIn("cannot run", strategies.NmVirtualStrategy().unavailable(ctx(ap_sta=False)))
-        self.assertIn("--allow-disconnect", strategies.NmSingleStrategy().unavailable(ctx()))
+        self.assertIn("cannot run", strategies.NmVirtualStrategy().unavailable(ctx(ap_sta=False)) or "")
+        self.assertIn("--allow-disconnect", strategies.NmSingleStrategy().unavailable(ctx()) or "")
         self.assertIsNone(strategies.NmSingleStrategy().unavailable(ctx(allow=True)))
         self.assertIsNone(strategies.NmSingleStrategy().unavailable(ctx(sta_ssid=None)))
-        self.assertIn("AP mode", strategies.NmSingleStrategy().unavailable(ctx(supports_ap=False)))
+        self.assertIn("AP mode", strategies.NmSingleStrategy().unavailable(ctx(supports_ap=False)) or "")
 
-    def test_networkmanager_refuses_an_allowlist(self):
+    def test_networkmanager_refuses_an_allowlist(self) -> None:
         FakeShell(["nmcli"]).install(self)
         c = ctx(allow=True)
         c.allowed_macs = ["aa:bb:cc:dd:ee:ff"]
         for strategy in (strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
-            self.assertIn("allowed_macs needs hostapd", strategy.unavailable(c))
+            self.assertIn("allowed_macs needs hostapd", strategy.unavailable(c) or "")
 
-    def test_unusable_wifi_channel_leaves_only_the_disconnecting_method(self):
+    def test_unusable_wifi_channel_leaves_only_the_disconnecting_method(self) -> None:
         FakeShell(["hostapd", "dnsmasq", "nmcli"]).install(self)
         c = ctx(allow=True)
         c.sta_channel_usable = False
-        self.assertIn("can't host", strategies.HostapdStrategy().unavailable(c))
-        self.assertIn("can't host", strategies.NmVirtualStrategy().unavailable(c))
+        self.assertIn("can't host", strategies.HostapdStrategy().unavailable(c) or "")
+        self.assertIn("can't host", strategies.NmVirtualStrategy().unavailable(c) or "")
         self.assertIsNone(strategies.NmSingleStrategy().unavailable(c))
 
-    def test_wifi_direct_needs_the_card_dnsmasq_and_wpa_supplicant(self):
+    def test_wifi_direct_needs_the_card_dnsmasq_and_wpa_supplicant(self) -> None:
         isolate_paths(self)
         FakeShell(["dnsmasq"]).install(self)
         c = ctx()
-        self.assertIn("own", strategies.P2pStrategy().unavailable(c))
+        self.assertIn("own", strategies.P2pStrategy().unavailable(c) or "")
         c.capability.p2p_go_own_channel = True
-        self.assertIn("wpa_supplicant", strategies.P2pStrategy().unavailable(c))
+        self.assertIn("wpa_supplicant", strategies.P2pStrategy().unavailable(c) or "")
         FakeWpaSupplicant(paths.WPA_CTRL_DIR / "p2p-dev-wlo1").install(self)
         self.assertIsNone(strategies.P2pStrategy().unavailable(c))
         with mock.patch("twinfi_cli.core.shell.which", return_value=None):
             self.assertEqual(strategies.P2pStrategy().unavailable(c), "dnsmasq not installed")
         c.allowed_macs = ["aa:bb:cc:dd:ee:ff"]
-        self.assertIn("allowed_macs needs hostapd", strategies.P2pStrategy().unavailable(c))
+        self.assertIn("allowed_macs needs hostapd", strategies.P2pStrategy().unavailable(c) or "")
 
-    def test_blocklist_needs_hostapd(self):
+    def test_blocklist_needs_hostapd(self) -> None:
         c = ctx(allow=True)
         c.blocked = ["aa:bb:cc:dd:ee:ff"]
         for strategy in (strategies.P2pStrategy(), strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
-            self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c))
+            self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c) or "")
 
-    def test_without_nmcli(self):
+    def test_without_nmcli(self) -> None:
         FakeShell([]).install(self)
-        self.assertIn("nmcli", strategies.NmVirtualStrategy().unavailable(ctx()))
-        self.assertIn("nmcli", strategies.NmSingleStrategy().unavailable(ctx(allow=True)))
+        self.assertIn("nmcli", strategies.NmVirtualStrategy().unavailable(ctx()) or "")
+        self.assertIn("nmcli", strategies.NmSingleStrategy().unavailable(ctx(allow=True)) or "")
 
-    def test_candidates(self):
+    def test_candidates(self) -> None:
         self.assertEqual([s.name for s in strategies.candidates("auto")], ["hostapd", "nmcli", "p2p", "nmcli-single"])
         self.assertEqual([s.name for s in strategies.candidates("nmcli")], ["nmcli"])
         with self.assertRaises(UsageError):
             strategies.candidates("magic")
 
-    def test_for_state_legacy_name(self):
+    def test_for_state_legacy_name(self) -> None:
         st = mock.Mock(method="nmcli-force")
         self.assertIsInstance(strategies.for_state(st), strategies.NmSingleStrategy)
 
 
 class HostapdStrategyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
         self.sup = FakeSup()
         patcher = mock.patch("twinfi_cli.net.supervisor.get", return_value=self.sup)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_start_builds_everything_and_stop_undoes_it(self):
+    def test_start_builds_everything_and_stop_undoes_it(self) -> None:
         sh = ap_mode_shell(self)
         with Transaction() as tx:
             state = strategies.HostapdStrategy().start(ctx(), tx)
@@ -180,7 +194,7 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(nm_conf.exists())
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
-    def test_allowlist_and_hidden(self):
+    def test_allowlist_and_hidden(self) -> None:
         ap_mode_shell(self)
         c = ctx()
         c.hidden, c.allowed_macs = True, ["aa:bb:cc:dd:ee:ff"]
@@ -195,7 +209,7 @@ class HostapdStrategyTests(unittest.TestCase):
         strategies.HostapdStrategy().stop(state)
         self.assertFalse(paths.HOSTAPD_ACCEPT.exists())
 
-    def test_devices_blocked_before_a_restart_stay_blocked(self):
+    def test_devices_blocked_before_a_restart_stay_blocked(self) -> None:
         ap_mode_shell(self)
         c = ctx()
         c.allowed_macs, c.blocked = ["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"], ["11:22:33:44:55:66"]
@@ -212,7 +226,7 @@ class HostapdStrategyTests(unittest.TestCase):
         strategies.HostapdStrategy().stop(state)
         self.assertFalse(paths.HOSTAPD_DENY.exists())
 
-    def test_hostapd_not_coming_up_rolls_back(self):
+    def test_hostapd_not_coming_up_rolls_back(self) -> None:
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.hostapd.wait_enabled", return_value=False):
             with self.assertRaises(SetupError) as raised:
@@ -223,10 +237,10 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
 
-    def test_failed_sharing_removes_the_leases(self):
+    def test_failed_sharing_removes_the_leases(self) -> None:
         ap_mode_shell(self)
         # dnsmasq is up and has handed out a lease when the NAT rules fail.
-        self.sup.start = lambda d: paths.DNSMASQ_LEASES.write_text("0 aa:bb:cc:dd:ee:ff 10.42.42.10 phone *\n")
+        self.sup.on_start = lambda: paths.DNSMASQ_LEASES.write_text("0 aa:bb:cc:dd:ee:ff 10.42.42.10 phone *\n")
         with mock.patch("twinfi_cli.net.firewall.apply", side_effect=SetupError("no iptables")):
             with self.assertRaises(SetupError):
                 with Transaction() as tx:
@@ -234,16 +248,22 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(paths.DNSMASQ_LEASES.exists())
         self.assertFalse(paths.DNSMASQ_CONF.exists())
 
-    def start_wide(self, enabled, status="state=ENABLED\nchannel=149\n", width="wide", **changes):
+    def start_wide(
+        self,
+        enabled: Callable[[str], bool],
+        status: str = "state=ENABLED\nchannel=149\n",
+        width: str = "wide",
+        **changes: object,
+    ) -> HotspotState:
         """Start on a Wi-Fi 6 card; ``enabled(conf)`` says whether hostapd comes up with that config."""
         sh = ap_mode_shell(self)
         sh.on("hostapd_cli", stdout=status)
         sh.on(
             "iw", "dev", "wlo1_ap", "info", stdout="Interface x\n\tssid Cafe\n\ttype AP\n\tchannel 149, width: 80 MHz\n"
         )
-        self.tried = []
+        self.tried: List[str] = []
 
-        def wait(ap, *args, **kwargs):
+        def wait(ap: str, timeout: float = 10.0, alive: Optional[Callable[[], bool]] = None) -> bool:
             self.tried.append(paths.HOSTAPD_CONF.read_text())
             return enabled(self.tried[-1])
 
@@ -255,7 +275,7 @@ class HostapdStrategyTests(unittest.TestCase):
             tx.commit()
         return state
 
-    def test_uses_80mhz_wifi6_when_it_works(self):
+    def test_uses_80mhz_wifi6_when_it_works(self) -> None:
         state = self.start_wide(lambda conf: True)
         self.assertEqual(len(self.tried), 1)
         self.assertIn("he_oper_chwidth=1", self.tried[0])
@@ -263,53 +283,53 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertTrue(state.fast)
         self.assertIn("Speed: 80 MHz wide channel, Wi-Fi 6.", state.notes)
 
-    def test_steps_down_when_hostapd_lacks_wifi6(self):
+    def test_steps_down_when_hostapd_lacks_wifi6(self) -> None:
         state = self.start_wide(lambda conf: "ieee80211ax" not in conf)
         self.assertEqual(len(self.tried), 2)
         self.assertIn("vht_oper_chwidth=1", paths.HOSTAPD_CONF.read_text())
         self.assertFalse(any("Wi-Fi 6." in n for n in state.notes))
 
-    def test_steps_down_to_plain_20mhz(self):
+    def test_steps_down_to_plain_20mhz(self) -> None:
         self.assertFalse(self.start_wide(lambda conf: "ht_capab" not in conf).fast)
         self.assertEqual(len(self.tried), 3)
         self.assertNotIn("oper_chwidth", paths.HOSTAPD_CONF.read_text())
         self.assertEqual(self.sup.started, ["hostapd"] * 3 + ["dnsmasq"])
 
-    def test_unproven_card_keeps_20mhz_and_says_how_to_try(self):
+    def test_unproven_card_keeps_20mhz_and_says_how_to_try(self) -> None:
         state = self.start_wide(lambda conf: True, width="auto")
         self.assertNotIn("ht_capab", self.tried[0])
         self.assertFalse(state.fast)
         self.assertTrue(any("set width to wide" in n for n in state.notes))
 
-    def test_width_20_is_the_plain_config_without_advice(self):
+    def test_width_20_is_the_plain_config_without_advice(self) -> None:
         state = self.start_wide(lambda conf: True, width="20")
         self.assertEqual(len(self.tried), 1)
         self.assertNotIn("ht_capab", self.tried[0])
         self.assertFalse(any("set width" in n for n in state.notes))
 
-    def test_out_of_time_for_fast_attempts(self):
+    def test_out_of_time_for_fast_attempts(self) -> None:
         self.start_wide(lambda conf: True, fast_until=0.0)
         self.assertEqual(len(self.tried), 1)
         self.assertNotIn("ht_capab", self.tried[0])
 
-    def test_refuses_a_wide_channel_that_moved_the_hotspot(self):
+    def test_refuses_a_wide_channel_that_moved_the_hotspot(self) -> None:
         # hostapd may swap the two halves of a 40 MHz channel; the WiFi's channel must be kept.
         self.start_wide(lambda conf: True, status="state=ENABLED\nchannel=153\n")
         self.assertNotIn("HT40", paths.HOSTAPD_CONF.read_text())
 
-    def test_all_modes_failing_rolls_back(self):
+    def test_all_modes_failing_rolls_back(self) -> None:
         with self.assertRaises(SetupError):
             self.start_wide(lambda conf: False)
         self.assertFalse(paths.HOSTAPD_CONF.exists())
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
 
-    def test_offers_wpa3_and_steps_down_to_wpa2_only_last(self):
+    def test_offers_wpa3_and_steps_down_to_wpa2_only_last(self) -> None:
         state = self.start_wide(lambda conf: True)
         self.assertEqual(state.security, "wpa2/wpa3")
         self.assertIn("SAE", self.tried[0])
         # Every radio mode is tried with WPA3 before WPA3 is given up, with the plainest one.
         # A hostapd that can't do WPA3 exits.
-        self.sup.running = lambda d: "SAE" not in paths.HOSTAPD_CONF.read_text()
+        self.sup.alive = lambda: "SAE" not in paths.HOSTAPD_CONF.read_text()
         state = self.start_wide(lambda conf: "SAE" not in conf)
         self.assertEqual(len(self.tried), 4)
         self.assertNotIn("SAE", self.tried[-1])
@@ -317,56 +337,59 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertEqual(state.security, "wpa2")
         self.assertTrue(any("set security to wpa2" in n for n in state.notes))
 
-    def test_no_wpa2_retry_while_hostapd_still_runs(self):
+    def test_no_wpa2_retry_while_hostapd_still_runs(self) -> None:
         # hostapd stayed up but never broadcast: WPA3 wasn't the problem.
         with self.assertRaises(SetupError):
             self.start_wide(lambda conf: False)
         self.assertEqual(len(self.tried), 3)
         self.assertTrue(all("SAE" in conf for conf in self.tried))
 
-    def test_a_raw_key_means_wpa2_only(self):
+    def test_a_raw_key_means_wpa2_only(self) -> None:
         state = self.start_wide(lambda conf: True, password="ab" * 32)
         self.assertEqual(state.security, "wpa2")
         self.assertTrue(any("64-digit hex key" in n for n in state.notes))
 
-    def test_no_wait_for_a_hostapd_that_exited_over_wpa3(self):
+    def test_no_wait_for_a_hostapd_that_exited_over_wpa3(self) -> None:
         # Under systemd, hostapd reads its config after systemd-run returns.
         sh = ap_mode_shell(self)
-        no_sae = lambda: "SAE" not in paths.HOSTAPD_CONF.read_text()  # noqa: E731
+
+        def no_sae() -> bool:
+            return "SAE" not in paths.HOSTAPD_CONF.read_text()
+
         sh.on(
             "hostapd_cli",
-            fn=lambda argv: strategies.shell.Result(argv, 0, f"state={'ENABLED' if no_sae() else 'DISABLED'}\n", ""),
+            fn=lambda argv: shell.Result(argv, 0, f"state={'ENABLED' if no_sae() else 'DISABLED'}\n", ""),
         )
         self.sup.kind = "systemd"
-        self.sup.running = lambda d: no_sae()
+        self.sup.alive = no_sae
         with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep, Transaction() as tx:
             state = strategies.HostapdStrategy().start(ctx(), tx)
             tx.commit()
         sleep.assert_not_called()
         self.assertEqual(state.security, "wpa2")
 
-    def test_wpa2_only_setting_makes_one_attempt_per_mode(self):
+    def test_wpa2_only_setting_makes_one_attempt_per_mode(self) -> None:
         with self.assertRaises(SetupError):
             self.start_wide(lambda conf: False, security="wpa2")
         self.assertEqual(len(self.tried), 3)
         self.assertFalse(any("SAE" in conf for conf in self.tried))
 
-    def test_wait_gives_up_early_when_hostapd_exited(self):
+    def test_wait_gives_up_early_when_hostapd_exited(self) -> None:
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep:
-            self.assertFalse(strategies.hostapd.wait_enabled("wlo1_ap", alive=lambda: False))
+            self.assertFalse(hostapd.wait_enabled("wlo1_ap", alive=lambda: False))
         sleep.assert_not_called()
 
-    def test_daemons_running(self):
+    def test_daemons_running(self) -> None:
         st = mock.Mock(supervisor="fake")
         self.assertTrue(strategies.HostapdStrategy.daemons_running(st))
 
 
 class NmStrategyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_virtual_start_and_stop(self):
+    def test_virtual_start_and_stop(self) -> None:
         sh = ap_mode_shell(self)
         with Transaction() as tx:
             state = strategies.NmVirtualStrategy().start(ctx(), tx)
@@ -384,7 +407,7 @@ class NmStrategyTests(unittest.TestCase):
         self.assertFalse(keyfile.exists())
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
 
-    def test_activation_failure_rolls_back(self):
+    def test_activation_failure_rolls_back(self) -> None:
         sh = ap_mode_shell(self)
         sh.on("nmcli", "--wait", rc=4, stderr="Error: Connection activation failed")
         with self.assertRaises(SetupError):
@@ -393,7 +416,7 @@ class NmStrategyTests(unittest.TestCase):
         self.assertTrue(sh.called("nmcli", "connection", "delete", "id", "twinfi-hotspot"))
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
 
-    def start_wide(self, sh):
+    def start_wide(self, sh: FakeShell) -> Tuple[HotspotState, str]:
         with Transaction() as tx:
             c = wide_ctx()
             c.sta_channel = c.channel
@@ -401,36 +424,36 @@ class NmStrategyTests(unittest.TestCase):
             tx.commit()
         return state, (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
 
-    def test_asks_for_80mhz(self):
+    def test_asks_for_80mhz(self) -> None:
         _, keyfile = self.start_wide(ap_mode_shell(self))
         self.assertIn("channel-width=80", keyfile)
 
-    def test_steps_down_when_networkmanager_leaves_the_wifis_channel(self):
+    def test_steps_down_when_networkmanager_leaves_the_wifis_channel(self) -> None:
         sh = ap_mode_shell(self)
 
-        def info(argv):
+        def info(argv: List[str]) -> shell.Result:
             wide = "channel-width" in (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
             channel = "channel 153 (5765 MHz), width: 80 MHz" if wide else "channel 149 (5745 MHz), width: 20 MHz"
-            return strategies.shell.Result(argv, 0, f"Interface x\n\tssid Cafe\n\ttype AP\n\t{channel}\n", "")
+            return shell.Result(argv, 0, f"Interface x\n\tssid Cafe\n\ttype AP\n\t{channel}\n", "")
 
         sh.on("iw", "dev", "wlo1_ap", "info", fn=info)
         state, keyfile = self.start_wide(sh)
         self.assertNotIn("channel-width", keyfile)
         self.assertEqual((state.channel, state.width), (149, 20))
 
-    def test_steps_down_to_20mhz_when_activation_fails(self):
+    def test_steps_down_to_20mhz_when_activation_fails(self) -> None:
         sh = ap_mode_shell(self)
 
-        def up(argv):
+        def up(argv: List[str]) -> shell.Result:
             wide = "channel-width" in (paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection").read_text()
-            return strategies.shell.Result(argv, 4 if wide else 0, "", "Error: activation failed")
+            return shell.Result(argv, 4 if wide else 0, "", "Error: activation failed")
 
         sh.on("nmcli", "--wait", fn=up)
         _, keyfile = self.start_wide(sh)
         self.assertNotIn("channel-width", keyfile)
         self.assertEqual(len(sh.matching("nmcli", "--wait")), 2)
 
-    def test_single_uses_base_interface(self):
+    def test_single_uses_base_interface(self) -> None:
         sh = ap_mode_shell(self)
         with Transaction() as tx:
             state = strategies.NmSingleStrategy().start(ctx(allow=True), tx)
@@ -441,7 +464,7 @@ class NmStrategyTests(unittest.TestCase):
         strategies.NmSingleStrategy().stop(state)
         self.assertFalse(sh.called("iw", "dev", "wlo1", "del"))
 
-    def test_not_ap_after_activation(self):
+    def test_not_ap_after_activation(self) -> None:
         ap_mode_shell(self, ap_up=False)
         with mock.patch("twinfi_cli.net.iface.wait_for_broadcast", return_value=False):
             with self.assertRaises(SetupError):
@@ -451,7 +474,7 @@ class NmStrategyTests(unittest.TestCase):
 
 @unittest.skipUnless(wpa.jeepney_installed(), "needs the jeepney D-Bus library")
 class WifiDirectOverDBusWidthTests(unittest.TestCase):
-    def test_tried_once_because_the_bus_has_no_width_option(self):
+    def test_tried_once_because_the_bus_has_no_width_option(self) -> None:
         isolate_paths(self)
         FakeShell(["dnsmasq"]).install(self)
         bus = FakeBus().install(self)

@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import unittest
+from typing import Callable, List
 
 from tests.support import as_root, isolate_paths
 from twinfi_cli.config import model, store, validate
@@ -10,20 +11,20 @@ from twinfi_cli.core.errors import UsageError
 
 
 class ValidateTests(unittest.TestCase):
-    def test_ssid(self):
+    def test_ssid(self) -> None:
         self.assertEqual(validate.ssid("Home"), "Home")
         for bad in ("", "x" * 33, "a\nb", "é" * 17):
             with self.assertRaises(UsageError):
                 validate.ssid(bad)
 
-    def test_password(self):
+    def test_password(self) -> None:
         self.assertEqual(validate.password("12345678"), "12345678")
         self.assertEqual(validate.password("ab" * 32), "ab" * 32)  # 64 hex digits = raw PSK
         for bad in ("short", "x" * 64, "pässwörd1", "line\nbreak"):
             with self.assertRaises(UsageError):
                 validate.password(bad)
 
-    def test_band_channel_interface_profile(self):
+    def test_band_channel_interface_profile(self) -> None:
         self.assertEqual(validate.band("a"), "a")
         self.assertEqual(validate.channel("06"), "6")
         self.assertEqual(validate.channel(" 11 "), "11")
@@ -41,7 +42,7 @@ class ValidateTests(unittest.TestCase):
             with self.assertRaises(UsageError):
                 fn(bad)
 
-    def test_flag_and_macs(self):
+    def test_flag_and_macs(self) -> None:
         self.assertTrue(validate.flag("Yes"))
         self.assertFalse(validate.flag("off"))
         with self.assertRaises(UsageError):
@@ -56,7 +57,7 @@ class ValidateTests(unittest.TestCase):
         self.assertIsNone(validate.mac_list(" , "))
         self.assertFalse(validate.profile_value("hidden", "none"))
 
-    def test_band_auto_is_the_default_but_a_saved_band_stays(self):
+    def test_band_auto_is_the_default_but_a_saved_band_stays(self) -> None:
         self.assertEqual(model.normalize({})["band"], "auto")
         self.assertEqual(model.normalize({"band": "bg"})["band"], "bg")
         self.assertEqual(model.normalize({"profiles": {"default": {"band": "a"}}})["band"], "a")
@@ -64,13 +65,13 @@ class ValidateTests(unittest.TestCase):
         for value in ("auto", "AUTO", ""):
             self.assertEqual(validate.profile_value("band", value), "auto")
 
-    def test_width(self):
+    def test_width(self) -> None:
         for value, expected in (("auto", "auto"), ("WIDE", "wide"), ("20", "20"), ("none", "auto")):
             self.assertEqual(validate.profile_value("width", value), expected)
         with self.assertRaises(UsageError):
             validate.profile_value("width", "80")
 
-    def test_security(self):
+    def test_security(self) -> None:
         for value, expected in (("auto", "auto"), ("WPA2", "wpa2"), ("", "auto")):
             self.assertEqual(validate.profile_value("security", value), expected)
         with self.assertRaises(UsageError):
@@ -78,7 +79,7 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(model.normalize({"ssid": "Old"})["security"], "auto")
         self.assertEqual(model.normalize({"security": "bogus"})["security"], "auto")
 
-    def test_client_limits(self):
+    def test_client_limits(self) -> None:
         value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 8000, "11:22:33:44:55:66": 500})
         self.assertIsNone(validate.profile_value("client_limits", ""))
@@ -92,7 +93,7 @@ class ValidateTests(unittest.TestCase):
         self.assertIsNone(model.normalize({"client_limits": {"aa:bb:cc:dd:ee:ff": -1}})["client_limits"])
         self.assertIsNone(model.normalize({"client_limits": 5})["client_limits"])
 
-    def test_set_limit(self):
+    def test_set_limit(self) -> None:
         config = model.normalize({})
         self.assertTrue(model.set_limit(config, "AA:BB:CC:DD:EE:FF", 500))
         self.assertFalse(model.set_limit(config, "aa:bb:cc:dd:ee:ff", 500))
@@ -102,13 +103,13 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(model.set_limit(config, "aa:bb:cc:dd:ee:ff", None))
         self.assertIsNone(config["client_limits"])
 
-    def test_width_defaults_to_auto_in_existing_files(self):
+    def test_width_defaults_to_auto_in_existing_files(self) -> None:
         self.assertEqual(model.normalize({"ssid": "Old"})["width"], "auto")
         self.assertEqual(model.normalize({"width": 20})["width"], "20")  # hand-edited number
         self.assertEqual(model.normalize({"width": "bogus"})["width"], "auto")
         self.assertIsNone(validate.profile_value("allowed_macs", ""))
 
-    def test_profile_value(self):
+    def test_profile_value(self) -> None:
         self.assertIsNone(validate.profile_value("password", ""))
         self.assertIsNone(validate.profile_value("interface", "none"))
         with self.assertRaises(UsageError):
@@ -118,12 +119,12 @@ class ValidateTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
-    def test_defaults_have_no_password(self):
+    def test_defaults_have_no_password(self) -> None:
         cfg = model.normalize({})
         self.assertIsNone(cfg["password"])
         self.assertEqual(cfg["active_profile"], "default")
 
-    def test_hidden_and_allowlist_defaults_and_coercion(self):
+    def test_hidden_and_allowlist_defaults_and_coercion(self) -> None:
         config = model.normalize({})
         self.assertEqual((config["hidden"], config["allowed_macs"]), (False, None))
         config = model.normalize({"hidden": "yes", "allowed_macs": ["AA:BB:CC:DD:EE:FF"]})
@@ -138,7 +139,7 @@ class ModelTests(unittest.TestCase):
         model.set_field(config, "hidden", "yes")
         self.assertEqual((config["hidden"], config["allowed_macs"]), (True, ["aa:bb:cc:dd:ee:ff"]))
 
-    def test_method_and_channel_settings(self):
+    def test_method_and_channel_settings(self) -> None:
         config = model.normalize({})
         self.assertEqual((config["method"], config["channel"]), ("auto", "auto"))
         model.set_field(config, "method", "P2P")
@@ -154,24 +155,24 @@ class ModelTests(unittest.TestCase):
         junk = model.normalize({"method": "magic", "channel": "nope"})  # hand-edited
         self.assertEqual((junk["method"], junk["channel"]), ("auto", "auto"))
 
-    def test_old_default_channel_means_auto(self):
+    def test_old_default_channel_means_auto(self) -> None:
         # apsta <= 0.8 wrote channel "6" without anyone choosing it, and no "method".
         self.assertEqual(model.normalize({"channel": "6"})["channel"], "auto")
         self.assertEqual(model.normalize({"channel": "11"})["channel"], "11")  # a real choice is kept
         self.assertEqual(model.normalize({"channel": "6", "method": "auto"})["channel"], "6")
 
-    def test_legacy_top_level_values_become_default_profile(self):
+    def test_legacy_top_level_values_become_default_profile(self) -> None:
         cfg = model.normalize({"ssid": "Old", "password": "changeme123", "ap_interface": "x"})
         self.assertEqual(cfg["profiles"]["default"]["ssid"], "Old")
         self.assertIsNone(cfg["password"])  # the old shared default is not a password
         self.assertNotIn("ap_interface", cfg)
 
-    def test_invalid_active_and_names(self):
+    def test_invalid_active_and_names(self) -> None:
         cfg = model.normalize({"profiles": {"b": {}, " ": {}, "a": "junk"}, "active_profile": "zzz"})
         self.assertEqual(cfg["active_profile"], "a")
         self.assertEqual(model.profile_names(cfg), ["a", "b"])
 
-    def test_profile_lifecycle(self):
+    def test_profile_lifecycle(self) -> None:
         cfg = model.normalize({})
         model.set_field(cfg, "ssid", "Base")
         model.create_profile(cfg, "travel")
@@ -186,24 +187,25 @@ class ModelTests(unittest.TestCase):
         model.delete_profile(cfg, "travel")
         self.assertEqual(model.profile_names(cfg), ["default"])
 
-    def test_profile_errors(self):
+    def test_profile_errors(self) -> None:
         cfg = model.normalize({})
-        for call in (
+        calls: List[Callable[[], object]] = [
             lambda: model.use_profile(cfg, "nope"),
             lambda: model.create_profile(cfg, "default"),
             lambda: model.create_profile(cfg, "x", "nope"),
             lambda: model.delete_profile(cfg, "default"),
             lambda: model.delete_profile(cfg, "nope"),
-        ):
+        ]
+        for call in calls:
             with self.assertRaises(UsageError):
                 call()
 
 
 class StoreTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_round_trip_splits_secrets(self):
+    def test_round_trip_splits_secrets(self) -> None:
         cfg = model.normalize({})
         model.set_field(cfg, "password", "hunter2hunter2")
         store.save(cfg)
@@ -212,10 +214,10 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(paths.CONFIG_PATH.stat().st_mode), 0o644)
         self.assertEqual(store.load()["password"], "hunter2hunter2")
 
-    def test_missing_files_give_defaults(self):
+    def test_missing_files_give_defaults(self) -> None:
         self.assertEqual(store.load()["ssid"], "twinfi-hotspot")
 
-    def test_legacy_config_migrated_as_root(self):
+    def test_legacy_config_migrated_as_root(self) -> None:
         as_root(self)
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.CONFIG_PATH.write_text(json.dumps({"ssid": "Old", "password": "legacy-pass", "start_method": "hostapd"}))
@@ -226,7 +228,7 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("start_method", on_disk)
         self.assertEqual(json.loads(paths.SECRETS_PATH.read_text())["default"], "legacy-pass")
 
-    def test_corrupt_config_is_backed_up_not_lost(self):
+    def test_corrupt_config_is_backed_up_not_lost(self) -> None:
         as_root(self)
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.CONFIG_PATH.write_text("{not json")
@@ -238,21 +240,21 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "{not json")
 
-    def test_corrupt_secrets(self):
+    def test_corrupt_secrets(self) -> None:
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.SECRETS_PATH.write_text("[[[")
         with self.assertLogs("twinfi_cli.config.store", "WARNING"):
             self.assertIsNone(store.load()["password"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can read any file")
-    def test_unreadable_secrets_hide_password(self):
+    def test_unreadable_secrets_hide_password(self) -> None:
         cfg = model.normalize({})
         model.set_field(cfg, "password", "abcdefgh1")
         store.save(cfg)
         paths.SECRETS_PATH.chmod(0)
         self.assertIsNone(store.load()["password"])
 
-    def test_generate_password(self):
+    def test_generate_password(self) -> None:
         pw = store.generate_password()
         self.assertEqual(len(pw), 16)
         validate.password(pw)

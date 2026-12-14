@@ -57,7 +57,10 @@ def bump_debian_changelog(new_version: str) -> None:
         raise ValueError(f"Could not parse {CHANGELOG}")
     _, current, series = head.groups()
     # From debian/control, not the top entry: entries before 0.13 say apsta.
-    package = re.search(r"^Source: (\S+)", Path("debian/control").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    source = re.search(r"^Source: (\S+)", Path("debian/control").read_text(encoding="utf-8"), re.MULTILINE)
+    if not source:
+        raise ValueError("Could not parse debian/control")
+    package = source.group(1)
     if current.rsplit("-", 1)[0] == new_version:
         return  # already has an entry for this version
     stamp = format_datetime(datetime.now(timezone.utc))

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from typing import Dict, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -25,8 +26,8 @@ SOURCES = {
 }
 
 
-def versions() -> dict:
-    found = {}
+def versions() -> Dict[str, Optional[str]]:
+    found: Dict[str, Optional[str]] = {}
     for path, pattern in SOURCES.items():
         match = re.search(pattern, (ROOT / path).read_text(encoding="utf-8"), re.MULTILINE)
         found[path] = match.group(1) if match else None

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 
 from ..core import paths, shell
 from ..core.errors import SetupError, UsageError
+from ..schema import ClientJson, LimitRecord
 from ..state import HotspotState
 from . import dnsmasq, hostapd
 
@@ -23,8 +24,14 @@ class Client:
     limit_kbps: Optional[int] = None
     blocked: bool = False
 
-    def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> ClientJson:
+        return {
+            "mac": self.mac,
+            "ip": self.ip,
+            "hostname": self.hostname,
+            "limit_kbps": self.limit_kbps,
+            "blocked": self.blocked,
+        }
 
 
 def parse_station_dump(text: str) -> List[str]:
@@ -73,7 +80,7 @@ def list_clients(state: HotspotState) -> List[Client]:
                 mac=mac,
                 ip=lease.get("ip") or neigh.get(mac, ""),
                 hostname=lease.get("hostname", ""),
-                limit_kbps=state.client_limits.get(mac, {}).get("kbps"),
+                limit_kbps=saved_kbps(state.client_limits, mac),
                 blocked=mac in state.blocked,
             )
         )
@@ -129,7 +136,12 @@ def unblock(state: HotspotState, mac: str) -> None:
     hostapd.write_acl_files(state.allowed_macs, state.blocked)
 
 
-def allocate_pref(limits: Dict[str, Dict[str, int]], mac: str) -> int:
+def saved_kbps(limits: Dict[str, LimitRecord], mac: str) -> Optional[int]:
+    record = limits.get(mac)
+    return record["kbps"] if record is not None else None
+
+
+def allocate_pref(limits: Dict[str, LimitRecord], mac: str) -> int:
     """A tc filter priority unique to this MAC for the hotspot's lifetime.
 
     (apsta <= 0.6 derived it from a hash of the MAC, so two clients could

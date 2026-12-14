@@ -15,6 +15,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, TypedDict, Union, cast
 
 TOOLS = ("iw", "ip", "nmcli", "hostapd", "dnsmasq", "hostapd_cli", "iptables", "tc", "lspci", "lsusb")
 
@@ -23,11 +24,67 @@ WORLD = ROOT / "world.json"
 SYSFS = ROOT / "sys" / "class" / "net"
 
 
+# ── the world ─────────────────────────────────────────────────────────────────
+
+
+class Link(TypedDict):
+    """The WiFi connection of a managed interface."""
+
+    ssid: str
+    freq: int
+
+
+class _Iface(TypedDict):
+    type: str  # "managed" or "AP"
+    addr: str
+    link: Optional[Link]
+
+
+class Iface(_Iface, total=False):
+    ssid: Optional[str]  # an AP's network, once something brought it up
+    channel: Optional[str]  # `iw dev X info` channel line
+
+
+class Station(TypedDict):
+    mac: str
+
+
+class NmConnection(TypedDict):
+    iface: str
+    ssid: str
+    active: bool
+
+
+class _World(TypedDict):
+    phy_info: str  # `iw phy` output
+    ifaces: Dict[str, Iface]
+    addrs: List[str]
+    nm: Dict[str, NmConnection]
+    iptables: List[str]
+    stations: List[Station]
+    calls: List[List[str]]  # every tool run, as argv
+    hostapd_fails: bool
+    reg: str
+
+
+class World(_World, total=False):
+    hostapd_conf: str  # the last config hostapd was started with
+    hostapd_rejects: List[str]  # options hostapd refuses to start with
+    hostapd_never_enables: bool
+    denied: List[str]  # hostapd_cli deny_acl
+    accepted: List[str]
+    tc: List[str]  # tc commands
+
+
+# A tool's output, or ("daemon", pidfile) for one that forks into the background.
+Output = Union[str, Tuple[str, str]]
+
+
 # ── setup helpers (used by tests) ─────────────────────────────────────────────
 
 
-def create(root: Path, phy_info: str, link=None, **extra) -> None:
-    world = {
+def create(root: Path, phy_info: str, link: Optional[Link] = None, **extra: object) -> None:
+    world: Dict[str, object] = {
         "phy_info": phy_info,
         "ifaces": {"wlo1": {"type": "managed", "addr": "e4:00:00:00:00:01", "link": link}},
         "addrs": ["192.168.1.23/24"],
@@ -58,15 +115,15 @@ def install_tools(bindir: Path) -> None:
         exe.chmod(0o755)
 
 
-def load(root: Path) -> dict:
-    return json.loads((root / "world.json").read_text())
+def load(root: Path) -> World:
+    return cast(World, json.loads((root / "world.json").read_text()))
 
 
 # ── shared state ──────────────────────────────────────────────────────────────
 
 
 @contextmanager
-def world():
+def world() -> Iterator[World]:
     with open(WORLD, "r+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         data = json.load(f)
@@ -76,13 +133,13 @@ def world():
         json.dump(data, f)
 
 
-def add_iface(w, name, iftype):
+def add_iface(w: World, name: str, iftype: str) -> None:
     w["ifaces"][name] = {"type": iftype, "addr": "02:00:00:00:00:99", "link": None}
     (SYSFS / name).mkdir(parents=True, exist_ok=True)
     (SYSFS / name / "operstate").write_text("up\n")
 
 
-def del_iface(w, name):
+def del_iface(w: World, name: str) -> None:
     w["ifaces"].pop(name, None)
     for child in (SYSFS / name).glob("*"):
         child.unlink()
@@ -90,12 +147,20 @@ def del_iface(w, name):
         (SYSFS / name).rmdir()
 
 
-def fail(msg, code=1):
+def fail(msg: str, code: int = 1) -> NoReturn:
     print(msg, file=sys.stderr)
     sys.exit(code)
 
 
-def daemonize(pidfile, on_start):
+def setting(name: str, text: str) -> str:
+    """``name=value`` from a config file, as a tool would read it."""
+    match = re.search(rf"^{re.escape(name)}=(.+)$", text, re.M)
+    if match is None:
+        fail(f"no {name}= in the configuration")
+    return match.group(1)
+
+
+def daemonize(pidfile: str, on_start: Callable[[], None]) -> NoReturn:
     """Fork like a real -B daemon: parent writes the pidfile and exits."""
     pid = os.fork()
     if pid:
@@ -112,7 +177,7 @@ def daemonize(pidfile, on_start):
 # ── tools ─────────────────────────────────────────────────────────────────────
 
 
-def iw(w, a):
+def iw(w: World, a: List[str]) -> Output:
     if a == ["dev"]:
         out = ["phy#0"]
         for name, i in w["ifaces"].items():
@@ -154,7 +219,7 @@ def iw(w, a):
     fail(f"fake iw: unsupported {a}")
 
 
-def ip(w, a):
+def ip(w: World, a: List[str]) -> Output:
     if a[:4] == ["-4", "-o", "addr", "show"]:
         return "\n".join(f"3: x    inet {cidr} brd 0" for cidr in w["addrs"])
     if a[:3] == ["-4", "route", "show"]:
@@ -169,14 +234,14 @@ def ip(w, a):
     fail(f"fake ip: unsupported {a}")
 
 
-def nmcli(w, a):
+def nmcli(w: World, a: List[str]) -> Output:
     if a[:2] == ["device", "set"]:
         return ""
     if a[:2] == ["connection", "load"]:
         text = Path(a[2]).read_text()
-        con_id = re.search(r"^id=(.+)$", text, re.M).group(1)
-        ssid = bytes(int(b) for b in re.search(r"^ssid=(.+)$", text, re.M).group(1).strip(";").split(";")).decode()
-        iface = re.search(r"^interface-name=(.+)$", text, re.M).group(1)
+        con_id = setting("id", text)
+        ssid = bytes(int(b) for b in setting("ssid", text).strip(";").split(";")).decode()
+        iface = setting("interface-name", text)
         w["nm"][con_id] = {"iface": iface, "ssid": ssid, "active": False}
         return ""
     if a[:3] == ["general", "reload", "conf"]:
@@ -188,7 +253,7 @@ def nmcli(w, a):
         if con is None:
             fail("Error: unknown connection", 10)
         con["active"] = True
-        w["ifaces"][con["iface"]].update(type="AP", ssid=con["ssid"])
+        w["ifaces"][con["iface"]].update({"type": "AP", "ssid": con["ssid"]})
         return "Connection successfully activated"
     if a[:2] == ["connection", "down"]:
         con = w["nm"].get(a[-1])
@@ -196,7 +261,7 @@ def nmcli(w, a):
             fail("Error: not active", 10)
         con["active"] = False
         if con["iface"] in w["ifaces"]:
-            w["ifaces"][con["iface"]].update(type="managed", ssid=None)
+            w["ifaces"][con["iface"]].update({"type": "managed", "ssid": None})
         return ""
     if a[:2] == ["connection", "delete"]:
         w["nm"].pop(a[-1], None)
@@ -206,29 +271,30 @@ def nmcli(w, a):
     fail(f"fake nmcli: unsupported {a}")
 
 
-def hostapd(w, a):
+def hostapd(w: World, a: List[str]) -> Output:
     if w["hostapd_fails"]:
         fail("nl80211: Could not configure driver mode", 1)
     conf = Path(a[-1]).read_text()
     if any(option in conf for option in w.get("hostapd_rejects", [])):
         fail("Line 12: unknown configuration item", 1)
-    iface = re.search(r"^interface=(.+)$", conf, re.M).group(1)
+    iface = setting("interface", conf)
     w["hostapd_conf"] = conf
     if not w.get("hostapd_never_enables"):  # e.g. NetworkManager holding the interface
-        w["ifaces"][iface]["ssid"] = bytes.fromhex(re.search(r"^ssid2=(.+)$", conf, re.M).group(1)).decode()
+        w["ifaces"][iface]["ssid"] = bytes.fromhex(setting("ssid2", conf)).decode()
     return ("daemon", a[a.index("-P") + 1])
 
 
-def dnsmasq(w, a):
+def dnsmasq(w: World, a: List[str]) -> Output:
     pidfile = next(x.split("=", 1)[1] for x in a if x.startswith("--pid-file="))
     return ("daemon", pidfile)
 
 
-def hostapd_cli(w, a):
+def hostapd_cli(w: World, a: List[str]) -> Output:
     iface = a[a.index("-i") + 1]
     cmd = a[a.index("-i") + 2 :]
     if cmd == ["status"]:
-        enabled = w["ifaces"].get(iface, {}).get("ssid")
+        entry = w["ifaces"].get(iface)
+        enabled = entry.get("ssid") if entry else None
         return f"state={'ENABLED' if enabled else 'DISABLED'}\nphy=phy0"
     if cmd == ["all_sta"]:
         return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]" for s in w["stations"])
@@ -236,7 +302,7 @@ def hostapd_cli(w, a):
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[1]]
         return "OK"
     if cmd[0] in ("deny_acl", "accept_acl"):
-        acl = w.setdefault("denied" if cmd[0] == "deny_acl" else "accepted", [])
+        acl = w.setdefault("denied", []) if cmd[0] == "deny_acl" else w.setdefault("accepted", [])
         if cmd[1] == "ADD_MAC" and cmd[2] not in acl:
             acl.append(cmd[2])
         elif cmd[1] == "DEL_MAC" and cmd[2] in acl:
@@ -245,7 +311,7 @@ def hostapd_cli(w, a):
     fail(f"fake hostapd_cli: unsupported {a}")
 
 
-def iptables(w, a):
+def iptables(w: World, a: List[str]) -> Output:
     table, op, chain = a[a.index("-t") + 1], a[3], a[4]
     rule = " ".join([table, chain, *a[6 if op == "-I" else 5 :]])
     if op == "-I":
@@ -257,17 +323,34 @@ def iptables(w, a):
     fail("iptables: Bad rule (does a matching rule exist in that chain?).", 1)
 
 
-def tc(w, a):
+def tc(w: World, a: List[str]) -> Output:
     w.setdefault("tc", []).append(" ".join(a))
     return ""
 
 
-def main(tool):
+def silent(w: World, a: List[str]) -> Output:
+    return ""
+
+
+TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
+    "iw": iw,
+    "ip": ip,
+    "nmcli": nmcli,
+    "hostapd": hostapd,
+    "dnsmasq": dnsmasq,
+    "hostapd_cli": hostapd_cli,
+    "iptables": iptables,
+    "tc": tc,
+    "lspci": silent,
+    "lsusb": silent,
+}
+
+
+def main(tool: str) -> None:
     args = sys.argv[1:]
     with world() as w:
         w["calls"].append([tool, *args])
-        handler = {"lspci": lambda w, a: "", "lsusb": lambda w, a: ""}.get(tool) or globals()[tool]
-        result = handler(w, args)
+        result = TOOL_HANDLERS[tool](w, args)
     if isinstance(result, tuple) and result[0] == "daemon":
         daemonize(result[1], lambda: None)
     if result:

@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
+from typing import Callable, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
+
+from twinfi_cli.schema import Detect, Status
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, adaptive_tabs, esc, toolbar
@@ -15,10 +17,10 @@ from .helpers import HIDDEN_POLL_INTERVAL, POLL_INTERVAL
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
+from .protocols import Tray
 from .share import ShareDialog
 
-if TYPE_CHECKING:
-    from .app import AppTray
+T = TypeVar("T")
 
 
 class TwinfiWindow(Adw.ApplicationWindow):
@@ -26,12 +28,12 @@ class TwinfiWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="Hotspot", default_width=640, default_height=760)
         self.set_size_request(360, 480)
         self.backend = backend
-        self.data: Dict[str, Any] = {}
-        self.detect: Dict[str, Any] = {}
+        self.data: Optional[Status] = None  # None until `twinfi status` worked
+        self.detect: Optional[Detect] = None
         self.busy = False
         self._refreshing = False
         self._last_refresh = 0.0
-        self.tray: Optional[AppTray] = None  # set by the app when a system tray shows its icon
+        self.tray: Optional[Tray] = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
 
         self.hotspot_page = HotspotPage(self)
@@ -67,23 +69,18 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.add_action(refresh)
 
         self.refresh()
-        self.run_async(self.backend.detect, self._on_detect)
+        self.run_async(self.backend.detect, self._on_detect, _no_document)
         self._poll_id = GLib.timeout_add_seconds(POLL_INTERVAL, self._on_poll)
         self.connect("close-request", self._on_close)
         self.connect("notify::visible", self._on_visible)
 
     # ── background work ───────────────────────────────────────────────────────
 
-    def run_async(
-        self,
-        work: Callable[[], Any],
-        done: Optional[Callable[[Any], object]] = None,
-        on_error: Optional[Callable[[Exception], Any]] = None,
-    ) -> None:
+    def run_async(self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]) -> None:
         """Run ``work()`` in a thread, then ``done(result)`` on the main loop.
 
-        If ``work`` raises, ``done`` still runs, with ``on_error(exc)`` (or None),
-        so the window can't stay busy forever.
+        If ``work`` raises, ``done`` still runs, with ``on_error(exc)``, so the
+        window can't stay busy forever.
         """
 
         def runner() -> None:
@@ -91,15 +88,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
                 result = work()
             except Exception as exc:
                 logging.getLogger(__name__).exception("Background task failed")
-                result = on_error(exc) if on_error is not None else None
-            if done is not None:
-                finish = done
+                result = on_error(exc)
 
-                def deliver() -> bool:
-                    finish(result)
-                    return False
+            def deliver() -> bool:
+                done(result)
+                return False
 
-                GLib.idle_add(deliver)
+            GLib.idle_add(deliver)
 
         threading.Thread(target=runner, daemon=True).start()
 
@@ -143,17 +138,17 @@ class TwinfiWindow(Adw.ApplicationWindow):
             return
         self._refreshing = True
         self._last_refresh = time.monotonic()
-        self.run_async(self.backend.status, self._on_status)
+        self.run_async(self.backend.status, self._on_status, _no_document)
 
-    def _on_status(self, data: Dict[str, Any]) -> None:
+    def _on_status(self, data: Optional[Status]) -> None:
         self._refreshing = False
-        self.data = data or {}
+        self.data = data
         for page in self.pages:
             page.update(self.data, self.detect)
         self.update_tray()
 
-    def _on_detect(self, detect: Dict[str, Any]) -> None:
-        self.detect = detect or {}
+    def _on_detect(self, detect: Optional[Detect]) -> None:
+        self.detect = detect
         self.settings_page.update_hardware(self.detect)
         self.hotspot_page.update(self.data, self.detect)
 
@@ -212,21 +207,29 @@ class TwinfiWindow(Adw.ApplicationWindow):
             if not result.ok:
                 self.toast(result.message)
                 return
-            settings = result.data.get("settings", {})
-            # "join": the running network's details (the profile may have changed since it started).
-            join = result.data.get("join") or {
-                "ssid": settings.get("ssid"),
-                "password": result.data.get("password"),
-                "hidden": bool(settings.get("hidden")),
-            }
-            if not join.get("password"):
+            config = result.config
+            settings = config.get("settings") if config else None
+            # "join": the running network's details (the profile may have changed since it
+            # started); an older CLI sends only the profile's.
+            join = config.get("join") if config else None
+            password: Optional[str]
+            if join:
+                ssid, password, hidden = join["ssid"], join["password"], join["hidden"]
+            else:
+                ssid = (settings.get("ssid") if settings else None) or ""
+                password = config.get("password") if config else None
+                hidden = bool(settings and settings.get("hidden"))
+            if not password:
                 self.toast("No password is set yet; start the hotspot once to generate one.")
                 return
-            ShareDialog(
-                self, join["ssid"], join["password"], bool(join.get("hidden")), bool(join.get("restart_needed"))
-            ).present()
+            ShareDialog(self, ssid, password, hidden, bool(join and join.get("restart_needed"))).present()
 
         self.run_async(self.backend.secrets, done, failed_result)
+
+
+def _no_document(_exc: Exception) -> None:
+    """A status or detect run that raised: as if the command had failed."""
+    return None
 
 
 def failed_result(exc: Exception) -> Result:
