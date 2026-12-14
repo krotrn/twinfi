@@ -105,6 +105,7 @@ def cmd_stop(args) -> int:
     hotspot.require_root("Stopping the hotspot")
     output.head("twinfi — Stopping hotspot")
     before = hotspot.current()
+    hotspot.request_stop()  # before anything: a watcher must not restart what is being stopped
     watched = guard.stop()  # first, so it can't restart what is being stopped
     st = hotspot.stop() or before
     if getattr(args, "for_resume", False) and st is not None:

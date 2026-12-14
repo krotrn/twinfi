@@ -52,6 +52,37 @@ class IptablesTests(unittest.TestCase):
         self.assertEqual(len(sh.matching("iptables")), 2 * len(firewall.IptablesBackend.rules(AP, NET)))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
+    def test_notes_a_native_nftables_drop_policy(self):
+        # Arch with nftables.service: iptables-nft is "iptables", and /etc/nftables.conf drops.
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout=(
+                "table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n"
+                "\t}\n}\n"
+                "table inet filter {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n"
+                "\t}\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n"
+            ),
+        )
+        record = firewall.apply(AP, NET)
+        self.assertEqual(record["backend"], "iptables")
+        notes = firewall.caveats(AP, record)
+        self.assertEqual(len(notes), 2)
+        self.assertIn(f"allow forwarding from {AP}", notes[0])
+
+    def test_no_note_for_iptables_own_drop_policy(self):
+        # Docker and ufw set iptables' FORWARD policy to DROP; twinfi's rules come first there.
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout="table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n",
+        )
+        self.assertEqual(firewall.caveats(AP, firewall.apply(AP, NET)), [])
+
     def test_partial_failure_rolls_back_rules_and_forwarding(self):
         sh = FakeShell(["iptables"]).install(self)
         sh.on("iptables", "-w", "-t", "filter", "-I", "INPUT", rc=1, stderr="no xt_comment")

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..core import paths, shell
 from ..core.errors import SetupError
@@ -55,7 +55,10 @@ class IptablesBackend:
 
     @staticmethod
     def caveats(ap_iface: str) -> List[str]:
-        return []
+        # iptables may run on nftables (iptables-nft) next to native nftables tables, such
+        # as Arch's default nftables.conf, whose drop policies twinfi's rules can't override.
+        # Its own "ip filter" table doesn't count: twinfi's rules come first there (ufw, Docker).
+        return nft_drop_caveats(ap_iface, skip_tables={("ip", "filter")})
 
     @staticmethod
     def rules(ap_iface: str, subnet: str) -> List[Tuple[str, str, List[str]]]:
@@ -121,23 +124,47 @@ table ip {cls.TABLE} {{
 
     @staticmethod
     def caveats(ap_iface: str) -> List[str]:
-        # A drop in any table's base chain is final, so twinfi's own accepts can't override it.
-        ruleset = shell.out(["nft", "list", "ruleset"])
-        notes = []
-        if re.search(r"hook forward[^\n]*\n?[^}]*policy drop", ruleset):
-            notes.append(
-                "Another nftables forward chain has 'policy drop', so clients may get no internet: "
-                f"allow forwarding from {ap_iface} in your nftables config."
-            )
-        if re.search(r"hook input[^\n]*\n?[^}]*policy drop", ruleset):
-            notes.append(
-                "Another nftables input chain has 'policy drop', so clients may get no address or DNS: "
-                f"allow UDP 67 and UDP/TCP 53 on {ap_iface} in your nftables config."
-            )
-        return notes
+        return nft_drop_caveats(ap_iface, skip_tables={("ip", NftablesBackend.TABLE)})
 
     def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])
+
+
+def dropping_hooks(ruleset: str, skip_tables: Set[Tuple[str, str]]) -> Set[str]:
+    """Hooks ("input", "forward") that a base chain of ``nft list ruleset`` output drops by default.
+
+    Tables in ``skip_tables`` (family, name) don't count.
+    """
+    hooks: Set[str] = set()
+    table: Optional[Tuple[str, str]] = None
+    for line in ruleset.splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0] == "table":
+            table = (words[1], words[2])
+            continue
+        hook = re.search(r"\bhook (input|forward)\b", line)
+        if hook and table not in skip_tables and re.search(r"\bpolicy drop\b", line):
+            hooks.add(hook.group(1))
+    return hooks
+
+
+def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]]) -> List[str]:
+    """A drop in any table's base chain is final, so twinfi's own accepts can't override it."""
+    if not shell.have("nft"):
+        return []
+    hooks = dropping_hooks(shell.out(["nft", "list", "ruleset"]), skip_tables)
+    notes = []
+    if "forward" in hooks:
+        notes.append(
+            "Another nftables forward chain has 'policy drop', so clients may get no internet: "
+            f"allow forwarding from {ap_iface} in your nftables config."
+        )
+    if "input" in hooks:
+        notes.append(
+            "Another nftables input chain has 'policy drop', so clients may get no address or DNS: "
+            f"allow UDP 67 and UDP/TCP 53 on {ap_iface} in your nftables config."
+        )
+    return notes
 
 
 class FirewalldBackend:
