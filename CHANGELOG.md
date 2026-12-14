@@ -53,6 +53,12 @@ All notable changes to this project are documented here. The format follows
   taking the hotspot down, or while it waited for the WiFi before a
   restart, it started the hotspot again. A stop now holds off the
   watcher's restarts until the next start.
+- `twinfi uninstall` could have the hotspot restarted by `twinfi.service`'s
+  watcher while it removed twinfi.
+- The app said only "Settings saved." (or "Using profile …") while the
+  hotspot ran, though the changes apply at the next start; it now says so.
+  The CLI's restart hint now appears only when a setting's value changed,
+  not whenever one is named.
 - A failed first start of the service (no WiFi at boot) kept retrying
   after `twinfi stop`; the retries now end there too.
 - Arch with `nftables.service`: the default `/etc/nftables.conf` drops

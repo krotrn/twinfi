@@ -162,6 +162,7 @@ def cmd_uninstall(args) -> int:
         return 1
     output.blank()
 
+    hotspot.request_stop()  # twinfi.service's watcher must not restart it meanwhile
     guard.stop()  # first, so it can't restart what is being stopped
     st = hotspot.stop()
     if st:

@@ -126,9 +126,15 @@ def cmd_config(args) -> int:
     if settings:
         hotspot.require_root("Changing the configuration")
         output.head("twinfi — Configuration")
-        # blocked_macs and client_limits alone are applied at once (apply_settings says so); the rest at the next start.
-        needs_restart = not set(settings) <= LIVE_KEYS
+        before = store.load()
         config = apply_settings(settings)
+        # blocked_macs and client_limits are applied at once (apply_settings says so); other
+        # changes at the next start. Settings saved with their current value change nothing.
+        needs_restart = model.active_name(before) != model.active_name(config) or any(
+            model.active_profile(before).get(key) != model.active_profile(config).get(key)
+            for key in model.PROFILE_KEYS
+            if key not in LIVE_KEYS
+        )
         if args.generate_password:
             output.reveal_secret("New password", config["password"])
         if needs_restart and hotspot.current():

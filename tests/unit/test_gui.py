@@ -370,6 +370,17 @@ class BackendTests(unittest.TestCase):
         with mock.patch.object(backend.subprocess, "run", side_effect=PermissionError(1, "Operation not permitted")):
             self.assertEqual(self.b.stop().message, "Could not run twinfi: Operation not permitted")
 
+    def test_says_when_a_saved_change_waits_for_a_restart(self):
+        later = subprocess.CompletedProcess([], 0, "  →  Restart the hotspot to apply: sudo twinfi stop\n", "")
+        with mock.patch.object(backend.subprocess, "run", return_value=later):
+            self.assertEqual(
+                self.b.set_config({"band": "a"}).message, "Settings saved. Restart the hotspot to use them."
+            )
+            self.assertEqual(self.b.use_profile("travel").message, "Using profile “travel” from the next start.")
+        now = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(backend.subprocess, "run", return_value=now):
+            self.assertEqual(self.b.set_config({"band": "a"}).message, "Settings saved.")
+
     def test_secrets(self):
         payload = {"settings": {"ssid": "S"}, "password": "p4ssword"}
         with mock.patch.object(backend.subprocess, "run", return_value=completed(out=json.dumps(payload))) as run:
