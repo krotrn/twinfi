@@ -15,12 +15,12 @@ import logging
 import os
 import secrets as _secrets
 import string
-from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Dict, Mapping, Optional, Union
 
 from ..core import fsutil, paths
+from ..schema import Config
 from . import model
 
 logger = logging.getLogger(__name__)
@@ -33,13 +33,13 @@ class _Unreadable:
 UNREADABLE = _Unreadable()
 
 
-def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+def _read_json(path: Path) -> Optional[Dict[str, object]]:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return data if isinstance(data, dict) else None
 
 
-def _load_secrets() -> Union[Dict[str, Any], _Unreadable]:
+def _load_secrets() -> Union[Dict[str, object], _Unreadable]:
     try:
         return _read_json(paths.SECRETS_PATH) or {}
     except FileNotFoundError:
@@ -63,9 +63,9 @@ def _backup_corrupt(path: Path) -> None:
         pass  # couldn't move it aside; the warning above still tells the user
 
 
-def load() -> Dict[str, Any]:
+def load() -> Config:
     """Load the config. Passwords are ``None`` when the caller can't read secrets."""
-    raw: Dict[str, Any] = {}
+    raw: Dict[str, object] = {}
     try:
         raw = _read_json(paths.CONFIG_PATH) or {}
     except FileNotFoundError:
@@ -79,8 +79,10 @@ def load() -> Dict[str, Any]:
     for name, profile in config["profiles"].items():
         if isinstance(stored, _Unreadable):
             profile["password"] = None
-        elif isinstance(stored.get(name), str) and stored[name] not in model.INSECURE_PASSWORDS:
-            profile["password"] = stored[name]
+        else:
+            password = stored.get(name)
+            if isinstance(password, str) and password not in model.INSECURE_PASSWORDS:
+                profile["password"] = password
     config["password"] = config["profiles"][config["active_profile"]]["password"]
 
     # Migrate files written by older versions (plaintext passwords, runtime keys).
@@ -90,24 +92,25 @@ def load() -> Dict[str, Any]:
     return config
 
 
-def _has_plaintext_password(raw: Dict[str, Any]) -> bool:
+def _has_plaintext_password(raw: Mapping[str, object]) -> bool:
     profiles = raw.get("profiles")
     if not isinstance(profiles, dict):
         profiles = {}
     return "password" in raw or any(isinstance(p, dict) and "password" in p for p in profiles.values())
 
 
-def save(config: Dict[str, Any]) -> None:
+def save(config: Config) -> None:
     config = model.normalize(config)
     paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
 
-    stored = {name: p["password"] for name, p in config["profiles"].items() if p.get("password")}
+    stored = {name: p["password"] for name, p in config["profiles"].items() if p["password"]}
     fsutil.atomic_write(paths.SECRETS_PATH, json.dumps(stored, indent=2) + "\n", mode=0o600)
 
-    public = deepcopy(config)
-    public.pop("password", None)
-    for profile in public["profiles"].values():
-        profile.pop("password", None)
+    public: Dict[str, object] = {key: value for key, value in config.items() if key != "password"}
+    public["profiles"] = {
+        name: {key: value for key, value in profile.items() if key != "password"}
+        for name, profile in config["profiles"].items()
+    }
     fsutil.atomic_write(paths.CONFIG_PATH, json.dumps(public, indent=2) + "\n", mode=0o644)
 
 

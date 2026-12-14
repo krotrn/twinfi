@@ -12,7 +12,7 @@ import contextvars
 import logging
 import os
 import sys
-from typing import Any, Iterator, Optional, TextIO
+from typing import Iterator, Optional, TextIO
 
 from . import log
 
@@ -109,7 +109,7 @@ def blank() -> None:
     print(file=_stream())
 
 
-def dbg(msg: str, **fields: Any) -> None:
+def dbg(msg: str, **fields: object) -> None:
     log.event("DEBUG", "debug", message=msg, **fields)
     if log.debug_enabled():
         print(f"  {C.DIM}· {msg}{C.RESET}", file=sys.stderr)

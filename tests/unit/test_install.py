@@ -6,6 +6,7 @@ import unittest
 import unittest.mock as mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import List, Tuple
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import __version__, cli
@@ -23,7 +24,7 @@ SUMS = f"""\
 """
 
 
-def run_cli(*argv):
+def run_cli(*argv: str) -> Tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = cli.main(list(argv))
@@ -31,22 +32,22 @@ def run_cli(*argv):
 
 
 class DetectTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.sh = FakeShell(tools=["dpkg", "pacman"]).install(self)
         self.sh.on("dpkg", rc=1).on("pacman", rc=1)
 
-    def test_install_sh_lives_in_prefix_lib_twinfi(self):
+    def test_install_sh_lives_in_prefix_lib_twinfi(self) -> None:
         inst = installation.detect(Path("/opt/x/lib/twinfi"))
         self.assertEqual((inst.method, inst.prefix), ("source", Path("/opt/x")))
 
-    def test_package_managers_are_asked_who_owns_the_module(self):
+    def test_package_managers_are_asked_who_owns_the_module(self) -> None:
         self.sh.on("dpkg", "-S", rc=0)
         self.assertEqual(installation.detect(Path("/usr/lib/python3/dist-packages")).method, "deb")
         self.assertTrue(self.sh.called("dpkg", "-S", "/usr/lib/python3/dist-packages/twinfi_cli/__init__.py"))
         self.sh.on("dpkg", "-S", rc=1).on("pacman", "-Qo", rc=0)
         self.assertEqual(installation.detect(Path("/usr/lib/python3.14/site-packages")).method, "pacman")
 
-    def test_git_checkout_and_pip(self):
+    def test_git_checkout_and_pip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             self.assertEqual(installation.detect(Path(tmp)).method, "checkout")
@@ -54,18 +55,18 @@ class DetectTests(unittest.TestCase):
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_latest_release_reads_sha256sums(self):
+    def test_latest_release_reads_sha256sums(self) -> None:
         with mock.patch.object(installation, "_download", return_value=SUMS.encode()):
             release = installation.latest_release()
         self.assertEqual(release.version, NEWER)
         self.assertEqual(release.asset("_all.deb"), f"twinfi_{NEWER}-1_all.deb")
 
-    def test_versions_compare_numerically(self):
+    def test_versions_compare_numerically(self) -> None:
         self.assertTrue(installation.is_newer("0.12.0", "0.11.10"))
         self.assertTrue(installation.is_newer("0.11.10", "0.11.9"))
         self.assertFalse(installation.is_newer("0.11.1", "0.11.1"))
 
-    def test_download_asset_checks_the_sum(self):
+    def test_download_asset_checks_the_sum(self) -> None:
         data = b"package"
         release = Release("1.0", {"a.deb": hashlib.sha256(data).hexdigest(), "b.deb": "0" * 64})
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(installation, "_download", return_value=data):
@@ -73,7 +74,7 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(SetupError):
                 installation.download_asset(release, "b.deb", Path(tmp))
 
-    def test_fetch_source_extracts_the_tag(self):
+    def test_fetch_source_extracts_the_tag(self) -> None:
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
             info = tarfile.TarInfo("twinfi-1.0/install.sh")
@@ -86,7 +87,7 @@ class ReleaseTests(unittest.TestCase):
             tree = installation.fetch_source("1.0", Path(tmp))
             self.assertTrue((tree / "install.sh").is_file())
 
-    def test_download_failure_is_a_setup_error(self):
+    def test_download_failure_is_a_setup_error(self) -> None:
         with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")), self.assertRaises(SetupError):
             installation.latest_release()
 
@@ -95,27 +96,27 @@ class PacmanConfTests(unittest.TestCase):
     CONF = "[options]\nHoldPkg = pacman\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n"
     REPO = "\n[twinfi]\nSigLevel = Optional TrustAll\nServer = https://github.com/krotrn/twinfi/releases/download/arch-repo\n"
 
-    def test_removes_the_appended_section(self):
+    def test_removes_the_appended_section(self) -> None:
         self.assertEqual(installation.without_pacman_repo(self.CONF + self.REPO), self.CONF)
 
-    def test_keeps_what_follows_it(self):
+    def test_keeps_what_follows_it(self) -> None:
         text = self.CONF + self.REPO + "\n#[custom]\n#Server = file:///home/custompkgs\n\n[extra]\nInclude = x\n"
         result = installation.without_pacman_repo(text)
         self.assertNotIn("twinfi", result)
         self.assertIn("#[custom]\n#Server = file:///home/custompkgs\n", result)
         self.assertIn("[extra]\nInclude = x\n", result)
 
-    def test_removes_the_section_from_before_the_rename(self):
+    def test_removes_the_section_from_before_the_rename(self) -> None:
         self.assertEqual(
             installation.without_pacman_repo(self.CONF + self.REPO.replace("[twinfi]", "[apsta]")), self.CONF
         )
 
-    def test_unchanged_without_the_section(self):
+    def test_unchanged_without_the_section(self) -> None:
         self.assertEqual(installation.without_pacman_repo(self.CONF), self.CONF)
 
 
 class UpdateTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
         as_root(self)
         self.sh = FakeShell().install(self)
@@ -125,20 +126,20 @@ class UpdateTests(unittest.TestCase):
         mock.patch.object(installation, "_download", return_value=SUMS.encode()).start()
         mock.patch("twinfi_cli.cmd.install.twinfi_binary", return_value="/usr/bin/twinfi").start()
 
-    def installed(self, method, root=Path("/usr/lib/python3/dist-packages")):
+    def installed(self, method: str, root: Path = Path("/usr/lib/python3/dist-packages")) -> None:
         mock.patch.object(installation, "detect", return_value=Installation(method, root)).start()
 
-    def commands(self):
+    def commands(self) -> List[List[str]]:
         return [[str(a) for a in c.args[0]] for c in self.visible.call_args_list]
 
-    def test_pip_and_checkout_point_elsewhere(self):
+    def test_pip_and_checkout_point_elsewhere(self) -> None:
         self.installed("pip")
         code, _, err = run_cli("update")
         self.assertEqual(code, 1)
         self.assertIn("pipx upgrade", err)
         self.visible.assert_not_called()
 
-    def test_up_to_date(self):
+    def test_up_to_date(self) -> None:
         self.installed("pacman")
         with mock.patch.object(
             installation, "_download", return_value=f"{'b' * 64}  twinfi-{__version__}.tar.gz".encode()
@@ -148,47 +149,47 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("latest version", out)
         self.visible.assert_not_called()
 
-    def test_pacman(self):
+    def test_pacman(self) -> None:
         self.installed("pacman")
         code, out, _ = run_cli("upgrade")
         self.assertEqual(code, 0)
         self.assertEqual(self.commands(), [["pacman", "-Sy", "--needed", "--noconfirm", "twinfi"]])
         self.assertIn(f"twinfi {NEWER} installed", out)
 
-    def test_deb_from_the_ppa(self):
+    def test_deb_from_the_ppa(self) -> None:
         self.installed("deb")
         self.sh.on("apt-cache", "policy", stdout="500 https://ppa.launchpadcontent.net/krotrn/apsta/ubuntu noble/main")
         run_cli("update")
         self.assertEqual(self.commands()[-1], ["apt-get", "install", "-y", "--only-upgrade", "twinfi"])
 
-    def test_deb_from_the_release_is_verified(self):
+    def test_deb_from_the_release_is_verified(self) -> None:
         self.installed("deb")
         with mock.patch.object(installation, "download_asset", return_value=Path("/tmp/x/twinfi.deb")) as download:
             run_cli("update")
         self.assertEqual(download.call_args.args[1], f"twinfi_{NEWER}-1_all.deb")
         self.assertEqual(self.commands(), [["apt-get", "install", "-y", "/tmp/x/twinfi.deb"]])
 
-    def test_package_source_behind_the_release(self):
+    def test_package_source_behind_the_release(self) -> None:
         self.installed("pacman")
         self.sh.on("/usr/bin/twinfi", "--version", stdout="twinfi 0.0.1\n")
         _, out, err = run_cli("update")
         self.assertIn("still has twinfi 0.0.1", out + err)
 
-    def test_source_reruns_install_sh_with_the_same_prefix(self):
+    def test_source_reruns_install_sh_with_the_same_prefix(self) -> None:
         self.installed("source", Path("/opt/x/lib/twinfi"))
         with mock.patch.object(installation, "fetch_source", return_value=Path("/tmp/s/twinfi")):
             run_cli("update")
         self.assertEqual(self.commands(), [["bash", "/tmp/s/twinfi/install.sh"]])
         self.assertEqual(self.visible.call_args.kwargs["env"], {"PREFIX": "/opt/x"})
 
-    def test_needs_root(self):
+    def test_needs_root(self) -> None:
         self.installed("pacman")
         with mock.patch("os.geteuid", return_value=1000):
             self.assertEqual(run_cli("update")[0], 4)
 
 
 class UninstallTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         root = isolate_paths(self)
         as_root(self)
         self.sh = FakeShell().install(self)
@@ -204,23 +205,23 @@ class UninstallTests(unittest.TestCase):
         paths.LOG_PATH.write_text("log\n")
         mock.patch("twinfi_cli.core.log._stopped", False).start()  # uninstall stops logging for the process
 
-    def installed(self, method, root=Path("/usr/lib/python3/dist-packages")):
+    def installed(self, method: str, root: Path = Path("/usr/lib/python3/dist-packages")) -> None:
         mock.patch.object(installation, "detect", return_value=Installation(method, root)).start()
 
-    def test_asks_first(self):
+    def test_asks_first(self) -> None:
         self.installed("pacman")
         with mock.patch("sys.stdin.isatty", return_value=True), mock.patch("builtins.input", return_value="n"):
             self.assertEqual(run_cli("uninstall")[0], 1)
         self.visible.assert_not_called()
         self.assertTrue(paths.CONFIG_PATH.exists())
 
-    def test_needs_yes_without_a_terminal(self):
+    def test_needs_yes_without_a_terminal(self) -> None:
         self.installed("pacman")
         with mock.patch("sys.stdin.isatty", return_value=False):
             self.assertEqual(run_cli("uninstall")[0], 2)
         self.visible.assert_not_called()
 
-    def test_pacman_removes_package_repository_and_settings(self):
+    def test_pacman_removes_package_repository_and_settings(self) -> None:
         self.installed("pacman")
         self.conf.write_text(PacmanConfTests.CONF + PacmanConfTests.REPO)
         code, out, _ = run_cli("uninstall", "--yes")
@@ -231,7 +232,7 @@ class UninstallTests(unittest.TestCase):
         self.assertFalse(paths.LOG_PATH.exists())
         self.assertIn("removed completely", out)
 
-    def test_holds_off_the_service_watcher_before_stopping(self):
+    def test_holds_off_the_service_watcher_before_stopping(self) -> None:
         self.installed("deb")
         order = mock.Mock()
         with (
@@ -242,7 +243,7 @@ class UninstallTests(unittest.TestCase):
             self.assertEqual(run_cli("uninstall", "-y", "--keep-config")[0], 0)
         self.assertEqual([c[0] for c in order.mock_calls[:2]], ["request_stop", "stop"])
 
-    def test_keep_config(self):
+    def test_keep_config(self) -> None:
         self.installed("deb")
         code, out, _ = run_cli("uninstall", "-y", "--keep-config")
         self.assertEqual(code, 0)
@@ -250,14 +251,14 @@ class UninstallTests(unittest.TestCase):
         self.assertTrue(paths.CONFIG_PATH.exists())
         self.assertFalse(paths.LOG_PATH.exists())
 
-    def test_ppa_is_removed_too(self):
+    def test_ppa_is_removed_too(self) -> None:
         self.installed("deb")
         self.sh.tools.add("add-apt-repository")
         self.sh.on("apt-cache", "policy", stdout="500 https://ppa.launchpadcontent.net/krotrn/apsta/ubuntu noble/main")
         run_cli("uninstall", "-y")
         self.assertEqual(self.visible.call_args.args[0], ["add-apt-repository", "--remove", "-y", "ppa:krotrn/apsta"])
 
-    def test_source_runs_a_copy_of_install_sh(self):
+    def test_source_runs_a_copy_of_install_sh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lib = Path(tmp) / "lib" / "twinfi"
             lib.mkdir(parents=True)
@@ -270,7 +271,7 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(argv[2:], ["--uninstall"])
         self.assertEqual(self.visible.call_args.kwargs["env"], {"PREFIX": tmp})
 
-    def test_pip_cleans_up_and_says_how_to_remove_the_package(self):
+    def test_pip_cleans_up_and_says_how_to_remove_the_package(self) -> None:
         self.installed("pip")
         code, _, err = run_cli("uninstall", "-y")
         self.assertEqual(code, 0)
@@ -278,14 +279,14 @@ class UninstallTests(unittest.TestCase):
         self.assertIn("pipx uninstall", err)
         self.assertFalse(paths.CONFIG_DIR.exists())
 
-    def test_package_manager_failure_stops_before_deleting_settings(self):
+    def test_package_manager_failure_stops_before_deleting_settings(self) -> None:
         self.installed("pacman")
         self.visible.return_value = shell.Result(["pacman"], 1, "", "")
         code, _, _ = run_cli("uninstall", "-y")
         self.assertEqual(code, 1)
         self.assertTrue(paths.CONFIG_PATH.exists())
 
-    def test_boot_service_is_turned_off_only_when_there_is_one(self):
+    def test_boot_service_is_turned_off_only_when_there_is_one(self) -> None:
         self.installed("pip")
         run_cli("uninstall", "-y")
         self.disable.assert_not_called()

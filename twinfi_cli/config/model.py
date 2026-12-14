@@ -18,9 +18,10 @@ readers don't need to understand profiles.
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Mapping, Optional
 
 from ..core.errors import UsageError
+from ..schema import Config, Profile
 from . import validate
 
 PROFILE_KEYS = (
@@ -38,9 +39,8 @@ PROFILE_KEYS = (
     "client_limits",
 )
 MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
-_CHOICE_KEYS = ("band", "channel", "width", "security", "method")
 
-DEFAULT_PROFILE: Dict[str, Any] = {
+DEFAULT_PROFILE: Profile = {
     "ssid": "twinfi-hotspot",
     "password": None,  # generated randomly on first start; never a shared default
     "band": "auto",  # or "bg" (2.4 GHz), "a" (5 GHz)
@@ -64,51 +64,103 @@ INSECURE_PASSWORDS = frozenset({"changeme123"})
 _LEGACY_RUNTIME_KEYS = ("ap_interface", "base_interface", "active_con_name", "start_method")
 
 
-def _normalize_profile(values: Dict[str, Any]) -> Dict[str, Any]:
-    profile = {}
-    for key in PROFILE_KEYS:
-        val = values.get(key, DEFAULT_PROFILE[key])
-        if key == "interface" and isinstance(val, str) and val.lower() in ("", "none", "null"):
-            val = None
-        if key == "password" and val in INSECURE_PASSWORDS:
-            val = None
-        if key == "channel" and val == "6" and "method" not in values:
-            # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
-            # scan; profiles from then (no "method" key yet) mean "pick for me".
-            val = "auto"
-        if key in ("hidden", "client_limits", *_CHOICE_KEYS, *MAC_LIST_KEYS):
-            val = _coerce(key, val)
-        profile[key] = val
-    return profile
+# Hand-edited files may hold other types, or strings, for any setting: each is
+# read into its declared type, and an invalid value gives the default.
 
 
-def _coerce(key: str, val: Any) -> Any:
-    """Hand-edited files may hold strings for these; fall back to the default if invalid."""
+def _text(val: object, default: str) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, int) and not isinstance(val, bool):
+        return str(val)  # e.g. a numeric network name written without quotes
+    return default
+
+
+def _optional_text(val: object) -> Optional[str]:
+    return val if isinstance(val, str) else None
+
+
+def _flag(val: object) -> bool:
+    if isinstance(val, bool):
+        return val
     try:
-        if key == "hidden":
-            return val if isinstance(val, bool) else validate.flag(str(val))
-        if key == "client_limits":
-            if isinstance(val, dict):
-                val = ",".join(f"{mac}={speed}" for mac, speed in val.items())
-            return validate.limit_map(val) if isinstance(val, str) else None
-        if key in _CHOICE_KEYS:
-            return validate.VALIDATORS[key](str(val)) if val not in (None, "") else DEFAULT_PROFILE[key]
-        if isinstance(val, list):
-            val = ",".join(str(v) for v in val)
+        return validate.flag(str(val))
+    except UsageError:
+        return DEFAULT_PROFILE["hidden"]
+
+
+def _choice(key: str, val: object, default: str) -> str:
+    """band, channel, width, security or method."""
+    if val is None or val == "":
+        return default
+    try:
+        checked = validate.VALIDATORS[key](str(val))
+    except UsageError:
+        return default
+    return checked if isinstance(checked, str) else default
+
+
+def _mac_list(val: object) -> Optional[List[str]]:
+    if isinstance(val, list):
+        val = ",".join(str(v) for v in val)
+    try:
         return validate.mac_list(val) if isinstance(val, str) else None
     except UsageError:
-        return DEFAULT_PROFILE[key]
+        return None
 
 
-def normalize(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _limits(val: object) -> Optional[Dict[str, int]]:
+    if isinstance(val, dict):
+        val = ",".join(f"{mac}={speed}" for mac, speed in val.items())
+    try:
+        return validate.limit_map(val) if isinstance(val, str) else None
+    except UsageError:
+        return None
+
+
+def _normalize_profile(values: Mapping[str, object]) -> Profile:
+    defaults: Mapping[str, object] = DEFAULT_PROFILE
+
+    def raw(key: str) -> object:
+        return values.get(key, defaults[key])
+
+    interface = _optional_text(raw("interface"))
+    if interface is not None and interface.lower() in ("", "none", "null"):
+        interface = None
+    password = _optional_text(raw("password"))
+    if password in INSECURE_PASSWORDS:
+        password = None
+    channel = raw("channel")
+    if channel == "6" and "method" not in values:
+        # apsta <= 0.8 stored "6" as a fallback nobody chose and overrode it with a
+        # scan; profiles from then (no "method" key yet) mean "pick for me".
+        channel = "auto"
+    return {
+        "ssid": _text(raw("ssid"), DEFAULT_PROFILE["ssid"]),
+        "password": password,
+        "band": _choice("band", raw("band"), DEFAULT_PROFILE["band"]),
+        "channel": _choice("channel", channel, DEFAULT_PROFILE["channel"]),
+        "width": _choice("width", raw("width"), DEFAULT_PROFILE["width"]),
+        "security": _choice("security", raw("security"), DEFAULT_PROFILE["security"]),
+        "method": _choice("method", raw("method"), DEFAULT_PROFILE["method"]),
+        "interface": interface,
+        "hidden": _flag(raw("hidden")),
+        "allowed_macs": _mac_list(raw("allowed_macs")),
+        "blocked_macs": _mac_list(raw("blocked_macs")),
+        "client_limits": _limits(raw("client_limits")),
+    }
+
+
+def normalize(raw: Optional[Mapping[str, object]]) -> Config:
     """Return a complete, canonical config from whatever was on disk."""
-    raw = raw if isinstance(raw, dict) else {}
-    profiles_in = raw.get("profiles") if isinstance(raw.get("profiles"), dict) else None
+    raw = raw if isinstance(raw, Mapping) else {}
+    stored = raw.get("profiles")
+    profiles_in: Mapping[object, object] = stored if isinstance(stored, dict) and stored else {}
     if not profiles_in:
         # Pre-profile configs kept the values at the top level.
         profiles_in = {"default": {k: raw[k] for k in PROFILE_KEYS if k in raw}}
 
-    profiles = {}
+    profiles: Dict[str, Profile] = {}
     for name, values in profiles_in.items():
         if isinstance(name, str) and name.strip():
             profiles[name.strip()] = _normalize_profile(values if isinstance(values, dict) else {})
@@ -119,49 +171,48 @@ def normalize(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(active, str) or active not in profiles:
         active = "default" if "default" in profiles else sorted(profiles)[0]
 
-    config = {"active_profile": active, "profiles": profiles}
-    config.update(profiles[active])
-    return config
+    return {"active_profile": active, "profiles": profiles, **profiles[active]}
 
 
-def had_legacy_runtime_keys(raw: Dict[str, Any]) -> bool:
+def had_legacy_runtime_keys(raw: Mapping[str, object]) -> bool:
     return any(raw.get(k) is not None for k in _LEGACY_RUNTIME_KEYS)
 
 
-def profile_names(config: Dict[str, Any]) -> List[str]:
+def profile_names(config: Config) -> List[str]:
     return sorted(config["profiles"])
 
 
-def active_name(config: Dict[str, Any]) -> str:
-    name: str = config["active_profile"]
-    return name
+def active_name(config: Config) -> str:
+    return config["active_profile"]
 
 
-def active_profile(config: Dict[str, Any]) -> Dict[str, Any]:
-    return dict(config["profiles"][config["active_profile"]])
+def active_profile(config: Config) -> Profile:
+    return config["profiles"][config["active_profile"]].copy()
 
 
-def _resync(config: Dict[str, Any]) -> Dict[str, Any]:
-    synced = normalize(config)
-    config.clear()
-    config.update(synced)
+def _resync(config: Config) -> Config:
+    """Normalize ``config`` in place (callers hold on to it); every key is always present."""
+    config.update(normalize(config))
     return config
 
 
-def use_profile(config: Dict[str, Any], name: str) -> None:
+def use_profile(config: Config, name: str) -> None:
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}", hints=["List profiles with: twinfi profile list"])
     config["active_profile"] = name
     _resync(config)
 
 
-def set_field(config: Dict[str, Any], key: str, value: Optional[str]) -> None:
+def set_field(config: Config, key: str, value: Optional[str]) -> None:
     """Validate and set ``key`` on the active profile."""
-    config["profiles"][config["active_profile"]][key] = validate.profile_value(key, value)
+    name = config["active_profile"]
+    profile: Dict[str, object] = dict(config["profiles"][name])
+    profile[key] = validate.profile_value(key, value)
+    config["profiles"][name] = _normalize_profile(profile)
     _resync(config)
 
 
-def create_profile(config: Dict[str, Any], name: str, from_profile: Optional[str] = None) -> None:
+def create_profile(config: Config, name: str, from_profile: Optional[str] = None) -> None:
     name = validate.profile_name(name)
     if name in config["profiles"]:
         raise UsageError(f"Profile already exists: {name}")
@@ -172,13 +223,13 @@ def create_profile(config: Dict[str, Any], name: str, from_profile: Optional[str
     _resync(config)
 
 
-def _profile_named(config: Dict[str, Any], name: Optional[str]) -> Dict[str, Any]:
+def _profile_named(config: Config, name: Optional[str]) -> Profile:
     """Profile ``name`` if it exists, else the active one."""
-    profile: Dict[str, Any] = config["profiles"][name if name in config["profiles"] else config["active_profile"]]
-    return profile
+    profiles = config["profiles"]
+    return profiles[name] if name is not None and name in profiles else profiles[config["active_profile"]]
 
 
-def set_blocked(config: Dict[str, Any], mac: str, blocked: bool, profile_name: Optional[str] = None) -> bool:
+def set_blocked(config: Config, mac: str, blocked: bool, profile_name: Optional[str] = None) -> bool:
     """Add ``mac`` to (or remove it from) a profile's blocklist; True if that changed it.
 
     The profile is ``profile_name`` if it exists, else the active one.
@@ -194,7 +245,7 @@ def set_blocked(config: Dict[str, Any], mac: str, blocked: bool, profile_name: O
     return True
 
 
-def set_limit(config: Dict[str, Any], mac: str, kbps: Optional[int], profile_name: Optional[str] = None) -> bool:
+def set_limit(config: Config, mac: str, kbps: Optional[int], profile_name: Optional[str] = None) -> bool:
     """Save (or with None, remove) a speed limit in a profile; True if that changed it.
 
     The profile is ``profile_name`` if it exists, else the active one.
@@ -215,7 +266,7 @@ def set_limit(config: Dict[str, Any], mac: str, kbps: Optional[int], profile_nam
     return True
 
 
-def delete_profile(config: Dict[str, Any], name: str, running: Optional[str] = None) -> None:
+def delete_profile(config: Config, name: str, running: Optional[str] = None) -> None:
     """Delete profile ``name``; ``running`` is the running hotspot's profile, which must stay."""
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}")

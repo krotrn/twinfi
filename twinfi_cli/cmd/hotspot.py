@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 from ..core import fsutil, output, paths
 from ..core.output import C
@@ -36,7 +36,7 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         apply_settings(settings, quiet=True)
 
 
-def _resume_marker() -> Optional[Dict[str, Any]]:
+def _resume_marker() -> Optional[Dict[str, object]]:
     """The options `stop --for-resume` saved, or None if there is nothing to resume. Removes the marker."""
     try:
         text = paths.RESUME_MARKER.read_text(encoding="utf-8")
@@ -92,7 +92,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         # Only on a terminal: under systemd stdout lands in the journal.
         from ..config import store
 
-        output.reveal_secret("Password", store.load()["password"])
+        password = store.load()["password"]
+        if password:
+            output.reveal_secret("Password", password)
     else:
         output.info("Show the password with: sudo twinfi config --show-password")
     if watching and st.same_channel_required:

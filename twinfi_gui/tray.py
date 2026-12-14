@@ -15,7 +15,7 @@ registers itself then.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from gi.repository import Gio, GLib
 
@@ -151,7 +151,9 @@ def register_object(bus: Gio.DBusConnection, path: str, iface: Gio.DBusInterface
     return reg_id
 
 
-def _props_call(props: Dict[str, Any], method: str, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+def _props_call(
+    props: Dict[str, GLib.Variant], method: str, params: GLib.Variant, invocation: Gio.DBusMethodInvocation
+) -> None:
     """Answer org.freedesktop.DBus.Properties calls from a dict of variants."""
     if method == "Get":
         name = params.unpack()[1]
@@ -323,7 +325,7 @@ class TrayIcon:
 
     # ── org.kde.StatusNotifierItem ────────────────────────────────────────────
 
-    def _item_props(self) -> Dict[str, Any]:
+    def _item_props(self) -> Dict[str, GLib.Variant]:
         v = GLib.Variant
         return {
             "Category": v("s", "Hardware"),
@@ -382,7 +384,7 @@ class TrayIcon:
             add(item, 0)
         return nodes
 
-    def _menu_item_props(self, item_id: int) -> Dict[str, Any]:
+    def _menu_item_props(self, item_id: int) -> Dict[str, GLib.Variant]:
         v = GLib.Variant
         item, children = self._nodes[item_id]
         if item is None:
@@ -402,7 +404,7 @@ class TrayIcon:
             props["toggle-state"] = v("i", int(item.checked))
         return props
 
-    def _layout(self, item_id: int) -> Tuple[int, Dict[str, Any], List[GLib.Variant]]:
+    def _layout(self, item_id: int) -> Tuple[int, Dict[str, GLib.Variant], List[GLib.Variant]]:
         """``(ia{sv}av)`` for an item and everything below it."""
         children = [GLib.Variant("(ia{sv}av)", self._layout(child)) for child in self._nodes[item_id][1]]
         return item_id, self._menu_item_props(item_id), children

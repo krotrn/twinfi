@@ -55,7 +55,7 @@ The test suite needs **no root and no WiFi hardware**:
 make test       # python -m unittest discover -s tests -t .
 make coverage   # same, with a coverage report (CI requires ≥ 94 %)
 make lint       # ruff check + ruff format --check
-make typecheck  # mypy --strict (the CLI and the whole GUI, GTK code included)
+make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts)
 make fmt        # apply formatting
 make gui        # run the desktop app from this checkout
 make gui-smoke  # build every GUI view headlessly (see below)
@@ -122,7 +122,11 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
   (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`, `chore:`).
 - Add a line to `CHANGELOG.md` under "Unreleased" for user-visible changes.
 - `--json` output is a public interface ([docs/json-output.md](docs/json-output.md)):
-  add keys freely, and document renames or removals in the changelog.
+  add keys freely, and document renames or removals in the changelog. Add a
+  key to its `TypedDict` in `twinfi_cli/schema.py` too; the integration tests
+  fail on keys the type doesn't declare.
+- Everything is typed, tests included: write no `Any` (mypy rejects it). Give
+  JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`.
 
 ## Releasing (maintainers)
 

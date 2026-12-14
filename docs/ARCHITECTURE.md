@@ -232,12 +232,18 @@ in `ps`.
 `status`, `detect`, `config`, `clients` and `start` accept `--json`. The GUI is
 built on that output and scripts may be too, so treat its keys as a public
 interface: add keys freely, but don't rename or remove them without a
-changelog entry. The keys are documented in [json-output.md](json-output.md).
+changelog entry. The keys are documented in [json-output.md](json-output.md),
+and typed (as `TypedDict`s) in `twinfi_cli/schema.py`: the CLI builds each
+document as its type, the GUI reads it as that type, and the integration
+tests check every `--json` output against it at runtime
+(`schema.problems`). The state file is read back through the same check, so
+one written with wrong types counts as unreadable.
 
 ## The GUI
 
 `twinfi_gui` is a GTK 4 / libadwaita application, and a *client of the CLI*.
-It never imports `twinfi_cli` logic (only its version string). That gives one
+It never imports `twinfi_cli` logic, only its version string and the types of
+the JSON documents it reads (`twinfi_cli/schema.py`). That gives one
 implementation of every operation, one privilege boundary, and a GUI that
 can't put the system into states the CLI can't explain.
 
@@ -257,6 +263,8 @@ pages/        one class per tab, each builds its widgets and exposes update(data
 share.py      Share dialog (QR code + password)
 compat.py     newest libadwaita widget when available, fallback otherwise
 backend.py    runs `twinfi … --json` and `pkexec twinfi …` (no GTK, unit-tested)
+protocols.py  what the pages need from the window, and the window from the tray,
+              as typing Protocols (keeps the modules free of import cycles)
 helpers.py    pure formatting / text logic (no GTK, unit-tested)
 ```
 
@@ -396,6 +404,8 @@ flags are completable without extra work.
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 (`make check` runs lint, type check and coverage, as CI does). CI enforces
 ≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
-strict mode over the CLI and the whole GUI; GTK code is checked against the
-pygobject-stubs type stubs. GTK widget code is exercised by the smoke test
-instead of unit tests.
+strict mode, with no explicit `Any`, over the CLI, the whole GUI, the tests
+and the scripts; GTK code is checked against the pygobject-stubs type stubs.
+GTK widget code is exercised by the smoke test instead of unit tests. Tests
+of code that reads the JSON documents build complete ones with
+`tests/documents.py`, which `test_schema.py` checks against the types.

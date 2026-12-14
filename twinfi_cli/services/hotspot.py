@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import os
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -20,6 +20,7 @@ from ..hw import capability, interfaces
 from ..net import channels, clients, iface, nm, strategies
 from ..net.strategies import StartContext, Strategy
 from ..net.transaction import Transaction
+from ..schema import Config, Join, JoinStatus, ResumeOptions, Status
 from ..state import HotspotState
 from . import autostart
 
@@ -58,7 +59,7 @@ def request_stop() -> None:
     fsutil.atomic_write(paths.STOP_REQUEST, "", mode=0o644)
 
 
-def load_settings(opts: StartOptions) -> Dict[str, Any]:
+def load_settings(opts: StartOptions) -> Config:
     """The configuration a start uses: ``opts.profile``'s settings, else the active profile's.
 
     Not saved: the active profile stays what it is. An unknown profile, or one with
@@ -66,7 +67,8 @@ def load_settings(opts: StartOptions) -> Dict[str, Any]:
     """
     config = store.load()
     name = opts.profile
-    if not name or name == model.active_name(config) or not (config["profiles"].get(name) or {}).get("password"):
+    profile = config["profiles"].get(name) if name else None
+    if not name or name == model.active_name(config) or profile is None or not profile["password"]:
         return config
     config = copy.deepcopy(config)
     model.use_profile(config, name)
@@ -113,11 +115,12 @@ def _reap_stale() -> None:
 # ── start ─────────────────────────────────────────────────────────────────────
 
 
-def select_interface(config: Dict[str, Any], override: Optional[str]) -> interfaces.WifiInterface:
+def select_interface(configured: Optional[str], override: Optional[str]) -> interfaces.WifiInterface:
+    """The interface to host on: ``override``, else the configured one, else the best client interface."""
     ifaces = interfaces.client_interfaces()
     if not ifaces:
         raise HardwareError("No WiFi interfaces found.", hints=["Check: twinfi detect"])
-    wanted = override or config.get("interface")
+    wanted = override or configured
     if wanted:
         for candidate in ifaces:
             if candidate.name == wanted:
@@ -130,7 +133,7 @@ def select_interface(config: Dict[str, Any], override: Optional[str]) -> interfa
     return sorted(ifaces, key=lambda i: (i.connected_ssid is None, i.state != "UP", i.name))[0]
 
 
-def ensure_password(config: Dict[str, Any]) -> Optional[str]:
+def ensure_password(config: Config) -> Optional[str]:
     """Generate and save a random password if the active profile has none."""
     if config.get("password"):
         return None
@@ -140,7 +143,7 @@ def ensure_password(config: Dict[str, Any]) -> Optional[str]:
     return password
 
 
-def resolve_method(config: Dict[str, Any], opts: StartOptions) -> str:
+def resolve_method(config: Config, opts: StartOptions) -> str:
     """``--method`` for this run, else the profile's setting."""
     return opts.method or config.get("method") or "auto"
 
@@ -163,7 +166,7 @@ class ChannelChoice:
 def choose_channel(
     cap: capability.HardwareCapability,
     sta_channel: Optional[channels.Channel],
-    config: Dict[str, Any],
+    config: Config,
     method: str,
     allow_disconnect: bool,
     scan: Callable[[], Iterable[Tuple[int, int]]],
@@ -238,15 +241,15 @@ def _wait_for_wifi(opts: StartOptions) -> None:
     if current() is not None:
         return  # the start refuses at once
     try:
-        base = select_interface(load_settings(opts), opts.interface)
+        base = select_interface(load_settings(opts)["interface"], opts.interface)
     except TwinfiError:
         return  # the start reports it
     interfaces.wait_for_sta(base.name, opts.wait_sta)
 
 
-def _hardware(config: Dict[str, Any], opts: StartOptions) -> Hardware:
+def _hardware(config: Config, opts: StartOptions) -> Hardware:
     """The interface to host on, what it can do, and its WiFi connection (waiting for it if asked)."""
-    base = select_interface(config, opts.interface)
+    base = select_interface(config["interface"], opts.interface)
     cap = capability.probe(base.name)
     if not cap.supports_ap:
         raise HardwareError(
@@ -257,7 +260,7 @@ def _hardware(config: Dict[str, Any], opts: StartOptions) -> Hardware:
     return base, cap, link
 
 
-def build_context(config: Dict[str, Any], opts: StartOptions, method: str, hardware: Hardware) -> StartContext:
+def build_context(config: Config, opts: StartOptions, method: str, hardware: Hardware) -> StartContext:
     base, cap, link = hardware
     sta_channel = channels.from_freq(link.freq) if link else None
     choice = choose_channel(
@@ -273,11 +276,14 @@ def build_context(config: Dict[str, Any], opts: StartOptions, method: str, hardw
     notes = list(choice.notes)
     if opts.basic_radio:
         notes.append("Using the most compatible speed settings, because the connection dropped with faster ones.")
+    password = config["password"]
+    if not password:  # ensure_password() set one; unreadable only without root
+        raise PermissionDenied("Can't read the hotspot password.", hints=["Run with sudo."])
     return StartContext(
         base=base,
         capability=cap,
         ssid=config["ssid"],
-        password=config["password"],
+        password=password,
         channel=plan.channel,
         country=interfaces.reg_country(cap.phy or base.phy),
         sta_ssid=link.ssid if link else None,
@@ -349,7 +355,7 @@ def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
             st.notes.append(f"The speed limit for {mac} was lost: {exc.message}")
 
 
-def resume_options(opts: StartOptions) -> Dict[str, object]:
+def resume_options(opts: StartOptions) -> ResumeOptions:
     """The options of ``opts`` that the profile doesn't hold, to start the same way after resume."""
     return {
         "method": opts.method,
@@ -359,7 +365,7 @@ def resume_options(opts: StartOptions) -> Dict[str, object]:
     }
 
 
-def with_resume_options(opts: StartOptions, saved: Dict[str, object]) -> StartOptions:
+def with_resume_options(opts: StartOptions, saved: Mapping[str, object]) -> StartOptions:
     """``opts`` completed with ``saved`` (from :func:`resume_options`); what ``opts`` sets itself wins."""
     method, interface, profile = saved.get("method"), saved.get("interface"), saved.get("profile")
     return replace(
@@ -371,7 +377,7 @@ def with_resume_options(opts: StartOptions, saved: Dict[str, object]) -> StartOp
     )
 
 
-def _may_change_band(config: Dict[str, Any], ctx: StartContext) -> bool:
+def _may_change_band(config: Config, ctx: StartContext) -> bool:
     """Was 5 GHz twinfi's own pick, not the user's setting or the WiFi's channel?"""
     return (
         config["band"] == "auto"
@@ -454,23 +460,23 @@ def current() -> Optional[HotspotState]:
     return st if st is not None and is_alive(st) else None
 
 
-def join_details(config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def join_details(config: Config) -> Optional[JoinStatus]:
     """Name, password and hidden flag phones use to join, or None before a password exists.
 
     While the hotspot runs, those of the running network (the profile may have
     changed since), with ``"restart_needed"`` set when the profile no longer matches.
     Root only: it reads the password.
     """
-    saved = None
-    if config.get("password"):
-        saved = {"ssid": config["ssid"], "password": config["password"], "hidden": bool(config.get("hidden"))}
+    saved: Optional[Join] = None
+    if config["password"]:
+        saved = {"ssid": config["ssid"], "password": config["password"], "hidden": config["hidden"]}
     running = state_store.load_join() if current() is not None else None
     if running is None:
         return None if saved is None else {**saved, "restart_needed": False}
     return {**running, "restart_needed": saved is not None and saved != running}
 
 
-def status() -> Dict[str, Any]:
+def status() -> Status:
     st = state_store.load()
     live = st if st is not None and is_alive(st) else None
     config = store.load()
@@ -499,7 +505,7 @@ def status() -> Dict[str, Any]:
     }
 
 
-def runs_other_profile(config: Dict[str, Any]) -> Optional[str]:
+def runs_other_profile(config: Config) -> Optional[str]:
     """The running hotspot's profile when it isn't the active one, else None."""
     st = current()
     if st is None or st.profile is None or st.profile == model.active_name(config):
@@ -539,7 +545,7 @@ def apply_limits(limits: Optional[Dict[str, int]]) -> Optional[str]:
     if st is None:
         return None
     wanted = dict(limits or {})
-    changed = {mac: kbps for mac, kbps in wanted.items() if st.client_limits.get(mac, {}).get("kbps") != kbps}
+    changed = {mac: kbps for mac, kbps in wanted.items() if clients.saved_kbps(st.client_limits, mac) != kbps}
     removed = [mac for mac in st.client_limits if mac not in wanted]
     failed = []
     for mac, kbps in changed.items():

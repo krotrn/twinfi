@@ -23,7 +23,7 @@ Outside this module the GUI uses only widgets present in libadwaita 1.1;
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
@@ -140,7 +140,8 @@ class EntryField:
         self._entry.connect("changed", lambda *_: callback())
 
 
-Toggle = Union[Adw.SwitchRow, Gtk.Switch]
+# Quoted: evaluated at import, and libadwaita < 1.4 has no SwitchRow.
+Toggle = Union["Adw.SwitchRow", Gtk.Switch]
 
 
 def switch_row(title: str, subtitle: str = "") -> Tuple[Adw.ActionRow, Toggle]:
@@ -222,28 +223,41 @@ def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:
 
 
 def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
-    info: Dict[str, Any] = dict(
-        application_name="twinfi",
-        version=version,
-        comments="Run a Wi-Fi hotspot while staying connected to Wi-Fi.",
-        website="https://github.com/krotrn/twinfi",
-        license_type=Gtk.License.MIT_X11,
-        developers=["krotrn and contributors"],
-    )
+    name, comments = "twinfi", "Run a Wi-Fi hotspot while staying connected to Wi-Fi."
+    website, issues = "https://github.com/krotrn/twinfi", "https://github.com/krotrn/twinfi/issues"
+    developers, license_type = ["krotrn and contributors"], Gtk.License.MIT_X11
     if HAS_ABOUT_DIALOG:
-        Adw.AboutDialog(application_icon=app_id, issue_url="https://github.com/krotrn/twinfi/issues", **info).present(
-            parent
-        )
+        Adw.AboutDialog(
+            application_name=name,
+            application_icon=app_id,
+            version=version,
+            comments=comments,
+            website=website,
+            issue_url=issues,
+            developers=developers,
+            license_type=license_type,
+        ).present(parent)
     elif HAS_ABOUT_WINDOW:
         Adw.AboutWindow(
-            transient_for=parent, application_icon=app_id, issue_url="https://github.com/krotrn/twinfi/issues", **info
+            transient_for=parent,
+            application_name=name,
+            application_icon=app_id,
+            version=version,
+            comments=comments,
+            website=website,
+            issue_url=issues,
+            developers=developers,
+            license_type=license_type,
         ).present()
     else:
         Gtk.AboutDialog(
             transient_for=parent,
             modal=True,
+            program_name=name,
             logo_icon_name=app_id,
-            program_name=info.pop("application_name"),
-            authors=info.pop("developers"),
-            **info,
+            version=version,
+            comments=comments,
+            website=website,
+            authors=developers,
+            license_type=license_type,
         ).present()

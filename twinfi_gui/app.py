@@ -1,7 +1,7 @@
 """twinfi-gtk: application bootstrap."""
 
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 import gi
 
@@ -11,6 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 from twinfi_cli import __version__  # noqa: E402
+from twinfi_cli.schema import Status  # noqa: E402
 
 from .backend import TwinfiBackend  # noqa: E402
 from .compat import ICONS_DIR, ensure_font_dpi, register_bundled_icons, show_about  # noqa: E402
@@ -24,6 +25,7 @@ from .helpers import (  # noqa: E402
     tray_state,
     tray_status,
 )
+from .protocols import TrayOwner  # noqa: E402
 from .tray import Pixmap, TrayIcon, svg_pixmaps  # noqa: E402
 from .window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
@@ -33,7 +35,7 @@ TRAY_GRACE = 3  # seconds a --background start waits for a tray before showing t
 class AppTray:
     """The tray icon for one window: status as icon and tooltip, plus a menu."""
 
-    def __init__(self, app: "TwinfiApp", window: TwinfiWindow):
+    def __init__(self, app: TrayOwner, window: TwinfiWindow):
         self.app, self.window = app, window
         self.hide_when_off = bool(load_gui_prefs().get("tray_hide_when_off"))
         # Pictures for trays that can't look up the icon by name, and the only
@@ -55,13 +57,13 @@ class AppTray:
             use_icon_names=tray_icons_installed(),
         )
         window.tray = self
-        self.update({}, False)
+        self.update(None, False)
 
     @property
     def available(self) -> bool:
         return self.icon.available
 
-    def update(self, data: Dict[str, Any], busy: bool) -> None:
+    def update(self, data: Optional[Status], busy: bool) -> None:
         icon, title, body, items = tray_state(data, busy)
         status = tray_status(data, busy, self.hide_when_off)
         self.icon.update(icon, title, body, items, self.pixmaps[icon], status)
@@ -85,12 +87,13 @@ class AppTray:
             name = key.split(":", 1)[1]
             window.run_privileged(lambda: window.backend.use_profile(name))
         elif key.startswith("band:"):
-            changes = band_change(window.data.get("config") or {}, key.split(":", 1)[1])
+            changes = band_change(window.data.get("config") if window.data else None, key.split(":", 1)[1])
             window.run_privileged(
                 lambda: window.backend.set_config(changes, success=f"Band set to {band_label(changes['band'])}.")
             )
         elif key == "autostart":
-            enabled = not (window.data.get("autostart") or {}).get("enabled")
+            autostart = window.data.get("autostart") if window.data else None
+            enabled = not (autostart and autostart.get("enabled"))
             window.run_privileged(lambda: window.backend.set_autostart(enabled))
         elif key == "show":
             window.present()

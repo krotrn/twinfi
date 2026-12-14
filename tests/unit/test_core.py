@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 from pathlib import Path
+from typing import List
 
 from tests.support import as_root, isolate_paths
 from twinfi_cli.core import fsutil, lock, log, output, paths, shell
@@ -16,25 +17,25 @@ from twinfi_cli.core.errors import SetupError, TwinfiError
 
 
 class ShellTests(unittest.TestCase):
-    def test_runs_argv_without_shell(self):
+    def test_runs_argv_without_shell(self) -> None:
         result = shell.run([sys.executable, "-c", "import sys; print(sys.argv[1])", "$(echo hi); rm -rf /"])
         self.assertTrue(result.ok)
         self.assertEqual(result.stdout.strip(), "$(echo hi); rm -rf /")
 
-    def test_missing_command(self):
+    def test_missing_command(self) -> None:
         result = shell.run(["twinfi-definitely-missing-tool"])
         self.assertEqual(result.returncode, 127)
         self.assertIn("not found", result.message())
 
-    def test_timeout(self):
+    def test_timeout(self) -> None:
         result = shell.run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.2)
         self.assertEqual(result.returncode, 124)
 
-    def test_input_and_out(self):
+    def test_input_and_out(self) -> None:
         self.assertEqual(shell.out([sys.executable, "-c", "print(input())"], input="hello\n"), "hello")
         self.assertEqual(shell.out([sys.executable, "-c", "raise SystemExit(3)"]), "")
 
-    def test_daemonizing_command_does_not_block_on_inherited_pipes(self):
+    def test_daemonizing_command_does_not_block_on_inherited_pipes(self) -> None:
         import time
 
         script = "import os, sys, time\nif os.fork():\n    print('parent'); sys.exit(0)\ntime.sleep(5)\n"
@@ -49,13 +50,13 @@ class ShellTests(unittest.TestCase):
             124,
         )
 
-    def test_check(self):
+    def test_check(self) -> None:
         with self.assertRaises(SetupError) as ctx:
             shell.Result(["x"], 1, "", "boom").check("Doing x")
         self.assertIn("Doing x failed: boom", ctx.exception.message)
         self.assertEqual(shell.Result(["x"], 2, "", "").message(), "exit code 2")
 
-    def test_pinned_search_path(self):
+    def test_pinned_search_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tool = Path(td) / "fancytool"
             tool.write_text("#!/bin/sh\necho fake\n")
@@ -68,7 +69,7 @@ class ShellTests(unittest.TestCase):
 
 
 class FsUtilTests(unittest.TestCase):
-    def test_atomic_write_sets_mode_and_replaces(self):
+    def test_atomic_write_sets_mode_and_replaces(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             target = Path(td) / "sub" / "file"
             fsutil.atomic_write(target, "one", mode=0o600)
@@ -77,19 +78,19 @@ class FsUtilTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
             self.assertEqual(os.listdir(target.parent), ["file"])  # no temp files left
 
-    def test_atomic_write_cleans_up_on_error(self):
+    def test_atomic_write_cleans_up_on_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             with mock.patch("os.replace", side_effect=OSError("disk")):
                 with self.assertRaises(OSError):
                     fsutil.atomic_write(Path(td) / "f", "x")
             self.assertEqual(os.listdir(td), [])
 
-    def test_remove_missing_is_fine(self):
+    def test_remove_missing_is_fine(self) -> None:
         fsutil.remove(Path("/nonexistent/twinfi/file"))
 
 
 class LogTests(unittest.TestCase):
-    def test_root_writes_json_record(self):
+    def test_root_writes_json_record(self) -> None:
         isolate_paths(self)
         as_root(self)
         log.event("INFO", "unit", nested={"a": (1, 2)}, obj=object)
@@ -98,14 +99,14 @@ class LogTests(unittest.TestCase):
         self.assertEqual(record["fields"]["nested"]["a"], [1, 2])
         self.assertIsInstance(record["fields"]["obj"], str)
 
-    def test_unprivileged_does_not_write(self):
+    def test_unprivileged_does_not_write(self) -> None:
         isolate_paths(self)
         with mock.patch("os.geteuid", return_value=1000), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TWINFI_LOG_PATH", None)
             log.event("INFO", "unit")
         self.assertFalse(paths.LOG_PATH.exists())
 
-    def test_rotation(self):
+    def test_rotation(self) -> None:
         isolate_paths(self)
         as_root(self)
         paths.LOG_PATH.write_text("x" * (log.MAX_BYTES + 1))
@@ -113,7 +114,7 @@ class LogTests(unittest.TestCase):
         self.assertTrue(paths.LOG_PATH.with_name(paths.LOG_PATH.name + ".1").exists())
         self.assertIn("after-rotate", paths.LOG_PATH.read_text())
 
-    def test_debug_flag(self):
+    def test_debug_flag(self) -> None:
         with mock.patch.dict(os.environ, {"TWINFI_DEBUG": "yes"}):
             self.assertTrue(log.debug_enabled())
         with mock.patch.dict(os.environ, {"TWINFI_DEBUG": "0"}):
@@ -121,22 +122,22 @@ class LogTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
-    def test_no_color_when_not_tty(self):
+    def test_no_color_when_not_tty(self) -> None:
         with mock.patch.object(sys.stdout, "isatty", return_value=False):
             self.assertEqual(output.C.RED, "")
 
-    def test_no_color_env_wins_on_tty(self):
+    def test_no_color_env_wins_on_tty(self) -> None:
         with mock.patch.object(sys.stdout, "isatty", return_value=True), mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             self.assertEqual(output.C.RED, "")
 
-    def test_color_on_tty(self):
+    def test_color_on_tty(self) -> None:
         with mock.patch.object(sys.stdout, "isatty", return_value=True), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("NO_COLOR", None)
             self.assertEqual(output.C.RED, "\033[91m")
         with self.assertRaises(AttributeError):
             output.C.PURPLE  # noqa: B018
 
-    def test_messages_go_to_right_stream(self):
+    def test_messages_go_to_right_stream(self) -> None:
         isolate_paths(self)
         with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as errs:
             out.isatty.return_value = False
@@ -154,7 +155,7 @@ class OutputTests(unittest.TestCase):
 
 
 class LockTests(unittest.TestCase):
-    def test_lock_excludes_other_process(self):
+    def test_lock_excludes_other_process(self) -> None:
         isolate_paths(self)
         probe = (
             "import sys; from fcntl import flock, LOCK_EX, LOCK_NB\n"
@@ -167,7 +168,7 @@ class LockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("action=test", paths.LOCK_PATH.read_text())
 
-    def test_lock_times_out(self):
+    def test_lock_times_out(self) -> None:
         isolate_paths(self)
         paths.RUN_DIR.mkdir(parents=True)
         holder = subprocess.Popen(
@@ -181,31 +182,35 @@ class LockTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: (holder.kill(), holder.wait(), holder.stdout.close()))
-        holder.stdout.readline()
+        assert holder.stdout is not None
+        output = holder.stdout
+
+        def end_holder() -> None:
+            holder.kill()
+            holder.wait()
+            output.close()
+
+        self.addCleanup(end_holder)
+        output.readline()
         with self.assertRaises(TwinfiError):
             with lock.command_lock("test", wait_seconds=0.2):
                 pass
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LibraryMessagesTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
         logger = logging.getLogger("twinfi_cli")
         saved = logger.handlers[:], logger.level, logger.propagate
         self.addCleanup(self._restore, logger, *saved)
 
     @staticmethod
-    def _restore(logger, handlers, level, propagate):
+    def _restore(logger: logging.Logger, handlers: List[logging.Handler], level: int, propagate: bool) -> None:
         logger.handlers = handlers
         logger.setLevel(level)
         logger.propagate = propagate
 
-    def test_lower_layer_warnings_render_once_as_terminal_warnings(self):
+    def test_lower_layer_warnings_render_once_as_terminal_warnings(self) -> None:
         output.show_library_messages()
         output.show_library_messages()  # idempotent: one handler, one line per record
         with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -216,7 +221,7 @@ class LibraryMessagesTests(unittest.TestCase):
 
 
 class MachineOutputTests(unittest.TestCase):
-    def test_json_mode_moves_messages_to_stderr(self):
+    def test_json_mode_moves_messages_to_stderr(self) -> None:
         with (
             mock.patch("sys.stdout", new_callable=io.StringIO) as out,
             mock.patch("sys.stderr", new_callable=io.StringIO) as err,
@@ -231,3 +236,7 @@ class MachineOutputTests(unittest.TestCase):
         self.assertEqual(out.getvalue().strip(), "→  after the block")
         self.assertIn("progress", err.getvalue())
         self.assertIn("done", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

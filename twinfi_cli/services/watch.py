@@ -127,7 +127,7 @@ class Watcher:
         """
         deadline = time.monotonic() + self.opts.wait_sta
         try:
-            name = hotspot.select_interface(hotspot.load_settings(self.opts), self.opts.interface).name
+            name = hotspot.select_interface(hotspot.load_settings(self.opts)["interface"], self.opts.interface).name
         except TwinfiError:
             return
         while time.monotonic() < deadline and interfaces.sta_link(name) is None:

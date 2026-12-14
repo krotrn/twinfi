@@ -12,7 +12,6 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from . import paths
 
@@ -30,7 +29,7 @@ def debug_enabled() -> bool:
     return os.environ.get("TWINFI_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _json_safe(value: Any) -> Any:
+def _json_safe(value: object) -> object:
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, dict):
@@ -48,7 +47,7 @@ def _rotate_if_needed(path: Path) -> None:
         pass  # rotation is best-effort; logging continues in the same file
 
 
-def event(level: str, name: str, **fields: Any) -> None:
+def event(level: str, name: str, **fields: object) -> None:
     if _stopped or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
         return
     record = {

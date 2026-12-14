@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 from ..core.errors import UsageError
 
@@ -145,7 +145,10 @@ def profile_name(value: str) -> str:
     return value
 
 
-VALIDATORS = {
+# A profile setting's value, as the validators return it.
+Value = Union[str, bool, List[str], Dict[str, int], None]
+
+VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "ssid": ssid,
     "password": password,
     "band": band,
@@ -162,10 +165,17 @@ VALIDATORS = {
 
 
 # What clearing a setting sets it to; the rest become None.
-_UNSET = {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto", "security": "auto"}
+_UNSET: Dict[str, Value] = {
+    "hidden": False,
+    "band": "auto",
+    "channel": "auto",
+    "method": "auto",
+    "width": "auto",
+    "security": "auto",
+}
 
 
-def profile_value(key: str, value: Optional[str]) -> Any:
+def profile_value(key: str, value: Optional[str]) -> Value:
     if key not in VALIDATORS:
         raise UsageError(f"Unknown profile key: {key}")
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):

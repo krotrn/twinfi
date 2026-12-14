@@ -1,0 +1,278 @@
+"""Types of the documents twinfi reads and writes.
+
+The configuration (config.json plus the passwords) and the ``--json`` output
+documented in docs/json-output.md, which the GTK app reads. TypedDicts: type
+checkers verify every producer and reader; at runtime they are plain dicts.
+``tests/unit/test_schema.py`` keeps them in step with the dataclasses they
+are built from, and :func:`problems` checks a document at runtime.
+"""
+
+from __future__ import annotations
+
+import functools
+import typing
+from typing import Dict, List, Mapping, Optional, TypedDict, Union
+
+# ── configuration ─────────────────────────────────────────────────────────────
+
+
+class Settings(TypedDict):
+    """A profile's settings, the password aside (``config --json`` "settings")."""
+
+    ssid: str
+    band: str  # "auto", "bg" (2.4 GHz) or "a" (5 GHz)
+    channel: str  # "auto" or a channel number
+    width: str  # "auto", "wide" or "20"
+    security: str  # "auto" (WPA2 + WPA3) or "wpa2"
+    method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
+    interface: Optional[str]  # None: detect
+    hidden: bool
+    allowed_macs: Optional[List[str]]  # None: anyone with the password
+    blocked_macs: Optional[List[str]]
+    client_limits: Optional[Dict[str, int]]  # MAC -> kbit/s
+
+
+class Profile(Settings):
+    password: Optional[str]  # None: not set yet, or not readable without root
+
+
+class Config(Profile):
+    """The loaded configuration; the top-level settings mirror the active profile."""
+
+    active_profile: str
+    profiles: Dict[str, Profile]
+
+
+# ── runtime records ───────────────────────────────────────────────────────────
+
+
+class FirewallRecord(TypedDict, total=False):
+    """What :func:`twinfi_cli.net.firewall.apply` did, so stop can undo it; {} for none."""
+
+    backend: str  # "iptables", "nftables" or "firewalld"
+    ip_forward_prev: str  # net.ipv4.ip_forward before the start
+    data: Dict[str, List[str]]  # the backend's own undo data
+
+
+class LimitRecord(TypedDict):
+    pref: int  # the tc filter priority
+    kbps: int
+
+
+class ResumeOptions(TypedDict, total=False):
+    """What `twinfi start` was given beyond the profile, to start the same way after resume.
+
+    States written by older versions hold fewer keys, or none: read it with ``.get``.
+    """
+
+    method: Optional[str]
+    interface: Optional[str]
+    allow_disconnect: bool
+    profile: Optional[str]
+
+
+class Join(TypedDict):
+    """What phones need to join a network (/run/twinfi/join.json, root only)."""
+
+    ssid: str
+    password: str
+    hidden: bool
+
+
+class JoinStatus(Join):
+    restart_needed: bool  # the saved profile differs from the network on the air
+
+
+# ── `twinfi status --json` ────────────────────────────────────────────────────
+
+
+class HotspotJson(TypedDict):
+    """``status.hotspot``: :class:`twinfi_cli.state.HotspotState` as a dict."""
+
+    method: str
+    base_interface: str
+    ap_interface: str
+    ssid: str
+    channel: int
+    band: str
+    same_channel_required: bool
+    sta_ssid_at_start: Optional[str]
+    started_at: str
+    width: Optional[int]
+    fast: bool
+    subnet: Optional[str]
+    gateway: Optional[str]
+    supervisor: Optional[str]
+    firewall: FirewallRecord
+    p2p_backend: Optional[str]
+    p2p_network: Optional[str]
+    connection_id: Optional[str]
+    client_limits: Dict[str, LimitRecord]
+    blocked: List[str]
+    allowed_macs: List[str]
+    notes: List[str]
+    security: str  # "wpa2/wpa3" or "wpa2"
+    start_options: ResumeOptions
+    profile: Optional[str]
+
+
+class ClientJson(TypedDict):
+    mac: str
+    ip: str
+    hostname: str
+    limit_kbps: Optional[int]
+    blocked: bool
+
+
+class InterfaceJson(TypedDict):
+    name: str
+    mac: str
+    phy: Optional[str]
+    type: str  # nl80211 interface type: "managed", "AP", ...
+    state: str  # "UP" or "DOWN"
+    connected_ssid: Optional[str]
+
+
+class AutostartJson(TypedDict):
+    init: str  # "systemd", "openrc", "runit" or "unknown"
+    enabled: Optional[bool]  # None: unknown
+    running: Optional[bool]
+
+
+class StatusConfig(Settings):
+    active_profile: str
+    profiles: List[str]
+
+
+class Status(TypedDict):
+    active: bool
+    stale: bool
+    hotspot: Optional[HotspotJson]
+    clients: List[ClientJson]
+    interfaces: List[InterfaceJson]
+    autostart: AutostartJson
+    config: StatusConfig
+
+
+# ── `twinfi detect --json` ────────────────────────────────────────────────────
+
+
+class BandJson(TypedDict):
+    ht40: bool
+    short_gi: List[int]
+    vht: bool
+    he: bool
+    he80: bool
+
+
+class CapabilityJson(TypedDict):
+    """``detect.capability``: :class:`twinfi_cli.hw.capability.HardwareCapability` as a dict."""
+
+    interface: str
+    phy: Optional[str]
+    supports_ap: bool
+    supports_sta: bool
+    ap_sta: bool
+    same_channel_required: bool
+    max_channels: int
+    supported_modes: List[str]
+    combinations: List[str]
+    driver: str
+    chipset: str
+    ap_frequencies: List[int]
+    p2p_go_own_channel: bool
+    bands: Dict[str, BandJson]
+
+
+class _Verdict(TypedDict):
+    level: str  # "ok", "warn" or "error"
+    mode: str  # "ap+sta", "single" or "unsupported"
+    messages: List[str]
+    next: str
+
+
+class Verdict(_Verdict, total=False):
+    warnings: List[str]  # why the level is "warn"
+
+
+class Detect(TypedDict):
+    interfaces: List[InterfaceJson]
+    target_interface: str
+    capability: CapabilityJson
+    methods: Dict[str, str]  # method -> "ready" or what is missing
+    verdict: Verdict
+
+
+# ── `twinfi config --json` and `twinfi start --json` ──────────────────────────
+
+
+class _ConfigJson(TypedDict):
+    active_profile: str
+    profiles: List[str]
+    settings: Settings
+
+
+class ConfigJson(_ConfigJson, total=False):
+    password: Optional[str]  # with --show-password (root)
+    join: Optional[JoinStatus]  # with --show-password: the network on the air
+
+
+class StartJson(TypedDict):
+    hotspot: HotspotJson
+    method: str
+
+
+# ── runtime check ─────────────────────────────────────────────────────────────
+
+
+@functools.cache
+def _hints(typed_dict: type) -> Mapping[str, object]:
+    return typing.get_type_hints(typed_dict)
+
+
+def problems(value: object, expected: object, *, strict: bool = True, where: str = "$") -> List[str]:
+    """Where ``value`` doesn't match the type ``expected`` (a TypedDict, list, Optional, ...).
+
+    ``strict`` also reports missing required keys and keys a TypedDict doesn't
+    declare; without it, only the declared keys present are checked (a file
+    written by another version may have fewer, or more).
+    """
+    origin, args = typing.get_origin(expected), typing.get_args(expected)
+    if expected is type(None) or expected is None:
+        return [] if value is None else [f"{where}: {value!r} is not null"]
+    if origin is Union:
+        branches = [problems(value, arg, strict=strict, where=where) for arg in args]
+        return [] if any(not found for found in branches) else min(branches, key=len)
+    if isinstance(expected, type) and typing.is_typeddict(expected):
+        if not isinstance(value, dict):
+            return [f"{where}: {value!r} is not an object"]
+        hints = _hints(expected)
+        found: List[str] = []
+        if strict:
+            required = getattr(expected, "__required_keys__", frozenset(hints))
+            found += [f"{where}: missing {key!r}" for key in sorted(required - value.keys())]
+            found += [f"{where}: undeclared key {key!r}" for key in sorted(value.keys() - hints.keys())]
+        for key in sorted(value.keys() & hints.keys()):
+            found += problems(value[key], hints[key], strict=strict, where=f"{where}.{key}")
+        return found
+    if origin is list:
+        if not isinstance(value, list):
+            return [f"{where}: {value!r} is not a list"]
+        return [
+            p for i, item in enumerate(value) for p in problems(item, args[0], strict=strict, where=f"{where}[{i}]")
+        ]
+    if origin is dict:
+        if not isinstance(value, dict):
+            return [f"{where}: {value!r} is not an object"]
+        return [
+            p
+            for key, item in value.items()
+            for p in problems(key, args[0], strict=strict, where=f"{where} key")
+            + problems(item, args[1], strict=strict, where=f"{where}[{key!r}]")
+        ]
+    if expected is bool:
+        return [] if isinstance(value, bool) else [f"{where}: {value!r} is not a bool"]
+    if expected is int or expected is str:
+        ok = isinstance(value, expected) and not isinstance(value, bool)
+        return [] if ok else [f"{where}: {value!r} is not {expected.__name__}"]
+    raise TypeError(f"problems() can't check {expected!r}")
