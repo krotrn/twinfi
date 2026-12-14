@@ -517,6 +517,17 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(start.call_count, 2)  # no retries
         self.assertEqual([c.args[0].automatic for c in start.call_args_list], [False, True])
 
+    def test_twinfi_stop_ends_the_retries_of_a_failed_first_start(self):
+        # At boot without WiFi the service keeps retrying; `twinfi stop` must end that.
+        starts = [TwinfiError("no WiFi"), hotspot.StopRequested("stopped")]
+        with (
+            mock.patch.object(watch.hotspot, "start", side_effect=starts) as start,
+            mock.patch.object(watch.hotspot, "stop"),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions()).run(), 0)
+        self.assertEqual([c.args[0].automatic for c in start.call_args_list], [False, True])
+
     def test_waiting_for_wifi_ends_on_a_stop_request(self):
         watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
         with tempfile.TemporaryDirectory() as tmp:

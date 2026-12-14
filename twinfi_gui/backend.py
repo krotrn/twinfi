@@ -101,6 +101,9 @@ class TwinfiBackend:
             return Result(False, "pkexec not found; install polkit.")
         except subprocess.TimeoutExpired:
             return Result(False, "The operation timed out.")
+        except OSError as exc:
+            # e.g. a timed-out action already running as root, which this user can't kill
+            return Result(False, f"Could not run twinfi: {exc.strerror or exc}")
         if proc.returncode == 0:
             return Result(True, success, {"stdout": proc.stdout})
         if not proc.stdout:

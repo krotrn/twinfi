@@ -173,6 +173,8 @@ class Watcher:
             if self.stop_event.wait(delay):
                 return False
             delay = min(delay * 2, RETRY_MAX)
+            # Retries are the watcher's own doing: `twinfi stop` ends them.
+            self.opts = dataclasses.replace(self.opts, automatic=True)
         return False
 
     def run(self) -> int:
