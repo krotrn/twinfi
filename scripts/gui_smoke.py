@@ -71,7 +71,7 @@ from twinfi_gui import compat  # noqa: E402
 if gi.version_info < (3, 44, 0):
     print(f"note: PyGObject {gi.__version__} is too old for screenshots; building views only")
     SCREENSHOTS["enabled"] = False
-from twinfi_gui.app import AppTray  # noqa: E402
+from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
@@ -722,7 +722,13 @@ def check_joins(app: Adw.Application) -> None:
     win.present()
     pump(0.8)
     told: List[Tuple[str, str]] = []
-    win._notify = lambda notification_id, message: told.append((notification_id, message))  # type: ignore[method-assign]
+    real_notify = win._notify
+
+    def notify(notification_id: str, message: str, action: Optional[str] = None) -> None:
+        told.append((notification_id, message))
+        real_notify(notification_id, message, action)  # builds the notification for real
+
+    win._notify = notify  # type: ignore[method-assign]
     win.set_visible(False)  # in the tray
     pump(0.3)
     backend._status = SCENARIOS["on"][0]
@@ -730,6 +736,14 @@ def check_joins(app: Adw.Application) -> None:
     pump(0.8)
     assert told and told[-1][0] == "twinfi-joined", told
     assert "joined the hotspot" in told[-1][1], told
+    win.show_page("settings")
+    # The notification's click runs TwinfiApp's show-devices action.
+    assert TwinfiApp(backend).lookup_action("show-devices") is not None
+    TwinfiApp.show_page(app, "clients")  # type: ignore[arg-type]  # the smoke test's app holds the window
+    pump(0.3)
+    assert win.stack.get_visible_child_name() == "clients", win.stack.get_visible_child_name()
+    assert win.get_visible(), "the window stayed in the tray"
+    win.set_visible(False)
 
     told.clear()
     backend._status = SCENARIOS["on-empty"][0]

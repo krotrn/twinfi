@@ -115,6 +115,8 @@ class TwinfiApp(Adw.Application):
         actions: List[Tuple[str, Callable[[Gio.SimpleAction, Optional[GLib.Variant]], None], List[str]]] = [
             ("quit", lambda _action, _parameter: self.quit(), ["<Control>q"]),
             ("about", lambda _action, _parameter: show_about(self.get_active_window(), __version__, APP_ID), []),
+            # A "device joined" notification's click.
+            ("show-devices", lambda _action, _parameter: self.show_page("clients"), []),
         ]
         for name, callback, accels in actions:
             action = Gio.SimpleAction.new(name, None)
@@ -123,6 +125,13 @@ class TwinfiApp(Adw.Application):
             if accels:
                 self.set_accels_for_action(f"app.{name}", accels)
         self.set_accels_for_action("win.refresh", ["<Control>r", "F5"])
+
+    def show_page(self, name: str) -> None:
+        """Bring the main window up on the tab called ``name``."""
+        window = next((w for w in self.get_windows() if isinstance(w, TwinfiWindow)), None)
+        if window is not None:
+            window.show_page(name)
+            window.present()
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
