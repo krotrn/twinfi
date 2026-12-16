@@ -1,9 +1,11 @@
 import unittest
+from typing import List
 
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import firewall
+from twinfi_cli.schema import FirewallRecord
 
 AP, NET = "wlo1_ap", "192.168.42.0/24"
 
@@ -93,6 +95,18 @@ class IptablesTests(unittest.TestCase):
 
     def test_revert_empty_record(self) -> None:
         firewall.revert(AP, NET, {})
+
+    def test_revert_a_damaged_record_still_restores_forwarding(self) -> None:
+        """A state file that names no known backend must not stop `twinfi stop` from finishing."""
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        records: List[FirewallRecord] = [{"ip_forward_prev": "0"}, {"backend": "ufw", "ip_forward_prev": "0"}]
+        for record in records:
+            paths.IP_FORWARD.write_text("1\n")
+            with self.subTest(record), self.assertLogs("twinfi_cli.net.firewall", "WARNING"):
+                firewall.revert(AP, NET, record)
+            self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+            self.assertEqual(firewall.caveats(AP, record), [])
+        self.assertEqual(sh.calls, [])
 
 
 class FirewalldTests(unittest.TestCase):

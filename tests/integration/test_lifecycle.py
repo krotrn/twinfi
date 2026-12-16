@@ -265,6 +265,16 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIn("dhcp-option=option:domain-search,corp.example", paths.DNSMASQ_CONF.read_text())
         self.twinfi("stop")
 
+    def test_stop_finishes_with_a_damaged_firewall_record(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        saved = json.loads(paths.STATE_PATH.read_text())
+        saved["firewall"] = {"backend": "ufw", "ip_forward_prev": "0"}  # no such backend
+        paths.STATE_PATH.write_text(json.dumps(saved))
+        code, _, err = self.twinfi("stop")
+        self.assertEqual(code, 0, err)
+        self.assertIn("NAT rules may remain", err)
+        self.assertIsNone(self.state())
+
     def test_stop_holds_off_watcher_restarts_until_the_next_start(self) -> None:
         from twinfi_cli.services import hotspot
 
