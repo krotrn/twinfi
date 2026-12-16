@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   256 Kbps until the hotspot stops. The watcher counts, as for `idle_stop`.
   `twinfi clients` marks such devices `(data cap)`, the app says so in their
   row, and `status --json` gives each device's `used_bytes` and `capped`.
+  A device that reconnected shows its total since the start in the app's
+  *Devices* tab ("1.9 GB since start"). Where nothing watches a hotspot the
+  app starts (no systemd), saving *Stop when unused* or a data cap in the app
+  says that it won't apply, as the CLI does.
 - Keep devices apart. The new `isolate` setting (`sudo twinfi config --set
   isolate=yes`, or *Keep devices apart* in the app's Settings) lets devices
   reach the internet but not each other, for guests. hostapd mode isolates
