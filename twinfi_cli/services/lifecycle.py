@@ -87,11 +87,7 @@ def is_alive(st: HotspotState) -> bool:
         return False
     if not iface.is_broadcasting(st.ap_interface):
         return False
-    if st.method == "hostapd":
-        return strategies.HostapdStrategy.daemons_running(st)
-    if st.method == "p2p":
-        return strategies.P2pStrategy.daemons_running(st)
-    return True
+    return strategies.for_state(st).daemons_running(st)
 
 
 def reap_stale() -> None:

@@ -136,6 +136,5 @@ class HostapdStrategy(Strategy):
             fsutil.remove(path)
         nm.release()
 
-    @staticmethod
-    def daemons_running(state: HotspotState) -> bool:
+    def daemons_running(self, state: HotspotState) -> bool:
         return supervisor.get(state.supervisor).running(hostapd_daemon())

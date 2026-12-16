@@ -390,7 +390,23 @@ class HostapdStrategyTests(unittest.TestCase):
 
     def test_daemons_running(self) -> None:
         st = mock.Mock(supervisor="fake")
-        self.assertTrue(strategies.HostapdStrategy.daemons_running(st))
+        self.assertTrue(strategies.HostapdStrategy().daemons_running(st))
+
+    def test_each_strategy_says_which_programs_keep_it_up(self) -> None:
+        st = HotspotState(
+            method="",
+            base_interface="wlo1",
+            ap_interface="wlo1_ap",
+            ssid="s",
+            channel=1,
+            band="2.4",
+            same_channel_required=False,
+        )
+        self.sup.alive = lambda: False
+        self.assertFalse(strategies.HostapdStrategy().daemons_running(st))
+        self.assertFalse(strategies.P2pStrategy().daemons_running(st))
+        self.assertTrue(strategies.NmVirtualStrategy().daemons_running(st))  # NetworkManager's own
+        self.assertTrue(strategies.NmSingleStrategy().daemons_running(st))
 
 
 class NmStrategyTests(unittest.TestCase):
