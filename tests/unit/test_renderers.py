@@ -107,6 +107,12 @@ class HostapdTests(unittest.TestCase):
             hostapd.render_accept(["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]), "aa:bb:cc:dd:ee:ff\n11:22:33:44:55:66\n"
         )
 
+    def test_isolate(self) -> None:
+        self.assertNotIn("ap_isolate", hostapd.render(conf()))
+        cfg = conf()
+        cfg.isolate = True
+        self.assertIn("ap_isolate=1\n", hostapd.render(cfg))
+
     def test_raw_psk(self) -> None:
         psk = "AB" * 32
         self.assertIn(f"wpa_psk={psk.lower()}\n", hostapd.render(conf(password=psk)))
@@ -208,6 +214,30 @@ class KeyfileTests(unittest.TestCase):
         self.assertIn("[connection]\n", keyfile(True))
         self.assertIn("metered=1\n", keyfile(True))
         self.assertIn("metered=2\n", keyfile(False))
+
+    def test_render_isolate(self) -> None:
+        def keyfile(isolate: bool) -> str:
+            return nm.render_keyfile(
+                interface="wlo1", ssid="a", password="12345678", channel=Channel(1, "bg"), isolate=isolate
+            )
+
+        self.assertIn("[wifi]\n", keyfile(True))
+        self.assertIn("ap-isolation=1\n", keyfile(True))
+        self.assertNotIn("ap-isolation", keyfile(False))
+
+
+class NmVersionTests(unittest.TestCase):
+    def test_ap_isolation_needs_1_28(self) -> None:
+        for printed, version, expected in (
+            ("nmcli tool, version 1.46.0\n", (1, 46), True),
+            ("nmcli tool, version 1.28.0\n", (1, 28), True),
+            ("nmcli tool, version 1.26.4\n", (1, 26), False),
+            ("", None, False),
+        ):
+            with self.subTest(printed=printed):
+                FakeShell().on("nmcli", "--version", stdout=printed).install(self)
+                self.assertEqual(nm.version(), version)
+                self.assertEqual(nm.has_ap_isolation(), expected)
 
 
 class MeteredTests(unittest.TestCase):

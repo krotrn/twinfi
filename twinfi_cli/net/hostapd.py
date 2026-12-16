@@ -24,6 +24,7 @@ class HostapdConfig:
     deny_file: Optional[str] = None  # set: the MACs listed there may not join
     mode: RadioMode = BASIC
     wpa3: bool = False  # also offer WPA3 (SAE) next to WPA2, for devices that support it
+    isolate: bool = False  # don't pass frames between devices
 
 
 def can_offer_wpa3(password: str) -> bool:
@@ -76,6 +77,8 @@ def render(cfg: HostapdConfig) -> str:
         # 1: beacons carry an empty SSID; clients must know the name to join.
         f"ignore_broadcast_ssid={1 if cfg.hidden else 0}",
     ]
+    if cfg.isolate:
+        lines.append("ap_isolate=1")  # devices reach the gateway, not each other
     if cfg.accept_file:
         lines += ["macaddr_acl=1", f"accept_mac_file={cfg.accept_file}"]
     else:

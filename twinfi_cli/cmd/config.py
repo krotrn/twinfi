@@ -44,7 +44,7 @@ def parse_assignment(text: str) -> Tuple[str, str]:
 
 def display(key: str, value: object) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
-    if key == "hidden":
+    if key in ("hidden", "isolate"):
         return "yes" if value else "no"
     if isinstance(value, list):  # allowed_macs, blocked_macs
         return ", ".join(value) or None

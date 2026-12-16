@@ -406,6 +406,7 @@ class BackendTests(unittest.TestCase):
             method="p2p",
             interface="",
             hidden=True,
+            isolate=True,
             allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
             idle_stop="30",
         )
@@ -417,6 +418,7 @@ class BackendTests(unittest.TestCase):
                 "band": "a",
                 "interface": "auto",
                 "hidden": "yes",
+                "isolate": "yes",
                 "method": "p2p",
                 "channel": "157",
                 "width": "20",
@@ -428,8 +430,12 @@ class BackendTests(unittest.TestCase):
         )
         for key, value in changes.items():  # the CLI accepts each of them
             validate.profile_value(key, value)
-        open_to_all = dataclasses.replace(form, interface="wlan1", hidden=False, allowed_macs=[]).changes()
-        self.assertEqual((open_to_all["interface"], open_to_all["hidden"]), ("wlan1", "no"))
+        open_to_all = dataclasses.replace(
+            form, interface="wlan1", hidden=False, isolate=False, allowed_macs=[]
+        ).changes()
+        self.assertEqual(
+            (open_to_all["interface"], open_to_all["hidden"], open_to_all["isolate"]), ("wlan1", "no", "no")
+        )
         self.assertEqual(open_to_all["allowed_macs"], "")  # anyone with the password
         self.assertIsNone(validate.profile_value("allowed_macs", ""))
 

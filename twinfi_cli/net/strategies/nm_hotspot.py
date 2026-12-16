@@ -27,6 +27,8 @@ class _NmStrategy(Strategy):
             return "NetworkManager can't limit which devices join (allowed_macs needs hostapd)"
         if ctx.blocked:
             return "NetworkManager can't keep devices out (blocked_macs needs hostapd)"
+        if ctx.isolate and not nm.has_ap_isolation():
+            return "this NetworkManager can't keep devices apart (isolate needs version 1.28, or hostapd)"
         return None
 
     def start(self, ctx: StartContext, tx: Transaction) -> HotspotState:
@@ -57,6 +59,7 @@ class _NmStrategy(Strategy):
                     hidden=ctx.hidden,
                     width=mode.width,
                     metered=ctx.metered,
+                    isolate=ctx.isolate,
                 )
             )
             basic = mode == radio.BASIC

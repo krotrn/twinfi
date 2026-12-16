@@ -6,7 +6,8 @@ Shape on disk (config.json, world-readable)::
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
-                               "idle_stop": null, "allowed_macs": null, "blocked_macs": null, "client_limits": null}},
+                               "isolate": false, "idle_stop": null, "allowed_macs": null, "blocked_macs": null,
+                               "client_limits": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
@@ -36,6 +37,7 @@ PROFILE_KEYS = (
     "method",
     "interface",
     "hidden",
+    "isolate",
     "idle_stop",
     "allowed_macs",
     "blocked_macs",
@@ -55,6 +57,7 @@ DEFAULT_PROFILE: Profile = {
     "method": "auto",  # or force one: hostapd, nmcli, p2p, nmcli-single
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
+    "isolate": False,  # keep devices on the hotspot from reaching each other
     "idle_stop": None,  # minutes with no device connected before the watcher stops the hotspot; None: never
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
@@ -91,7 +94,7 @@ def _flag(val: object) -> bool:
     try:
         return validate.flag(str(val))
     except UsageError:
-        return DEFAULT_PROFILE["hidden"]
+        return False  # hidden and isolate are off unless asked for
 
 
 def _idle_stop(val: object) -> Optional[int]:
@@ -160,6 +163,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "method": _choice("method", raw("method"), DEFAULT_PROFILE["method"]),
         "interface": interface,
         "hidden": _flag(raw("hidden")),
+        "isolate": _flag(raw("isolate")),
         "idle_stop": _idle_stop(raw("idle_stop")),
         "allowed_macs": _mac_list(raw("allowed_macs")),
         "blocked_macs": _mac_list(raw("blocked_macs")),
@@ -236,6 +240,7 @@ def settings_of(profile: Settings) -> Settings:
         "method": profile["method"],
         "interface": profile["interface"],
         "hidden": profile["hidden"],
+        "isolate": profile["isolate"],
         "idle_stop": profile["idle_stop"],
         "allowed_macs": profile["allowed_macs"],
         "blocked_macs": profile["blocked_macs"],

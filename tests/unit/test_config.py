@@ -164,6 +164,14 @@ class ModelTests(unittest.TestCase):
         self.assertIsNone(cfg["password"])
         self.assertEqual(cfg["active_profile"], "default")
 
+    def test_isolate_defaults_off_and_coerces(self) -> None:
+        self.assertFalse(model.normalize({})["isolate"])
+        self.assertTrue(model.normalize({"isolate": "yes"})["isolate"])
+        self.assertFalse(model.normalize({"isolate": "bogus"})["isolate"])  # hand-edited junk
+        self.assertTrue(validate.profile_value("isolate", "on"))
+        with self.assertRaises(UsageError):
+            validate.profile_value("isolate", "maybe")
+
     def test_hidden_and_allowlist_defaults_and_coercion(self) -> None:
         config = model.normalize({})
         self.assertEqual((config["hidden"], config["allowed_macs"]), (False, None))

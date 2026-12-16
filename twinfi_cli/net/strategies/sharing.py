@@ -30,10 +30,13 @@ def dnsmasq_daemon() -> supervisor.Daemon:
     )
 
 
-def share_connection(ap: str, tx: Transaction, state: HotspotState, *, metered: bool = False) -> None:
+def share_connection(
+    ap: str, tx: Transaction, state: HotspotState, *, metered: bool = False, isolate: bool = False
+) -> None:
     """Address ``ap``, serve DHCP/DNS on it and NAT it to the uplink; records it in ``state``.
 
-    ``metered``: tell Android devices the connection is metered.
+    ``metered``: tell Android devices the connection is metered. ``isolate``: don't route
+    between devices either (the radio keeps them apart; this closes the way through here).
     """
     sup = supervisor.get()
     net = subnet.pick(subnet.networks_in_use())
@@ -60,7 +63,7 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState, *, metered: 
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
 
-    fw = firewall.apply(ap, str(net))
+    fw = firewall.apply(ap, str(net), isolate=isolate)
     tx.on_rollback("remove NAT rules", lambda: firewall.revert(ap, str(net), fw))
 
     state.subnet = str(net)

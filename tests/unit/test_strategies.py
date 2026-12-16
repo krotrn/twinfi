@@ -149,6 +149,19 @@ class AvailabilityTests(unittest.TestCase):
         for strategy in (strategies.P2pStrategy(), strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
             self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c) or "")
 
+    def test_isolate_needs_hostapd_or_a_recent_networkmanager(self) -> None:
+        isolate_paths(self)
+        c = ctx(allow=True)
+        c.isolate = True
+        c.capability.p2p_go_own_channel = True
+        self.assertIn("isolate needs hostapd", strategies.P2pStrategy().unavailable(c) or "")
+        sh = FakeShell(["nmcli"]).on("nmcli", "--version", stdout="nmcli tool, version 1.26.0\n").install(self)
+        for strategy in (strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
+            self.assertIn("version 1.28", strategy.unavailable(c) or "")
+        sh.on("nmcli", "--version", stdout="nmcli tool, version 1.30.2\n")
+        for strategy in (strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
+            self.assertIsNone(strategy.unavailable(c))
+
     def test_without_nmcli(self) -> None:
         FakeShell([]).install(self)
         self.assertIn("nmcli", strategies.NmVirtualStrategy().unavailable(ctx()) or "")

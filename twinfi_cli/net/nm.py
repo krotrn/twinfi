@@ -11,10 +11,11 @@ load``. Compared with ``nmcli device wifi hotspot ... password X`` this means:
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from ..core import fsutil, paths, shell
 from .channels import Channel
@@ -43,6 +44,7 @@ def render_keyfile(
     hidden: bool = False,
     width: int = 20,
     metered: bool = False,
+    isolate: bool = False,
 ) -> str:
     # SSIDs are written as a byte list, the keyfile form that needs no escaping.
     ssid_bytes = ";".join(str(b) for b in ssid.encode("utf-8")) + ";"
@@ -68,6 +70,8 @@ def render_keyfile(
         lines.append(f"cloned-mac-address={cloned_mac}")
     if hidden:
         lines.append("hidden=true")
+    if isolate:
+        lines.append("ap-isolation=1")  # NetworkManager >= 1.28 (see has_ap_isolation)
     lines += [
         "",
         "[wifi-security]",
@@ -85,6 +89,21 @@ def render_keyfile(
         "",
     ]
     return "\n".join(lines)
+
+
+# The first NetworkManager with wifi.ap-isolation; older ones ignore it, so devices wouldn't be kept apart.
+AP_ISOLATION_SINCE = (1, 28)
+
+
+def version() -> Optional[Tuple[int, int]]:
+    """NetworkManager's major and minor version, from ``nmcli --version``; None if unknown."""
+    match = re.search(r"(\d+)\.(\d+)", shell.out(["nmcli", "--version"]))
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def has_ap_isolation() -> bool:
+    found = version()
+    return found is not None and found >= AP_ISOLATION_SINCE
 
 
 def computer_metered() -> bool:
