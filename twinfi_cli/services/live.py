@@ -1,4 +1,4 @@
-"""Changing a running hotspot: blocked devices and speed limits, live and saved."""
+"""Changing a running hotspot: blocked devices and speed limits, live and saved; device names."""
 
 from __future__ import annotations
 
@@ -38,6 +38,16 @@ def remember_limit(mac: str, kbps: Optional[int], profile: Optional[str] = None)
     """Save a speed limit (None: remove it) in a profile, as remember_block. The caller holds the command lock."""
     config = store.load()
     changed = model.set_limit(config, mac, kbps, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_name(mac: str, name: Optional[str]) -> bool:
+    """Name a device (None: forget its name) for every profile; True if that changed it.
+    The caller holds the command lock."""
+    config = store.load()
+    changed = model.set_device_name(config, mac, name)
     if changed:
         store.save(config)
     return changed

@@ -39,6 +39,12 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(clients.resolve(self.clients_, "10.0.0.20").mac, PHONE)  # IP beats spoofed hostname
         self.assertEqual(clients.resolve(self.clients_, "phone").mac, PHONE)
 
+    def test_the_name_you_gave_comes_before_hostnames(self) -> None:
+        named = [Client(PHONE, "10.0.0.20", "laptop", name="Mom's Phone"), Client(LAPTOP, "10.0.0.21", "laptop2")]
+        self.assertEqual(clients.resolve(named, "mom's phone").mac, PHONE)
+        renamed = [Client(PHONE, "10.0.0.20", "x", name="laptop2"), Client(LAPTOP, "10.0.0.21", "laptop2")]
+        self.assertEqual(clients.resolve(renamed, "laptop2").mac, PHONE)  # a device can't take your name for another
+
     def test_ambiguous_hostname(self) -> None:
         with self.assertRaises(UsageError):
             clients.resolve(self.clients_, "dup")

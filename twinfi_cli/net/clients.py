@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Mapping, Optional
 
 from ..core import paths, shell
 from ..core.errors import SetupError, UsageError
@@ -44,6 +44,7 @@ class Client:
     mac: str
     ip: str = ""
     hostname: str = ""
+    name: str = ""  # the name you gave it
     limit_kbps: Optional[int] = None
     blocked: bool = False
     # The radio's numbers (see StationStats), one field per key of ClientJson.
@@ -57,6 +58,7 @@ class Client:
             "mac": self.mac,
             "ip": self.ip,
             "hostname": self.hostname,
+            "name": self.name,
             "limit_kbps": self.limit_kbps,
             "blocked": self.blocked,
             "download_bytes": self.download_bytes,
@@ -119,8 +121,9 @@ def anyone_connected(state: HotspotState) -> bool:
     return bool(_stations(state))
 
 
-def list_clients(state: HotspotState) -> List[Client]:
-    """Currently associated stations, enriched with DHCP lease / neighbour info.
+def list_clients(state: HotspotState, names: Optional[Mapping[str, str]] = None) -> List[Client]:
+    """Currently associated stations, enriched with DHCP lease / neighbour info and ``names``
+    (MAC -> the name you gave the device).
 
     Leases alone aren't used for this: they outlive disconnects by hours and
     miss clients with static IPs.
@@ -135,6 +138,7 @@ def list_clients(state: HotspotState) -> List[Client]:
                 mac=mac,
                 ip=lease.get("ip") or neigh.get(mac, ""),
                 hostname=lease.get("hostname", ""),
+                name=(names or {}).get(mac, ""),
                 limit_kbps=saved_kbps(state.client_limits, mac),
                 blocked=mac in state.blocked,
                 download_bytes=stats.download_bytes,
@@ -146,8 +150,24 @@ def list_clients(state: HotspotState) -> List[Client]:
     return clients
 
 
+def _given_name(client: Client) -> str:
+    return client.name
+
+
+def _hostname(client: Client) -> str:
+    return client.hostname
+
+
+def _named(clients: List[Client], needle: str, name_of: Callable[[Client], str]) -> Optional[Client]:
+    """The one client ``name_of`` calls ``needle`` (any case); UsageError if several are."""
+    named = [c for c in clients if name_of(c).lower() == needle]
+    if len(named) > 1:
+        raise UsageError(f"Several clients are named '{needle}'; use the MAC address instead.")
+    return named[0] if named else None
+
+
 def resolve(clients: List[Client], identifier: str) -> Client:
-    """Find a client by exact MAC, then exact IP, then a *unique* hostname.
+    """Find a client by exact MAC, then exact IP, then a *unique* name you gave it, then hostname.
 
     Hostnames are client-chosen, so they're matched last and only when they
     identify exactly one client.
@@ -161,11 +181,10 @@ def resolve(clients: List[Client], identifier: str) -> Client:
     for client in clients:  # an IP only after every MAC
         if client.ip.lower() == needle:
             return client
-    named = [c for c in clients if c.hostname and c.hostname.lower() == needle]
-    if len(named) == 1:
-        return named[0]
-    if len(named) > 1:
-        raise UsageError(f"Several clients are named '{identifier}'; use the MAC address instead.")
+    # The names you gave devices before the names they give themselves.
+    named = _named(clients, needle, _given_name) or _named(clients, needle, _hostname)
+    if named is not None:
+        return named
     if _MAC_RE.match(needle):
         return Client(mac=needle)  # e.g. unblocking a client that is no longer connected
     raise UsageError(f"No connected client matches '{identifier}'.", hints=["List clients with: twinfi clients"])

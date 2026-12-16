@@ -45,7 +45,7 @@ def status() -> Status:
         "active": live is not None,
         "stale": st is not None and live is None,
         "hotspot": live.to_dict() if live else None,
-        "clients": [c.to_dict() for c in clients.list_clients(live)] if live else [],
+        "clients": [c.to_dict() for c in clients.list_clients(live, config["device_names"])] if live else [],
         "idle_stop_at": idle_stop_at(live, config) if live else None,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
@@ -53,5 +53,6 @@ def status() -> Status:
             **model.settings_of(config),
             "active_profile": model.active_name(config),
             "profiles": model.profile_names(config),
+            "device_names": config["device_names"],
         },
     }

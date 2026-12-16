@@ -26,6 +26,8 @@ SECURITY = ("auto", "wpa2")
 # Whether Android devices are told the connection is metered, so they save data.
 # "auto": when the computer's own connection is metered, as NetworkManager judges it.
 METERED = ("auto", "yes", "no")
+# The longest name you can give a device.
+DEVICE_NAME_MAX = 40
 # The longest idle_stop, in minutes: a day.
 IDLE_STOP_MAX = 24 * 60
 
@@ -129,6 +131,16 @@ def mac_list(value: str) -> Optional[List[str]]:
 
 
 MAX_KBPS = 10_000_000  # 10 Gbps: more than any WiFi link
+
+
+def device_name(value: str) -> str:
+    """A name you give a device ("Mom's phone"): 1–40 characters, one line."""
+    value = value.strip()
+    if not 1 <= len(value) <= DEVICE_NAME_MAX:
+        raise UsageError(f"A device name needs 1–{DEVICE_NAME_MAX} characters.")
+    if any(not ch.isprintable() for ch in value):
+        raise UsageError("A device name can't contain line breaks or control characters.")
+    return value
 
 
 def kbps(value: str) -> int:

@@ -31,6 +31,7 @@ from .live import (
     apply_limits,
     remember_block,
     remember_limit,
+    remember_name,
     runs_other_profile,
     with_running_state,
 )
@@ -63,6 +64,7 @@ __all__ = [
     "load_settings",
     "remember_block",
     "remember_limit",
+    "remember_name",
     "request_stop",
     "require_root",
     "resolve_method",

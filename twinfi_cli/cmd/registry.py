@@ -113,6 +113,9 @@ def _clients_arguments(p: argparse.ArgumentParser) -> None:
     c.add_argument("client")
     c.add_argument("kbps", type=int)
     actions.add_parser("unlimit", help="Remove a client's bandwidth limit").add_argument("client")
+    c = actions.add_parser("name", help="Name a client (no name: forget it; no client: list the names)")
+    c.add_argument("client", nargs="?")
+    c.add_argument("name", nargs="?")
 
 
 def _config_arguments(p: argparse.ArgumentParser) -> None:

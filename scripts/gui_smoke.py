@@ -109,6 +109,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
         client_limits={"aa:bb:cc:dd:ee:ff": 8000, "12:34:56:78:9a:bc": 2000},
+        device_names={"12:34:56:78:9a:bc": "Living room TV"},
     )
 
 
@@ -707,6 +708,9 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     connected = {c["mac"] for c in status["clients"]}
     assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
     assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
+    tv = win.clients_page.limit_rows["12:34:56:78:9a:bc"]
+    assert tv.get_title() == "Living room TV", tv.get_title()  # a saved device shows its name
+    assert (tv.get_subtitle() or "").startswith("12:34:56:78:9a:bc · Limited to"), tv.get_subtitle()
     if not win.clients_page.rows:
         return
     print("  client menu", flush=True)
@@ -718,6 +722,12 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     row.apply_btn.emit("clicked")
     pump(0.5)
     assert backend.ran("clients", "limit"), backend.commands
+    row.popover.popup()
+    pump(0.3)
+    row.name.set_text(" Mia's phone ")
+    row.save_name.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients", "name", "--", row.mac, "Mia's phone"), backend.commands
 
 
 def check_joins(app: Adw.Application) -> None:
