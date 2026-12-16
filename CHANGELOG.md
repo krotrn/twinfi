@@ -95,6 +95,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The watcher's own loop is tested end to end against the simulated system,
+  on a fake clock: an unused hotspot stops itself after `idle_stop`, and a
+  connected device keeps it up until it leaves.
 - The code is type-checked with mypy in strict mode, with no `Any` written
   anywhere: the CLI, the desktop app's GTK code (against the pygobject-stubs
   type stubs, which `make dev` installs), the tests and the scripts. The

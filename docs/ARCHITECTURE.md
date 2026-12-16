@@ -456,7 +456,9 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   `dnsmasq`, `iptables`, … executables that share state in a JSON file and a
   fake sysfs. These tests cover full start → clients → stop lifecycles,
   fallback with rollback, stale-state recovery, DFS refusal and more, with no
-  root and no hardware.
+  root and no hardware. `test_watcher.py` runs the watcher's real loop there
+  on a fake clock (its stop event moves time on by each poll), so idle_stop is
+  tested from the first poll to the stop in moments.
 
 - `tests/unit/test_gui.py`: the GUI's non-GTK parts (`backend.py`,
   `helpers.py`) and a portability check that GTK code outside `compat.py`
