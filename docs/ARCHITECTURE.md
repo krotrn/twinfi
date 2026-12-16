@@ -441,6 +441,8 @@ Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 ≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
 strict mode, with no explicit `Any`, over the CLI, the whole GUI, the tests
 and the scripts; GTK code is checked against the pygobject-stubs type stubs.
+pyright checks the shipped code as well, for what mypy can't see, such as
+reading a TypedDict key the type marks optional.
 GTK widget code is exercised by the smoke test instead of unit tests. Tests
 of code that reads the JSON documents build complete ones with
 `tests/documents.py`, which `test_schema.py` checks against the types.
