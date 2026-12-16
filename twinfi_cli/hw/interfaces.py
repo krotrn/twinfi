@@ -121,11 +121,6 @@ def wait_for_sta(iface: str, timeout: float, poll: float = 1.0) -> Optional[StaL
         time.sleep(poll)
 
 
-def iface_type(iface: str) -> Optional[str]:
-    match = re.search(r"^\s*type\s+(.+)$", shell.out(["iw", "dev", iface, "info"]), re.MULTILINE)
-    return match.group(1).strip() if match else None
-
-
 def parse_reg_country(text: str, phy: Optional[str] = None) -> Optional[str]:
     """Regulatory country for ``phy`` from ``iw reg get``, or None if only the world domain is known.
 

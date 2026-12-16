@@ -217,10 +217,6 @@ class InterfaceTests(unittest.TestCase):
         FakeShell().on("iw", "dev", "wlo1", "link", stdout="Not connected.").install(self)
         self.assertIsNone(interfaces.wait_for_sta("wlo1", timeout=0.05, poll=0.01))
 
-    def test_iface_type(self) -> None:
-        FakeShell().on("iw", "dev", "x", "info", stdout="Interface x\n\ttype AP\n").install(self)
-        self.assertEqual(interfaces.iface_type("x"), "AP")
-
 
 if __name__ == "__main__":
     unittest.main()
