@@ -176,6 +176,13 @@ restarts the hotspot when:
 - it shares the WiFi's channel and the WiFi has been gone for 20 s.
   The AP may be what stops NetworkManager reconnecting on another channel.
 
+With the profile's `idle_stop` set, every `watch.IDLE_CHECK_SECONDS` it also
+reads the setting (so a change applies at once) and asks the radio whether
+any device is connected (`clients.anyone_connected`). After that many minutes
+with none (`idle_expired()`, also pure) it stops the hotspot the way
+`twinfi stop` does: it writes the stop request first, so no restart after
+suspend brings it back, and exits.
+
 When the watcher is stopped (SIGTERM) it stops the hotspot, unless
 `/run/twinfi/keep-hotspot` exists. `twinfi disable` writes that marker while it
 stops the service (`cmd/service.py: keeping_hotspot()`), so turning off *Start

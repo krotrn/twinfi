@@ -95,6 +95,16 @@ class ApplySettingsTests(unittest.TestCase):
             config_cmd.apply_settings({"active_profile": None})
 
 
+class DisplayTests(unittest.TestCase):
+    def test_settings_in_words(self) -> None:
+        self.assertEqual(config_cmd.display("idle_stop", 30), "after 30 min with no device")
+        self.assertEqual(config_cmd.display("idle_stop", 90), "after 1 h 30 min with no device")
+        self.assertIsNone(config_cmd.display("idle_stop", None))
+        self.assertIn("off", config_cmd.unset_text("idle_stop"))
+        self.assertIn("like this computer", config_cmd.display("metered", "auto") or "")
+        self.assertEqual(config_cmd.display("metered", "yes"), "yes")
+
+
 STUBBORN = """#!{python}
 import os, signal, sys, time
 pid = os.fork()

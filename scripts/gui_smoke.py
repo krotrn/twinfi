@@ -103,6 +103,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         method="p2p",
         security="wpa2",
         metered="no",
+        idle_stop=45,  # not one of the app's presets
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
@@ -574,6 +575,7 @@ def check_settings(app: Adw.Application) -> None:
     page = win.settings_page
     assert SECURITY.at(page.security.get_selected()).value == "wpa2", page.security.get_selected()
     assert METERED.at(page.metered.get_selected()).value == "no", page.metered.get_selected()
+    assert page._idle_choices.at(page.idle_stop.get_selected()).label == "After 45 min", page._idle_choices.labels
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
@@ -584,11 +586,13 @@ def check_settings(app: Adw.Application) -> None:
     page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
     page.security.set_selected(0)
     page.metered.set_selected(METERED.index("yes"))
+    page.idle_stop.set_selected(page._idle_choices.index("off"))
     page._on_save()
     pump(0.5)
     saved = backend.ran("config", "--set")
     assert saved and "security=auto" in saved, saved
     assert "metered=yes" in saved, saved
+    assert "idle_stop=off" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()

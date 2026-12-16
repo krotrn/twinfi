@@ -8,6 +8,7 @@ import json
 import sys
 from typing import Dict, List, Mapping, Optional, Tuple
 
+from .. import units
 from ..config import model, store
 from ..core import lock, output
 from ..core.errors import UsageError
@@ -49,6 +50,8 @@ def display(key: str, value: object) -> Optional[str]:
         return ", ".join(value) or None
     if isinstance(value, dict):  # client_limits
         return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
+    if key == "idle_stop":
+        return f"after {units.duration(value * 60)} with no device" if isinstance(value, int) and value else None
     if key == "metered" and value == "auto":
         return "auto (like this computer's connection)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
@@ -58,9 +61,12 @@ def display(key: str, value: object) -> Optional[str]:
 
 def unset_text(key: str) -> str:
     """What a setting that isn't set means, in words."""
-    return {"allowed_macs": "(anyone with the password)", "blocked_macs": "(none)", "client_limits": "(none)"}.get(
-        key, "(auto)"
-    )
+    return {
+        "allowed_macs": "(anyone with the password)",
+        "blocked_macs": "(none)",
+        "client_limits": "(none)",
+        "idle_stop": "(off: runs until stopped)",
+    }.get(key, "(auto)")
 
 
 def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> Config:

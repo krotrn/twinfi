@@ -364,6 +364,7 @@ class BackendTests(unittest.TestCase):
             interface="",
             hidden=True,
             allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
+            idle_stop="30",
         )
         changes = form.changes()
         self.assertEqual(
@@ -379,6 +380,7 @@ class BackendTests(unittest.TestCase):
                 "security": "wpa2",
                 "metered": "yes",
                 "allowed_macs": "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66",
+                "idle_stop": "30",
             },
         )
         for key, value in changes.items():  # the CLI accepts each of them
@@ -387,6 +389,16 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((open_to_all["interface"], open_to_all["hidden"]), ("wlan1", "no"))
         self.assertEqual(open_to_all["allowed_macs"], "")  # anyone with the password
         self.assertIsNone(validate.profile_value("allowed_macs", ""))
+
+    def test_idle_stop_options(self) -> None:
+        options = helpers.idle_stop_options(None)
+        self.assertEqual(options.values, ["off", "15", "30", "60", "120"])
+        self.assertEqual(options.at(3).label, "After 1 h")
+        kept = helpers.idle_stop_options(45)  # set with the CLI: still a choice, in order
+        self.assertEqual(kept.values, ["off", "15", "30", "45", "60", "120"])
+        self.assertEqual((helpers.idle_stop_value(None), helpers.idle_stop_value(45)), ("off", "45"))
+        for value in kept.values:  # the CLI accepts each of them
+            validate.profile_value("idle_stop", value)
 
     def test_start_waits_longer_than_other_actions(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:

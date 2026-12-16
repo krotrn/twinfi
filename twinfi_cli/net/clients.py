@@ -114,6 +114,11 @@ def _leases() -> Dict[str, Dict[str, str]]:
     return {lease["mac"]: lease for lease in dnsmasq.parse_leases(text)}
 
 
+def anyone_connected(state: HotspotState) -> bool:
+    """Is any device connected to the hotspot? Cheaper than :func:`list_clients`: no names or leases."""
+    return bool(_stations(state))
+
+
 def list_clients(state: HotspotState) -> List[Client]:
     """Currently associated stations, enriched with DHCP lease / neighbour info.
 

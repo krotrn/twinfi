@@ -151,6 +151,23 @@ def channel_options(band: str) -> Choices:
     return Choices([Choice("auto", "Automatic (least crowded)")] + [Choice(c, f"Channel {c}") for c in channels])
 
 
+IDLE_STOP_PRESETS = (15, 30, 60, 120)  # minutes
+
+
+def idle_stop_value(minutes: Optional[int]) -> str:
+    """The idle_stop setting as the CLI takes it: "off" or a number of minutes."""
+    return str(minutes) if minutes else "off"
+
+
+def idle_stop_options(minutes: Optional[int]) -> Choices:
+    """The idle_stop row's choices, "never" first; a time set with the CLI is kept as a choice."""
+    times = sorted(set(IDLE_STOP_PRESETS) | ({minutes} if minutes else set()))
+    return Choices(
+        [Choice("off", "Never", "The hotspot runs until you stop it")]
+        + [Choice(str(m), f"After {units.duration(m * 60)}", "When no device is connected") for m in times]
+    )
+
+
 @dataclass(frozen=True)
 class NetworkForm:
     """What the Settings tab's network group holds, as chosen values."""
@@ -165,6 +182,7 @@ class NetworkForm:
     interface: str  # "": automatic
     hidden: bool
     allowed_macs: List[str]  # empty: anyone with the password
+    idle_stop: str  # "off" or minutes
 
     def changes(self) -> Dict[str, str]:
         """The form as ``twinfi config --set KEY=VALUE`` settings."""
@@ -179,6 +197,7 @@ class NetworkForm:
             "security": self.security,
             "metered": self.metered,
             "allowed_macs": ",".join(self.allowed_macs),
+            "idle_stop": self.idle_stop,
         }
 
 

@@ -25,6 +25,7 @@ class Settings(TypedDict):
     width: str  # "auto", "wide" or "20"
     security: str  # "auto" (WPA2 + WPA3) or "wpa2"
     metered: str  # "auto" (like the computer's own connection), "yes" or "no"
+    idle_stop: Optional[int]  # minutes with no device before the hotspot stops; None: never
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
     hidden: bool

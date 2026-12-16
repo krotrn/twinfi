@@ -69,7 +69,8 @@ Verdict
   with WPA2.
 - **Stays up**: a watcher restarts the hotspot after suspend/resume or a
   driver reset, moves it when your WiFi changes channel, and steps aside when
-  it would keep your WiFi from reconnecting.
+  it would keep your WiFi from reconnecting. With `idle_stop` set, it stops
+  a hotspot nobody has used for a while.
 - **Works with your firewall**: firewalld, iptables (including ufw/docker
   setups) and nftables. Picks a hotspot subnet that doesn't clash with your
   networks. DNS goes through your normal resolver, so captive portals and VPN
@@ -197,6 +198,7 @@ Settings:
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
+| `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -295,9 +297,9 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   and saved speed limits of devices that aren't connected removed.
 - **Settings**: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
-  interface, the devices allowed to join, profiles (create and delete),
-  *Start automatically* (boot + recovery after sleep), *Show in the tray at
-  login*, and what your WiFi card supports.
+  interface, *Stop when unused*, the devices allowed to join, profiles
+  (create and delete), *Start automatically* (boot + recovery after sleep),
+  *Show in the tray at login*, and what your WiFi card supports.
 
 The window adapts to its size (tabs move to the bottom on narrow windows),
 and follows your light/dark preference. Shortcuts: <kbd>Ctrl</kbd>+<kbd>R</kbd>

@@ -293,6 +293,23 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertFalse(paths.STOP_REQUEST.exists())
         self.twinfi("stop")
 
+    def test_idle_stop(self) -> None:
+        from twinfi_cli.net import clients
+        from twinfi_cli.services import hotspot, watch
+
+        self.assertEqual(self.twinfi("config", "--set", "idle_stop=20")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        st = self.running()
+        self.assertEqual(watch.idle_minutes(st), 20)
+        self.assertFalse(clients.anyone_connected(st))
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertTrue(clients.anyone_connected(st))
+        # Time's up: the watcher stops the hotspot, and nothing automatic brings it back.
+        self.assertTrue(watch.Watcher(hotspot.StartOptions())._stop_idle(20))
+        self.assertIsNone(self.state())
+        with self.assertRaises(hotspot.StopRequested):
+            hotspot.start(hotspot.StartOptions(automatic=True))
+
     def test_clients_when_not_running(self) -> None:
         self.assertIn("not running", self.twinfi("clients")[1])
         self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 1)

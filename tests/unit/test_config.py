@@ -79,6 +79,18 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(model.normalize({"ssid": "Old"})["security"], "auto")
         self.assertEqual(model.normalize({"security": "bogus"})["security"], "auto")
 
+    def test_idle_stop(self) -> None:
+        for value, expected in (("30", 30), (" 1440 ", 1440), ("off", None), ("0", None), ("no", None), ("", None)):
+            self.assertEqual(validate.profile_value("idle_stop", value), expected)
+        for bad in ("-5", "1441", "1.5", "soon", "٣"):
+            with self.subTest(bad=bad), self.assertRaises(UsageError):
+                validate.profile_value("idle_stop", bad)
+        self.assertIsNone(model.normalize({})["idle_stop"])
+        self.assertEqual(model.normalize({"idle_stop": 45})["idle_stop"], 45)
+        for stored in ("bogus", True, -3, [5]):
+            self.assertIsNone(model.normalize({"idle_stop": stored})["idle_stop"])
+        self.assertEqual(model.settings_of(model.normalize({"idle_stop": 90}))["idle_stop"], 90)
+
     def test_metered(self) -> None:
         for value, expected in (("auto", "auto"), ("YES", "yes"), (" no", "no"), ("", "auto")):
             self.assertEqual(validate.profile_value("metered", value), expected)
