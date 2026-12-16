@@ -16,6 +16,29 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 PREF_BASE = 49152  # tc filter priorities owned by twinfi start here
 
 
+@dataclass(frozen=True)
+class StationStats:
+    """What the radio knows about a connected device, from the device's side: what it
+    downloaded is what the hotspot sent. None where the driver doesn't say."""
+
+    download_bytes: Optional[int] = None
+    upload_bytes: Optional[int] = None
+    signal_dbm: Optional[int] = None
+    connected_seconds: Optional[int] = None
+
+
+# `iw station dump` field -> StationStats field. "tx" is the hotspot sending, so the
+# device's download.
+_STATION_FIELDS = {
+    "tx bytes": "download_bytes",
+    "rx bytes": "upload_bytes",
+    "signal": "signal_dbm",
+    "connected time": "connected_seconds",
+}
+_STATION_RE = re.compile(r"^Station\s+([0-9a-fA-F:]{17})", re.MULTILINE)
+_NUMBER_RE = re.compile(r"-?\d+")
+
+
 @dataclass
 class Client:
     mac: str
@@ -23,6 +46,11 @@ class Client:
     hostname: str = ""
     limit_kbps: Optional[int] = None
     blocked: bool = False
+    # The radio's numbers (see StationStats), one field per key of ClientJson.
+    download_bytes: Optional[int] = None
+    upload_bytes: Optional[int] = None
+    signal_dbm: Optional[int] = None
+    connected_seconds: Optional[int] = None
 
     def to_dict(self) -> ClientJson:
         return {
@@ -31,11 +59,27 @@ class Client:
             "hostname": self.hostname,
             "limit_kbps": self.limit_kbps,
             "blocked": self.blocked,
+            "download_bytes": self.download_bytes,
+            "upload_bytes": self.upload_bytes,
+            "signal_dbm": self.signal_dbm,
+            "connected_seconds": self.connected_seconds,
         }
 
 
-def parse_station_dump(text: str) -> List[str]:
-    return [m.lower() for m in re.findall(r"^Station\s+([0-9a-fA-F:]{17})", text, re.MULTILINE)]
+def parse_station_dump(text: str) -> Dict[str, StationStats]:
+    """mac -> its statistics, in the order ``iw dev <ap> station dump`` lists the devices."""
+    stations: Dict[str, StationStats] = {}
+    blocks = _STATION_RE.split(text)[1:]  # [mac, body, mac, body, ...]
+    for mac, body in zip(blocks[::2], blocks[1::2], strict=True):
+        values: Dict[str, int] = {}
+        for line in body.splitlines():
+            key, sep, value = line.strip().partition(":")
+            field = _STATION_FIELDS.get(key.strip())
+            number = _NUMBER_RE.search(value) if sep and field else None
+            if field and number:
+                values[field] = int(number.group())
+        stations[mac.lower()] = StationStats(**values)
+    return stations
 
 
 def parse_neigh(text: str) -> Dict[str, str]:
@@ -48,12 +92,18 @@ def parse_neigh(text: str) -> Dict[str, str]:
     return table
 
 
-def _stations(state: HotspotState) -> List[str]:
+def _stations(state: HotspotState) -> Dict[str, StationStats]:
+    """The connected devices and their statistics.
+
+    With hostapd, hostapd says who is connected (the radio also lists devices
+    still authenticating); the radio gives the statistics either way.
+    """
+    radio = parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
     if state.method == "hostapd":
         macs = hostapd.stations(state.ap_interface)
         if macs is not None:
-            return macs
-    return parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
+            return {mac: radio.get(mac, StationStats()) for mac in macs}
+    return radio
 
 
 def _leases() -> Dict[str, Dict[str, str]]:
@@ -73,7 +123,7 @@ def list_clients(state: HotspotState) -> List[Client]:
     leases = _leases()
     neigh = parse_neigh(shell.out(["ip", "-4", "neigh", "show", "dev", state.ap_interface]))
     clients = []
-    for mac in _stations(state):
+    for mac, stats in _stations(state).items():
         lease = leases.get(mac, {})
         clients.append(
             Client(
@@ -82,6 +132,10 @@ def list_clients(state: HotspotState) -> List[Client]:
                 hostname=lease.get("hostname", ""),
                 limit_kbps=saved_kbps(state.client_limits, mac),
                 blocked=mac in state.blocked,
+                download_bytes=stats.download_bytes,
+                upload_bytes=stats.upload_bytes,
+                signal_dbm=stats.signal_dbm,
+                connected_seconds=stats.connected_seconds,
             )
         )
     return clients

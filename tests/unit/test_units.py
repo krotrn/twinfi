@@ -1,0 +1,32 @@
+import unittest
+
+from twinfi_cli import units
+
+
+class UnitsTests(unittest.TestCase):
+    def test_data_size_in_decimal_units(self) -> None:
+        cases = {0: "0 B", 999: "999 B", 1000: "1.0 kB", 15300: "15.3 kB", 123456: "123 kB", 1_234_567_890: "1.2 GB"}
+        for count, text in cases.items():
+            with self.subTest(count):
+                self.assertEqual(units.data_size(count), text)
+        self.assertEqual(units.data_size(5 * 10**15), "5000 TB")  # no unit above TB
+        self.assertEqual(units.data_size(None), "")
+
+    def test_duration_rounds_down(self) -> None:
+        cases = {5: "5 s", 60: "1 min", 1502: "25 min", 3600: "1 h", 11100: "3 h 5 min", 90000: "1 d 1 h"}
+        for seconds, text in cases.items():
+            with self.subTest(seconds):
+                self.assertEqual(units.duration(seconds), text)
+        self.assertEqual(units.duration(2 * 86400), "2 d")
+        self.assertEqual(units.duration(None), "")
+
+    def test_signal_quality(self) -> None:
+        self.assertEqual(units.signal_quality(-40), "good")
+        self.assertEqual(units.signal_quality(units.GOOD_SIGNAL_DBM), "good")
+        self.assertEqual(units.signal_quality(units.GOOD_SIGNAL_DBM - 1), "fair")
+        self.assertEqual(units.signal_quality(units.FAIR_SIGNAL_DBM - 1), "weak")
+        self.assertEqual(units.signal_quality(None), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

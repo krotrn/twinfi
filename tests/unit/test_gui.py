@@ -46,6 +46,16 @@ class HelperTests(unittest.TestCase):
         client = documents.client("aa", limit_kbps=1500)
         self.assertEqual(helpers.client_title(client), "Unknown device")
         self.assertEqual(helpers.client_subtitle(client), "no address yet · aa · limited to 1.5 Mbit/s")
+        used = documents.client(
+            "aa",
+            ip="10.0.0.2",
+            download_bytes=1_234_567_890,
+            upload_bytes=84_213_377,
+            signal_dbm=-52,
+            connected_seconds=1502,
+        )
+        self.assertEqual(helpers.client_subtitle(used), "10.0.0.2 · aa\n↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min")
+        self.assertEqual(helpers.client_usage(documents.client("aa", signal_dbm=-80)), "weak signal")
 
     def test_hero_text(self) -> None:
         self.assertEqual(helpers.hero_text(None)[0], "Status unavailable")

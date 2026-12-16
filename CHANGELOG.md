@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Data used, signal and connection time for each device. `twinfi clients`
+  and the app's *Devices* tab show what each device downloaded and uploaded
+  during this connection, how strong its signal is and how long it has been
+  connected; `--json` has them as `download_bytes`, `upload_bytes`,
+  `signal_dbm` and `connected_seconds`.
 - Blocked devices stay blocked. `twinfi clients disconnect --block` (and
   *Block* in the app) now saves the device in the profile's new
   `blocked_macs` setting, and `unblock` removes it, so a block holds after a

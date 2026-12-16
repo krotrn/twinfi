@@ -1,11 +1,12 @@
 import unittest
 from typing import Dict
 
-from tests.support import FakeShell, isolate_paths
+from tests import documents
+from tests.support import FIXTURES, FakeShell, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.net import clients
-from twinfi_cli.net.clients import Client
+from twinfi_cli.net.clients import Client, StationStats
 from twinfi_cli.schema import LimitRecord
 from twinfi_cli.state import HotspotState
 
@@ -55,7 +56,18 @@ class ResolveTests(unittest.TestCase):
 class ParsingTests(unittest.TestCase):
     def test_station_dump(self) -> None:
         text = f"Station {PHONE.upper()} (on wlo1_ap)\n\tinactive time: 10 ms\nStation {LAPTOP} (on wlo1_ap)\n"
-        self.assertEqual(clients.parse_station_dump(text), [PHONE, LAPTOP])
+        self.assertEqual(list(clients.parse_station_dump(text)), [PHONE, LAPTOP])
+        self.assertEqual(clients.parse_station_dump(text)[PHONE], StationStats())  # nothing reported
+
+    def test_station_statistics_are_the_devices_view(self) -> None:
+        text = (FIXTURES / "iw" / "station_dump.txt").read_text()
+        stations = clients.parse_station_dump(text)
+        self.assertEqual(
+            stations["3a:1f:9c:22:6e:41"],
+            # The hotspot sent ("tx") 1.2 GB: the device's download. "signal avg" is not "signal".
+            StationStats(download_bytes=1203398811, upload_bytes=84213377, signal_dbm=-52, connected_seconds=1502),
+        )
+        self.assertEqual(stations["d4:6e:0e:11:9a:02"].signal_dbm, -78)  # lower case, the last block too
 
     def test_neigh(self) -> None:
         text = f"10.0.0.5 lladdr {PHONE.upper()} REACHABLE\n10.0.0.6 FAILED\n"
@@ -77,8 +89,17 @@ class ListTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(
             result[0].to_dict(),
-            {"mac": PHONE, "ip": "10.0.0.20", "hostname": "phone", "limit_kbps": 500, "blocked": True},
+            documents.client(PHONE, ip="10.0.0.20", hostname="phone", limit_kbps=500, blocked=True),
         )
+
+    def test_hostapd_says_who_the_radio_gives_the_numbers(self) -> None:
+        sh = FakeShell().install(self)
+        sh.on("hostapd_cli", stdout=f"{PHONE}\nflags=[AUTH][ASSOC]\n")
+        dump = f"Station {PHONE} (on wlo1_ap)\n\ttx bytes:\t2000\n\tsignal:  \t-65 dBm\nStation {LAPTOP} (on wlo1_ap)\n"
+        sh.on("iw", "dev", "wlo1_ap", "station", "dump", stdout=dump)
+        result = clients.list_clients(st())
+        self.assertEqual([c.mac for c in result], [PHONE])  # the laptop is still authenticating
+        self.assertEqual((result[0].download_bytes, result[0].signal_dbm), (2000, -65))
 
     def test_falls_back_to_iw_and_neigh(self) -> None:
         sh = FakeShell().install(self)

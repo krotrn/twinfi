@@ -109,13 +109,11 @@ class SchemaErrorsTests(unittest.TestCase):
     """The runtime check the integration tests run on every --json document."""
 
     def test_accepts_a_matching_document(self) -> None:
-        client: schema.ClientJson = {"mac": "m", "ip": "", "hostname": "", "limit_kbps": None, "blocked": False}
-        self.assertEqual(schema_errors([client], typing.List[schema.ClientJson]), [])
+        self.assertEqual(schema_errors([documents.client("m")], typing.List[schema.ClientJson]), [])
 
     def test_reports_missing_undeclared_and_mistyped_keys(self) -> None:
-        errors = schema_errors(
-            {"mac": "m", "ip": 1, "hostname": "", "limit_kbps": "5", "blocked": 0, "extra": 1}, schema.ClientJson
-        )
+        client: typing.Dict[str, object] = {**documents.client("m"), "ip": 1, "limit_kbps": "5", "blocked": 0}
+        errors = schema_errors({**client, "extra": 1}, schema.ClientJson)
         self.assertEqual(
             sorted(errors),
             [
@@ -138,7 +136,7 @@ class SchemaErrorsTests(unittest.TestCase):
         self.assertEqual(schema_errors("x", typing.Optional[int]), ["$: 'x' is not int"])
 
     def test_conforms_allows_keys_added_later(self) -> None:
-        client: typing.Dict[str, object] = {"mac": "m", "ip": "", "hostname": "", "limit_kbps": None, "blocked": False}
+        client: typing.Dict[str, object] = {**documents.client("m")}
         self.assertTrue(schema.conforms(client, schema.ClientJson))
         self.assertTrue(schema.conforms({**client, "vendor": "x"}, schema.ClientJson))
         self.assertEqual(schema.problems({**client, "vendor": "x"}, schema.ClientJson, extra=True), [])

@@ -24,10 +24,10 @@ flowchart TD
 ```
 
 Dependencies only point downwards, and `tests/unit/test_architecture.py`
-checks it: `core`, `schema` and `share` import nothing above them; `config`,
+checks it: `core`, `schema`, `share` and `units` import nothing above them; `config`,
 `hw` and `state` only those; `net` adds `config`, `hw` and `state`;
 `services` adds `net`; `cmd` adds `services`; `cli` is the entry point. The
-app may import only `schema`, `share` and `config.validate`, which do no
+app may import only `schema`, `share`, `units` and `config.validate`, which do no
 I/O; everything else it gets by running twinfi. When that test fails, move
 the code to the layer it belongs in rather than widening the rules.
 Decisions live in `services`; a `cmd` handler only presents results. It may

@@ -126,7 +126,16 @@ def smoke_status(
 
 
 CLIENTS = [
-    documents.client("aa:bb:cc:dd:ee:ff", ip="192.168.42.17", hostname="pixel-8", limit_kbps=8000),
+    documents.client(
+        "aa:bb:cc:dd:ee:ff",
+        ip="192.168.42.17",
+        hostname="pixel-8",
+        limit_kbps=8000,
+        download_bytes=1_203_398_811,
+        upload_bytes=84_213_377,
+        signal_dbm=-52,
+        connected_seconds=1502,
+    ),
     documents.client("11:22:33:44:55:66"),
 ]
 DETECT_OK = documents.detect(

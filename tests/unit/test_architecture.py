@@ -17,6 +17,7 @@ LAYERS: Dict[str, int] = {
     "core": 0,
     "schema": 0,  # the documents' types
     "share": 0,  # Wi-Fi share text and QR code
+    "units": 0,  # how quantities are worded
     "config": 1,
     "hw": 1,
     "state": 1,
@@ -30,8 +31,8 @@ LAYERS: Dict[str, int] = {
 
 # The app runs unprivileged and reaches the CLI through pkexec and JSON. In
 # process it may use only modules that do no I/O: the documents' types, the
-# option values and the share text.
-APP_MAY_IMPORT = {CLI, f"{CLI}.schema", f"{CLI}.share", f"{CLI}.config.validate"}
+# option values, the share text and the units.
+APP_MAY_IMPORT = {CLI, f"{CLI}.schema", f"{CLI}.share", f"{CLI}.units", f"{CLI}.config.validate"}
 
 
 def _modules(package: str) -> Iterator[Tuple[str, Path]]:

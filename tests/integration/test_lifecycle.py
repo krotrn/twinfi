@@ -70,11 +70,16 @@ class HostapdLifecycleTests(FakeWorldTestCase):
 
     def test_clients(self) -> None:
         self.twinfi("start")
-        self.update_world(stations=[{"mac": PHONE}])
+        self.update_world(stations=[{"mac": PHONE, "tx_bytes": 5_000_000, "signal": -58}])
         paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 phone *\n")
 
         listed = self.clients_json()
         self.assertEqual(listed[0]["ip"], "192.168.42.50")
+        self.assertEqual((listed[0]["download_bytes"], listed[0]["signal_dbm"]), (5_000_000, -58))
+        self.assertIsNone(listed[0]["connected_seconds"])  # not reported: null, not 0
+        table = self.twinfi("clients")[1]
+        self.assertIn("5.0 MB", table)
+        self.assertIn("good", table)
 
         self.assertEqual(self.twinfi("clients", "limit", "phone", "500")[0], 0)
         self.assertEqual(self.clients_json()[0]["limit_kbps"], 500)
