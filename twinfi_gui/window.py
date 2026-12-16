@@ -199,11 +199,14 @@ class TwinfiWindow(Adw.ApplicationWindow):
         if self.get_visible() and self.is_active():
             self.toast(message)
         else:
-            self._notify("twinfi-joined", message)  # replaces the last one rather than piling up
+            # Replaces the last one rather than piling up; a click opens the Devices tab.
+            self._notify("twinfi-joined", message, action="app.show-devices")
 
-    def _notify(self, notification_id: str, message: str) -> None:
+    def _notify(self, notification_id: str, message: str, action: Optional[str] = None) -> None:
         notification = Gio.Notification.new("Hotspot")
         notification.set_body(message)
+        if action:
+            notification.set_default_action(action)
         app = self.get_application()
         if app is not None:
             app.send_notification(notification_id, notification)
