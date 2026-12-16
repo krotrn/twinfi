@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Optional
 
 from .. import state as state_store
@@ -9,6 +10,7 @@ from ..config import model, store
 from ..hw import interfaces
 from ..net import clients
 from ..schema import Config, Join, JoinStatus, Status
+from ..state import HotspotState
 from . import autostart, lifecycle
 
 
@@ -28,6 +30,13 @@ def join_details(config: Config) -> Optional[JoinStatus]:
     return {**running, "restart_needed": saved is not None and saved != running}
 
 
+def idle_stop_at(live: HotspotState, config: Config) -> Optional[str]:
+    """When the watcher will stop ``live`` for want of devices, by what it recorded; None: it won't."""
+    minutes = model.profile_or_active(config, live.profile)["idle_stop"]
+    since = state_store.load_idle_since() if minutes else None
+    return (since + timedelta(minutes=minutes)).isoformat() if since and minutes else None
+
+
 def status() -> Status:
     st = state_store.load()
     live = st if st is not None and lifecycle.is_alive(st) else None
@@ -37,6 +46,7 @@ def status() -> Status:
         "stale": st is not None and live is None,
         "hotspot": live.to_dict() if live else None,
         "clients": [c.to_dict() for c in clients.list_clients(live)] if live else [],
+        "idle_stop_at": idle_stop_at(live, config) if live else None,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "config": {

@@ -156,6 +156,8 @@ class Status(TypedDict):
     stale: bool
     hotspot: Optional[HotspotJson]
     clients: List[ClientJson]
+    # When idle_stop will stop the hotspot (ISO 8601, UTC) if no device connects; None: it won't.
+    idle_stop_at: Optional[str]
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
     config: StatusConfig

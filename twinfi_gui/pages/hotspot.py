@@ -9,7 +9,7 @@ from gi.repository import Adw, Gtk
 from twinfi_cli.schema import Detect, Status, StatusConfig
 
 from ..compat import copy_to_clipboard, esc, switch_row
-from ..helpers import band_label, hero_text, uplink
+from ..helpers import band_label, devices_summary, hero_text, uplink
 from ..protocols import Window
 
 
@@ -121,7 +121,7 @@ class HotspotPage:
         if hotspot:
             self.ssid_row.set_subtitle(esc(hotspot["ssid"]))
             self.channel_row.set_subtitle(f"{band_label(hotspot['band'])}, channel {hotspot['channel']}")
-            self.clients_row.set_subtitle(str(len(clients)))
+            self.clients_row.set_subtitle(devices_summary(clients, data.get("idle_stop_at") if data else None))
             self.iface_row.set_subtitle(esc(f"{hotspot['ap_interface']} ({hotspot['method']})"))
             self.addr_row.set_visible(bool(hotspot.get("subnet")))
             self.addr_row.set_subtitle(esc(hotspot.get("subnet") or ""))

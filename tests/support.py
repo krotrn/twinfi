@@ -53,6 +53,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "STATE_PATH": run / "state.json",
         "JOIN_PATH": run / "join.json",
         "KEEP_MARKER": run / "keep-hotspot",
+        "IDLE_SINCE": run / "idle-since",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
         "STOP_REQUEST": run / "stop-requested",

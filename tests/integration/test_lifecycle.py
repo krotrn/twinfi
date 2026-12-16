@@ -5,9 +5,11 @@ import itertools
 import json
 import stat
 import unittest.mock as mock
+from datetime import datetime, timezone
 
 from tests.integration import fakeworld
 from tests.integration.base import PHONE, FakeWorldTestCase, alive
+from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.core import paths
 from twinfi_cli.services import hotspot
@@ -307,6 +309,10 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         st = self.running()
         self.assertEqual(watch.idle_minutes(st), 20)
         self.assertFalse(clients.anyone_connected(st))
+        self.assertIsNone(self.status_json()["idle_stop_at"])  # the watcher hasn't seen it idle
+        state_store.save_idle_since(datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.status_json()["idle_stop_at"], "2026-01-02T10:20:00+00:00")
+        self.assertIn("unless a device connects (idle_stop)", self.twinfi("status")[1])
         self.update_world(stations=[{"mac": PHONE}])
         self.assertTrue(clients.anyone_connected(st))
         # Time's up: the watcher stops the hotspot, and nothing automatic brings it back.

@@ -181,7 +181,9 @@ reads the setting (so a change applies at once) and asks the radio whether
 any device is connected (`clients.anyone_connected`). After that many minutes
 with none (`idle_expired()`, also pure) it stops the hotspot the way
 `twinfi stop` does: it writes the stop request first, so no restart after
-suspend brings it back, and exits.
+suspend brings it back, and exits. While it counts, it keeps the wall-clock
+start of the idle time in `/run/twinfi/idle-since`, which `status` turns into
+`idle_stop_at`; a stop removes it with the state.
 
 When the watcher is stopped (SIGTERM) it stops the hotspot, unless
 `/run/twinfi/keep-hotspot` exists. `twinfi disable` writes that marker while it

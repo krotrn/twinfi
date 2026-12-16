@@ -381,6 +381,28 @@ class IdleStopTests(unittest.TestCase):
         self.assertIsNone(watch.idle_minutes(make_state(profile="default")))
         self.assertEqual(watch.idle_minutes(make_state(profile="gone")), 15)  # the active one's
 
+    def test_status_learns_when_the_hotspot_stops(self) -> None:
+        isolate_paths(self)
+        paths.IDLE_SINCE.parent.mkdir(parents=True)
+        paths.IDLE_SINCE.write_text("2020-01-01T00:00:00+00:00\n")  # an earlier watcher's
+        mem, watcher, st = watch.Memory(), watch.Watcher(hotspot.StartOptions()), make_state()
+        with (
+            mock.patch.object(watch, "idle_minutes", return_value=10),
+            mock.patch.object(clients, "anyone_connected", side_effect=[True, False, False, True]),
+        ):
+            self.assertIsNone(watcher._idle(st, mem))
+            self.assertFalse(paths.IDLE_SINCE.exists())  # a device is there
+            mem.idle_checked = float("-inf")
+            self.assertIsNone(watcher._idle(st, mem))
+            since = state_store.load_idle_since()
+            self.assertIsNotNone(since)
+            mem.idle_checked = float("-inf")
+            watcher._idle(st, mem)
+            self.assertEqual(state_store.load_idle_since(), since)  # written once, when it began
+            mem.idle_checked = float("-inf")
+            watcher._idle(st, mem)
+            self.assertFalse(paths.IDLE_SINCE.exists())
+
     def run_idle(self, stop: mock.Mock, anyone: bool = False) -> mock.Mock:
         """Run a watcher whose hotspot stays up and whose idle time is over; the request_stop mock."""
         states = iter([make_state()] * 3 + [None])
