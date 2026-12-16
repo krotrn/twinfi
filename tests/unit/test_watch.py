@@ -7,7 +7,7 @@ import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NoReturn, Optional
+from typing import List, NoReturn, Optional
 
 from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
@@ -17,7 +17,7 @@ from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
 from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
-from twinfi_cli.net import clients
+from twinfi_cli.net import clients, nm
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.services import hotspot, watch
 
@@ -116,6 +116,9 @@ class WatcherTests(unittest.TestCase):
     def setUp(self) -> None:
         self.out = mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
+        # The checks that read the profile and ask NetworkManager have tests of their own.
+        mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
+        mock.patch.object(watch, "idle_minutes", return_value=None).start()
         self.addCleanup(mock.patch.stopall)
 
     def test_restarts_then_exits_when_stopped_externally(self) -> None:
@@ -348,6 +351,7 @@ class IdleStopTests(unittest.TestCase):
     def setUp(self) -> None:
         mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
+        mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
         self.addCleanup(mock.patch.stopall)
 
     def test_expires_after_the_minutes_without_a_device(self) -> None:
@@ -435,3 +439,72 @@ class IdleStopTests(unittest.TestCase):
         stop = mock.Mock(side_effect=[TwinfiError("busy"), None])
         self.run_idle(stop)
         self.assertEqual(stop.call_count, 2)
+
+
+class MeteredTests(unittest.TestCase):
+    def setUp(self) -> None:
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_a_change_counts_when_seen_twice(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertTrue(watch.metered_changed(False, True, mem))
+        self.assertIsNone(mem.metered_seen)
+
+    def test_a_passing_change_is_ignored(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertFalse(watch.metered_changed(False, False, mem))  # back as it was
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertFalse(watch.metered_changed(True, True, mem))
+
+    def check(self, setting: str, computer: List[bool], announced: bool = False) -> List[Optional[str]]:
+        """What ``_metered_change`` says on one check per value of ``computer``."""
+        isolate_paths(self)
+        config = model.normalize({})
+        model.set_field(config, "metered", setting)
+        store.save(config)
+        watcher, mem, st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state(metered=announced)
+        reasons: List[Optional[str]] = []
+        with mock.patch.object(nm, "computer_metered", side_effect=computer) as asked:
+            for _ in computer:
+                mem.metered_checked = float("-inf")
+                reasons.append(watcher._metered_change(st, mem))
+        if setting != "auto":
+            asked.assert_not_called()
+        return reasons
+
+    def test_auto_restarts_when_the_computer_changes(self) -> None:
+        reasons = self.check("auto", [True, True])
+        self.assertIsNone(reasons[0])
+        self.assertIn("connection is metered now", reasons[1] or "")
+        self.assertIn("no longer metered", self.check("auto", [False, False], announced=True)[1] or "")
+        self.assertEqual(self.check("auto", [False, False]), [None, None])
+
+    def test_a_fixed_setting_never_restarts(self) -> None:
+        self.assertEqual(self.check("yes", [False, False], announced=True), [None, None])
+
+    def test_looks_once_a_minute(self) -> None:
+        isolate_paths(self)
+        watcher, mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+        with mock.patch.object(nm, "computer_metered", return_value=True) as asked:
+            watcher._metered_change(make_state(), mem)
+            watcher._metered_change(make_state(), mem)
+        asked.assert_called_once()
+
+    def test_the_watcher_restarts_the_hotspot(self) -> None:
+        states = iter([make_state(), make_state(), None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(hotspot, "stop") as stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=lambda st: watch.Observation(st is not None, True, None)),
+            mock.patch.object(watch, "idle_minutes", return_value=None),
+            mock.patch.object(watch.Watcher, "_metered_change", side_effect=["metered now", None]),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        stop.assert_called_once()
+        self.assertEqual(start.call_count, 2)
+        self.assertTrue(start.call_args.args[0].automatic)  # a restart: it gives way to `twinfi stop`

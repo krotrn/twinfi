@@ -175,6 +175,9 @@ restarts the hotspot when:
 - it shares the WiFi's channel and the WiFi moved to another channel;
 - it shares the WiFi's channel and the WiFi has been gone for 20 s.
   The AP may be what stops NetworkManager reconnecting on another channel.
+- with `metered=auto`, this computer's connection has turned metered or
+  unmetered (`metered_changed()`, on two checks a minute apart). Devices get
+  the DHCP hint only when they join, so they must rejoin.
 
 With the profile's `idle_stop` set, every `watch.IDLE_CHECK_SECONDS` it also
 reads the setting (so a change applies at once) and asks the radio whether

@@ -55,6 +55,8 @@ class HotspotState:
     start_options: ResumeOptions = field(default_factory=ResumeOptions)
     # The profile it started from (None: started by an older version).
     profile: Optional[str] = None
+    # Android devices are told the connection is metered (the profile's metered setting).
+    metered: bool = False
 
     def to_dict(self) -> HotspotJson:
         """A copy as a document; tests/unit/test_schema.py checks every field is here."""
@@ -84,6 +86,7 @@ class HotspotState:
             "security": self.security,
             "start_options": self.start_options,
             "profile": self.profile,
+            "metered": self.metered,
         }
         return copy.deepcopy(document)
 

@@ -194,7 +194,7 @@ Settings:
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
 | `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
 | `security` | `auto` (default), `wpa2` | `auto` offers WPA3 next to WPA2 in hostapd mode, so each device uses the best it supports; it falls back to WPA2 only if the card can't. `wpa2`: WPA2 only, for devices that won't join a mixed network |
-| `metered` | `auto` (default), `yes`, `no` | `yes` tells Android devices the hotspot is metered, so they hold back updates, backups and large downloads. `auto` does so when this computer's own connection is metered (a phone's hotspot, a mobile modem), as NetworkManager judges it |
+| `metered` | `auto` (default), `yes`, `no` | `yes` tells Android devices the hotspot is metered, so they hold back updates, backups and large downloads. `auto` does so when this computer's own connection is metered (a phone's hotspot, a mobile modem), as NetworkManager judges it. If that changes while the hotspot runs, the watcher restarts it, since devices learn it only when they join |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |

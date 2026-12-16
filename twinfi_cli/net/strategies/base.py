@@ -130,5 +130,6 @@ class Strategy(ABC):
             started_at=_now(),
             width=width,
             fast=mode != radio.BASIC,
+            metered=ctx.metered,
             notes=notes,
         )
