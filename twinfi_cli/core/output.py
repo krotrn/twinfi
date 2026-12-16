@@ -100,15 +100,6 @@ def reveal_secret(label: str, value: str, stream: Optional[TextIO] = None) -> No
     print(f"  {C.CYAN}→{C.RESET}  {label}: {value}", file=stream or _stream())
 
 
-def reveal_document(document: str) -> None:
-    """Print a JSON document that holds a secret the user explicitly asked to see.
-
-    The ``--json --show-password`` counterpart of :func:`reveal_secret`, with the
-    same rules: never logged, only for output requested by root.
-    """
-    print(document)
-
-
 def hint(msg: str) -> None:
     """Indented follow-up to an error or warning (goes to stderr with it)."""
     print(f"     {msg}", file=sys.stderr)
