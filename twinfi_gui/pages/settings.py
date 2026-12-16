@@ -47,6 +47,7 @@ class SettingsPage:
         self.widget = Adw.PreferencesPage()
         self._build_network()
         self._build_profiles()
+        self._build_notifications()
         self._build_startup()
         self._build_hardware()
 
@@ -140,6 +141,16 @@ class SettingsPage:
         self.delete_row.set_visible(False)
         profiles.add(self.delete_row)
         self.widget.add(profiles)
+
+    def _build_notifications(self) -> None:
+        group = Adw.PreferencesGroup(title="Notifications")
+        self.notify_joins_row, self.notify_joins = switch_row(
+            "When a device joins", "Say which device joined the hotspot; a notification if the window is hidden"
+        )
+        self.notify_joins.set_active(self.window.notify_joins)
+        self.notify_joins.connect("notify::active", self._on_notify_joins)
+        group.add(self.notify_joins_row)
+        self.widget.add(group)
 
     def _build_startup(self) -> None:
         """Start at boot, at login, and the tray icon."""
@@ -388,6 +399,13 @@ class SettingsPage:
             self.window.toast(f"Could not save the tray setting: {exc.strerror or exc}")
         if self.window.tray is not None:
             self.window.tray.set_hide_when_off(hide)
+
+    def _on_notify_joins(self, switch: Toggle, _pspec: object) -> None:
+        self.window.notify_joins = switch.get_active()
+        try:
+            save_gui_prefs({**load_gui_prefs(), "notify_joins": self.window.notify_joins})
+        except OSError as exc:
+            self.window.toast(f"Could not save the notification setting: {exc.strerror or exc}")
 
     def _run_text(self, args: Sequence[str]) -> None:
         self.usb_label.set_label("Working…")
