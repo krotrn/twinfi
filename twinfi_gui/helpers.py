@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 
+from twinfi_cli import units
 from twinfi_cli.config import validate
 from twinfi_cli.schema import ClientJson, Detect, Status, StatusConfig
 from twinfi_cli.share import qr_matrix
@@ -221,10 +222,24 @@ def client_title(client: ClientJson) -> str:
 
 
 def client_subtitle(client: ClientJson) -> str:
+    """Where the device is, then (on a second line) what it uses: the radio's numbers."""
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
     limit = client.get("limit_kbps")
     if limit:
         parts.append(f"limited to {format_rate(limit)}")
+    usage = client_usage(client)
+    return " · ".join(p for p in parts if p) + (f"\n{usage}" if usage else "")
+
+
+def client_usage(client: ClientJson) -> str:
+    """ "↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min", leaving out what the driver didn't report."""
+    down, up = units.data_size(client.get("download_bytes")), units.data_size(client.get("upload_bytes"))
+    quality = units.signal_quality(client.get("signal_dbm"))
+    parts = [
+        " ".join(text for text in (f"↓ {down}" if down else "", f"↑ {up}" if up else "") if text),
+        f"{quality} signal" if quality else "",
+        units.duration(client.get("connected_seconds")),
+    ]
     return " · ".join(p for p in parts if p)
 
 

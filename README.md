@@ -217,13 +217,17 @@ Configuration lives in `/etc/twinfi/` and passwords in the root-only
 ### Clients
 
 ```bash
-twinfi clients                               # connected stations with IP/hostname
+twinfi clients                               # connected devices: IP, name, data used, signal, time
 sudo twinfi clients disconnect phone         # by hostname, IP or MAC
 sudo twinfi clients disconnect phone --block # and keep it out, also after a restart
 sudo twinfi clients unblock aa:bb:cc:dd:ee:ff
 sudo twinfi clients limit 192.168.42.17 8000 # Kbps, upload and download
 sudo twinfi clients unlimit 192.168.42.17
 ```
+
+For each device, `twinfi clients` and the app's *Devices* tab show what it
+downloaded and uploaded during this connection, its signal strength and how
+long it has been connected, as the WiFi driver reports them.
 
 Listing, disconnecting and speed limits work in every mode. Blocking and the
 allowlist below need hostapd mode.

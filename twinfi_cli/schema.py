@@ -122,6 +122,11 @@ class ClientJson(TypedDict):
     hostname: str
     limit_kbps: Optional[int]
     blocked: bool
+    # From the device's side, for this connection; None where the driver doesn't say.
+    download_bytes: Optional[int]
+    upload_bytes: Optional[int]
+    signal_dbm: Optional[int]  # received signal strength
+    connected_seconds: Optional[int]
 
 
 class InterfaceJson(TypedDict):

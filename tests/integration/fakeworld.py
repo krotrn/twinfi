@@ -47,8 +47,10 @@ class Iface(_Iface, total=False):
     channel: Optional[str]  # `iw dev X info` channel line
 
 
-class Station(TypedDict):
-    mac: str
+class Station(TypedDict, total=False):
+    mac: str  # always set
+    tx_bytes: int  # sent to the device
+    signal: int  # dBm
 
 
 class NmConnection(TypedDict):
@@ -225,7 +227,7 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
         del_iface(w, name)
         return ""
     if cmd == ["station", "dump"]:
-        return "\n".join(f"Station {s['mac']} (on {name})" for s in w["stations"])
+        return "\n".join(_station_dump(s, name) for s in w["stations"])
     if cmd[:2] == ["station", "del"]:
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[2]]
         return ""
@@ -329,6 +331,16 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
             acl.remove(cmd[2])
         return "OK"
     fail(f"fake hostapd_cli: unsupported {a}")
+
+
+def _station_dump(station: Station, iface: str) -> str:
+    """One device in `iw dev <iface> station dump`: only the fields the world sets."""
+    lines = [f"Station {station['mac']} (on {iface})"]
+    if "tx_bytes" in station:
+        lines.append(f"\ttx bytes:\t{station['tx_bytes']}")
+    if "signal" in station:
+        lines.append(f"\tsignal:  \t{station['signal']} [{station['signal'] - 2}] dBm")
+    return "\n".join(lines)
 
 
 def iptables(w: World, a: List[str]) -> Output:

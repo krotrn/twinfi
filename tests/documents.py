@@ -53,9 +53,28 @@ def hotspot(
 
 
 def client(
-    mac: str, *, ip: str = "", hostname: str = "", limit_kbps: Optional[int] = None, blocked: bool = False
+    mac: str,
+    *,
+    ip: str = "",
+    hostname: str = "",
+    limit_kbps: Optional[int] = None,
+    blocked: bool = False,
+    download_bytes: Optional[int] = None,
+    upload_bytes: Optional[int] = None,
+    signal_dbm: Optional[int] = None,
+    connected_seconds: Optional[int] = None,
 ) -> ClientJson:
-    return {"mac": mac, "ip": ip, "hostname": hostname, "limit_kbps": limit_kbps, "blocked": blocked}
+    return {
+        "mac": mac,
+        "ip": ip,
+        "hostname": hostname,
+        "limit_kbps": limit_kbps,
+        "blocked": blocked,
+        "download_bytes": download_bytes,
+        "upload_bytes": upload_bytes,
+        "signal_dbm": signal_dbm,
+        "connected_seconds": connected_seconds,
+    }
 
 
 def interface(name: str = "wlo1", connected_ssid: Optional[str] = None) -> InterfaceJson:

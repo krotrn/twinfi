@@ -46,7 +46,10 @@ Current hotspot, connected devices and configuration. Works without root.
     "start_options": {"method": null, "interface": null, "allow_disconnect": false}
   },
   "clients": [
-    {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "limit_kbps": 8000, "blocked": false}
+    {
+      "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "limit_kbps": 8000, "blocked": false,
+      "download_bytes": 1203398811, "upload_bytes": 84213377, "signal_dbm": -52, "connected_seconds": 1502
+    }
   ],
   "interfaces": [
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
@@ -75,7 +78,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
 | `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
-| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
+| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. `download_bytes` and `upload_bytes` are what the device received and sent during this connection, `signal_dbm` its signal strength at the hotspot and `connected_seconds` how long it has been connected; each is `null` when the driver doesn't report it. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
 | `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security` and `method` may be `auto`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. |
