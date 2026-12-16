@@ -80,7 +80,6 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         start_patch(testcase, mock.patch.object(paths, name, value))
     # The apsta migration runs before every root command; keep it off the real system.
     from twinfi_cli import legacy
-    from twinfi_cli.services import installation
 
     old = root / "legacy"
     legacy_paths: Dict[str, object] = {
@@ -92,7 +91,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
     }
     for name, legacy_path in legacy_paths.items():
         start_patch(testcase, mock.patch.object(legacy, name, legacy_path))
-    start_patch(testcase, mock.patch.object(installation, "PACMAN_CONF", old / "pacman.conf"))
+    start_patch(testcase, mock.patch.object(paths, "PACMAN_CONF", old / "pacman.conf"))
     # Never reach the real system bus (a developer's wpa_supplicant) from tests.
     start_patch(testcase, mock.patch("twinfi_cli.net.wpa.dbus_available", return_value=False))
     return root

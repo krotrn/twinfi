@@ -9,7 +9,6 @@ from typing import List
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli import cli, legacy
 from twinfi_cli.core import paths
-from twinfi_cli.services import installation
 
 
 def migrate() -> str:
@@ -158,14 +157,14 @@ class MigrateTests(unittest.TestCase):
         self.assertFalse(stray.exists())
 
     def test_pacman_section_is_renamed(self) -> None:
-        conf = installation.PACMAN_CONF
+        conf = paths.PACMAN_CONF
         conf.parent.mkdir(parents=True, exist_ok=True)
         conf.write_text("[core]\nInclude = x\n\n[apsta]\nServer = https://example/arch-repo\n")
         self.assertIn("[twinfi]", migrate())
         self.assertEqual(conf.read_text(), "[core]\nInclude = x\n\n[twinfi]\nServer = https://example/arch-repo\n")
 
     def test_pacman_section_left_when_twinfi_is_there_too(self) -> None:
-        conf = installation.PACMAN_CONF
+        conf = paths.PACMAN_CONF
         conf.parent.mkdir(parents=True, exist_ok=True)
         text = "[apsta]\nServer = a\n\n[twinfi]\nServer = a\n"
         conf.write_text(text)

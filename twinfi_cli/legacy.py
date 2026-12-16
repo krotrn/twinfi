@@ -21,7 +21,7 @@ import shutil
 from pathlib import Path
 
 from .core import fsutil, log, output, paths, shell
-from .services import autostart, installation
+from .services import autostart
 
 SYSTEMD_LOCAL_UNIT = Path("/etc/systemd/system/apsta.service")
 # Still there after the apsta package removed its unit, as a dangling link.
@@ -98,8 +98,6 @@ def _move_items(src: Path, dst: Path) -> None:
 
 
 def _replace_boot_service() -> None:
-    from .cmd import service  # imports the hotspot services; only needed when there's something to move
-
     if SYSTEMD_WANTS_LINK.is_symlink() or SYSTEMD_LOCAL_UNIT.exists():
         enabled = SYSTEMD_WANTS_LINK.is_symlink()
         if os.path.exists(SYSTEMD_WANTS_LINK):  # the unit is still installed
@@ -108,6 +106,8 @@ def _replace_boot_service() -> None:
         fsutil.remove(SYSTEMD_LOCAL_UNIT)
         shell.run(["systemctl", "daemon-reload"])
         if enabled and not autostart.info("systemd").get("enabled"):
+            from .cmd import service  # it loads the hotspot services: only when there is a service to move
+
             output.info("Moving the apsta boot service to twinfi.service")
             service._enable_systemd(service.twinfi_binary(), now=False)
     if OPENRC_SCRIPT.exists():
@@ -115,6 +115,8 @@ def _replace_boot_service() -> None:
         fsutil.remove(OPENRC_SCRIPT)
         _hint_enable("OpenRC")
     if RUNIT_DIR.exists():
+        from .cmd import service
+
         for service_dir in service.RUNIT_SERVICE_DIRS:
             link = service_dir / "apsta"
             if link.is_symlink():
@@ -130,7 +132,7 @@ def _hint_enable(init: str) -> None:
 
 def _rename_pacman_repo() -> None:
     try:
-        text = installation.PACMAN_CONF.read_text(encoding="utf-8")
+        text = paths.PACMAN_CONF.read_text(encoding="utf-8")
     except (FileNotFoundError, PermissionError):
         return
     lines = text.splitlines(keepends=True)
@@ -139,5 +141,5 @@ def _rename_pacman_repo() -> None:
         return
     # The repository's address stays the same; it serves twinfi.db next to apsta.db.
     renamed = "".join("[twinfi]\n" if line.strip() == "[apsta]" else line for line in lines)
-    fsutil.atomic_write(installation.PACMAN_CONF, renamed, mode=0o644)
-    output.ok(f"Renamed the [apsta] repository in {installation.PACMAN_CONF} to [twinfi]")
+    fsutil.atomic_write(paths.PACMAN_CONF, renamed, mode=0o644)
+    output.ok(f"Renamed the [apsta] repository in {paths.PACMAN_CONF} to [twinfi]")
