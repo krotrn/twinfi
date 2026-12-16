@@ -146,6 +146,7 @@ CLIENTS = [
         upload_bytes=84_213_377,
         signal_dbm=-52,
         connected_seconds=1502,
+        used_bytes=1_850_000_000,  # it reconnected: more than this connection
     ),
     documents.client("11:22:33:44:55:66", limit_kbps=256, capped=True),  # used its data_cap
 ]

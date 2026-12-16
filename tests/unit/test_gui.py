@@ -61,6 +61,11 @@ class HelperTests(unittest.TestCase):
         )
         self.assertEqual(helpers.client_subtitle(used), "10.0.0.2 · aa\n↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min")
         self.assertEqual(helpers.client_usage(documents.client("aa", signal_dbm=-80)), "weak signal")
+        # More than this connection: it reconnected, so the total since the start is worth saying.
+        back = documents.client("aa", download_bytes=300_000_000, upload_bytes=0, used_bytes=1_800_000_000)
+        self.assertEqual(helpers.client_usage(back), "↓ 300 MB ↑ 0 B · 1.8 GB since start")
+        same = documents.client("aa", download_bytes=300_000_000, upload_bytes=0, used_bytes=300_000_000)
+        self.assertEqual(helpers.client_usage(same), "↓ 300 MB ↑ 0 B")
         capped = documents.client("aa", limit_kbps=256, capped=True)
         self.assertEqual(
             helpers.client_subtitle(capped), "no address yet · aa · used its data cap, slowed to 256 kbit/s"
@@ -456,6 +461,32 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((helpers.idle_stop_value(None), helpers.idle_stop_value(45)), ("off", "45"))
         for value in kept.values:  # the CLI accepts each of them
             validate.profile_value("idle_stop", value)
+
+    def test_unwatched_note(self) -> None:
+        form = helpers.NetworkForm(
+            ssid="S",
+            band="auto",
+            channel="auto",
+            width="auto",
+            security="auto",
+            metered="auto",
+            method="auto",
+            interface="",
+            hidden=False,
+            isolate=False,
+            allowed_macs=[],
+            idle_stop="off",
+            data_cap="off",
+        )
+        openrc = documents.autostart("openrc", enabled=True)
+        self.assertIsNone(form.unwatched_note(openrc))  # nothing asks for the watcher
+        capped = dataclasses.replace(form, data_cap="2000")
+        self.assertIn("Data cap needs the watcher", capped.unwatched_note(openrc) or "")
+        both = dataclasses.replace(capped, idle_stop="30")
+        self.assertIn("Stop when unused and Data cap", both.unwatched_note(None) or "")
+        self.assertIsNone(
+            both.unwatched_note(documents.autostart("systemd", enabled=False))
+        )  # the app's starts are watched
 
     def test_data_cap_options(self) -> None:
         options = helpers.data_cap_options(None)

@@ -12,7 +12,7 @@ from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
-from twinfi_cli.schema import ClientJson, Detect, Status, StatusConfig
+from twinfi_cli.schema import AutostartJson, ClientJson, Detect, Status, StatusConfig
 from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
@@ -203,6 +203,24 @@ class NetworkForm:
     idle_stop: str  # "off" or minutes
     data_cap: str  # "off" or MB per device
 
+    def unwatched_note(self, autostart: Optional[AutostartJson]) -> Optional[str]:
+        """What to say when this form asks for what only the watcher does, on a system where a
+        hotspot started from the app has none (only systemd gives it one); else None."""
+        if autostart is not None and autostart["init"] == "systemd":
+            return None
+        asked = [
+            name
+            for name, value in (("Stop when unused", self.idle_stop), ("Data cap", self.data_cap))
+            if value != "off"
+        ]
+        if not asked:
+            return None
+        need, them = ("need", "them") if len(asked) > 1 else ("needs", "it")
+        return (
+            f"{' and '.join(asked)} {need} the watcher, which this system runs only for Start at boot. "
+            f"A hotspot started from the app won't follow {them}."
+        )
+
     def changes(self) -> Dict[str, str]:
         """The form as ``twinfi config --set KEY=VALUE`` settings."""
         return {
@@ -341,10 +359,18 @@ def client_usage(client: ClientJson) -> str:
     quality = units.signal_quality(client.get("signal_dbm"))
     parts = [
         " ".join(text for text in (f"↓ {down}" if down else "", f"↑ {up}" if up else "") if text),
+        since_start(client),
         f"{quality} signal" if quality else "",
         units.duration(client.get("connected_seconds")),
     ]
     return " · ".join(p for p in parts if p)
+
+
+def since_start(client: ClientJson) -> str:
+    """ "1.8 GB since start" when the device used more than this connection shows (it reconnected)."""
+    used = client.get("used_bytes")
+    this = (client.get("download_bytes") or 0) + (client.get("upload_bytes") or 0)
+    return f"{units.data_size(used)} since start" if used is not None and used > this else ""
 
 
 def hero_text(data: Optional[Status]) -> Tuple[str, str, str]:

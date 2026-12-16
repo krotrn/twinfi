@@ -6,7 +6,7 @@ from typing import Callable, Dict, List, Optional, Sequence, TypeVar
 
 from gi.repository import Adw, Gtk
 
-from twinfi_cli.schema import Detect, Status
+from twinfi_cli.schema import AutostartJson, Detect, Status
 
 from ..backend import Result
 from ..compat import EntryField, Toggle, button_row, esc, switch_row
@@ -42,6 +42,7 @@ class SettingsPage:
     def __init__(self, window: Window):
         self.window = window
         self._synced: Dict[str, object] = {}
+        self._autostart: Optional[AutostartJson] = None  # from the last status, for unwatched_note
         self._ifaces: List[str] = []
         self._updating = False
         self._hw_rows: List[Adw.ActionRow] = []
@@ -300,6 +301,7 @@ class SettingsPage:
             self.delete_row.set_visible(bool(deletable))
 
             autostart = data.get("autostart")
+            self._autostart = autostart
             self.autostart_row.set_sensitive(bool(autostart and autostart.get("init") in AUTOSTART_INITS))
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
         finally:
@@ -381,7 +383,13 @@ class SettingsPage:
                 self._synced.clear()
             return result
 
-        self.window.run_privileged(work, on_success=lambda: self.password.set_text(""))
+        def saved() -> None:
+            self.password.set_text("")
+            note = form.unwatched_note(self._autostart)
+            if note:
+                self.window.toast(note)
+
+        self.window.run_privileged(work, on_success=saved)
 
     def _on_generate_password(self) -> None:
         self.window.run_privileged(self.window.backend.generate_password)
