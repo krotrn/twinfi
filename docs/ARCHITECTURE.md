@@ -281,8 +281,9 @@ app.py        Adw.Application: actions (refresh, about, quit), shortcuts,
 window.py     main window: header, tabs, toasts, busy spinner, 5 s refresh loop,
               run_async / run_privileged helpers used by every page,
               close-to-tray, notifications instead of toasts while hidden
-tray.py       system tray icon: StatusNotifierItem + com.canonical.dbusmenu
-              over Gio D-Bus (no GTK)
+tray/         system tray icon over Gio D-Bus (no GTK): item.py the
+              StatusNotifierItem, menu.py com.canonical.dbusmenu,
+              bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status hero + start/stop, connection details, profile switcher
   clients.py    device rows with a menu (speed limit, disconnect, block), blocked list, saved limits
@@ -327,7 +328,8 @@ never argv. The polkit action `com.github.twinfi.manage` (`auth_admin_keep`)
 names twinfi in the prompt and remembers authentication for a few minutes.
 
 **System tray.** `libayatana-appindicator` is built on GTK 3 and can't load
-next to GTK 4, so `tray.py` implements the two D-Bus interfaces itself: it
+next to GTK 4, so `tray/` implements the two D-Bus interfaces itself, one
+module each (`item.py`, `menu.py`, unit-tested without a bus): it
 owns `org.kde.StatusNotifierItem-<pid>-1`, exports the item at
 `/StatusNotifierItem` and the menu at `/MenuBar`, and registers with
 `org.kde.StatusNotifierWatcher` (or `org.freedesktop.StatusNotifierWatcher`)

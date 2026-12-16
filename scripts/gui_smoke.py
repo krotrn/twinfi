@@ -73,7 +73,7 @@ if gi.version_info < (3, 44, 0):
 from twinfi_gui.app import AppTray  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, tray_icons_installed  # noqa: E402
-from twinfi_gui.tray import register_object  # noqa: E402
+from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
 SSID = "Café <Laptop> & co"
