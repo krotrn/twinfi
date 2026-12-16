@@ -82,12 +82,21 @@ All notable changes to this project are documented here. The format follows
   module each in `net/strategies/`, and the tray to one module per D-Bus
   protocol in `twinfi_gui/tray/`, its menu now unit-tested. ruff also
   requires a reason on catch-all `except Exception` and rejects `global`.
+- pyright now checks the CLI, the app and the scripts next to mypy. It
+  catches what mypy can't, such as reading a key a document's type marks
+  optional.
 - jeepney and qrcode, which ship no type information, are checked against
   small stubs in `typings/`, and most modules may not use `Any` even where a
   library returns it (mypy's `disallow_any_expr`).
 
 ### Fixed
 
+- `twinfi stop` failed, leaving the hotspot recorded as running, when the
+  saved state's firewall record was damaged or named an unknown backend.
+  It now warns that NAT rules may remain and finishes the stop.
+- Every command run as root loaded the update and boot-service code to
+  check for an old apsta install; it now loads it only when there is one
+  (a root `twinfi status` is about 12 % faster).
 - The app's *Copy* buttons (the network name on the *Hotspot* tab, and the
   name and password in the *Share* dialog) copied nothing: they called a
   clipboard function PyGObject doesn't have.

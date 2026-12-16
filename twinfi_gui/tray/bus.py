@@ -13,10 +13,11 @@ INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 class Reply(Protocol):
     """How a method call is answered: what handlers need of a ``Gio.DBusMethodInvocation``."""
 
-    def return_value(self, value: Optional[GLib.Variant]) -> None:
+    # Positional-only: Gio names these parameters differently from test doubles.
+    def return_value(self, value: Optional[GLib.Variant], /) -> None:
         """Answer with ``value``."""
 
-    def return_dbus_error(self, name: str, message: str) -> None:
+    def return_dbus_error(self, name: str, message: str, /) -> None:
         """Answer with the D-Bus error ``name``."""
 
 

@@ -33,10 +33,10 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install ruff, mypy and the GTK type stubs
+      - name: Install ruff, mypy, pyright and the GTK type stubs
         # The stubs only: their dependency on PyGObject would build it from source.
         run: |
-          python -m pip install ruff mypy
+          python -m pip install ruff mypy "pyright[nodejs]"
           python -m pip install --no-deps --config-settings=config=Gtk4,Gdk4 pygobject-stubs==2.20.0
 
       - name: Ruff lint
@@ -47,6 +47,9 @@ jobs:
 
       - name: Type check
         run: mypy
+
+      - name: Type check (pyright)
+        run: pyright
 
       # A fixed release, not the runner's preinstalled copy, so CI and local runs agree.
       - name: Shell scripts (POSIX sh)

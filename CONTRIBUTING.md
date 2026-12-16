@@ -40,7 +40,7 @@ python3 -m venv .venv && . .venv/bin/activate && make dev
 make check      # lint + format check + type check + tests with coverage
 ```
 
-`make dev` installs the dev tools (ruff, mypy, coverage) and the GTK 4 /
+`make dev` installs the dev tools (ruff, mypy, pyright, coverage) and the GTK 4 /
 libadwaita type stubs (pygobject-stubs, without PyGObject itself) into whichever environment
 is active, using uv when available. The dev tools are a PEP 735 dependency
 group (`[dependency-groups]` in `pyproject.toml`), so `uv sync` installs them
@@ -55,7 +55,7 @@ The test suite needs **no root and no WiFi hardware**:
 make test       # python -m unittest discover -s tests -t .
 make coverage   # same, with a coverage report (CI requires ≥ 94 %)
 make lint       # ruff check + ruff format --check
-make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts)
+make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts); pyright
 make fmt        # apply formatting
 make gui        # run the desktop app from this checkout
 make gui-smoke  # build every GUI view headlessly (see below)

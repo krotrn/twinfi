@@ -22,6 +22,7 @@ class Tray(Protocol):
     @property
     def available(self) -> bool:
         """Whether a tray is showing the icon."""
+        raise NotImplementedError  # a protocol: nothing calls this
 
     def update(self, data: Optional[Status], busy: bool) -> None:
         """Show the hotspot's state (``data`` None: unknown) and whether an action runs."""
