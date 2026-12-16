@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import importlib
 import json
 import re
 import subprocess
@@ -22,6 +23,7 @@ from twinfi_gui import backend, helpers
 
 if TYPE_CHECKING:
     from twinfi_gui.tray import TrayIcon
+    from twinfi_gui.tray.menu import Menu
 
 GUI_DIR = Path(__file__).resolve().parents[2] / "twinfi_gui"
 
@@ -577,16 +579,14 @@ def import_time_nodes(tree: ast.Module) -> Iterator[ast.AST]:
         pending.extend(ast.iter_child_nodes(node))
 
 
-def load_tray() -> types.ModuleType:
-    """twinfi_gui.tray, with a stand-in for PyGObject where it isn't installed."""
+def load_tray(module: str = "item") -> types.ModuleType:
+    """A module of twinfi_gui.tray, with a stand-in for PyGObject where it isn't installed."""
     try:
         import gi  # noqa: F401
     except ImportError:
         pass
     else:
-        from twinfi_gui import tray
-
-        return tray
+        return importlib.import_module(f"twinfi_gui.tray.{module}")
 
     class Variant:
         def __init__(self, fmt: str, value: object) -> None:
@@ -595,16 +595,90 @@ def load_tray() -> types.ModuleType:
         def unpack(self) -> object:
             return self.value
 
-    glib = types.SimpleNamespace(Variant=Variant, Error=type("Error", (Exception,), {}))
+    glib = types.SimpleNamespace(
+        Variant=Variant, Error=type("Error", (Exception,), {}), idle_add=lambda function: function()
+    )
     gio = types.SimpleNamespace(bus_get_sync=lambda *_: None, BusType=types.SimpleNamespace(SESSION=0))
     gi = types.ModuleType("gi")
     repository = types.ModuleType("gi.repository")
     vars(repository).update(GLib=glib, Gio=gio)
     vars(gi).update(repository=repository)
     with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}):
-        sys.modules.pop("twinfi_gui.tray", None)
-        from twinfi_gui import tray
-    return tray
+        for name in [name for name in sys.modules if name.startswith("twinfi_gui.tray")]:
+            del sys.modules[name]
+        return importlib.import_module(f"twinfi_gui.tray.{module}")
+
+
+class Invocation:
+    """Records how a D-Bus method call was answered."""
+
+    def __init__(self) -> None:
+        self.value: object = None
+        self.error = ""
+
+    def return_value(self, value: object) -> None:
+        self.value = value
+
+    def return_dbus_error(self, name: str, _message: str) -> None:
+        self.error = name
+
+
+class TrayMenuTests(unittest.TestCase):
+    """The dbusmenu side of the tray, without a session bus."""
+
+    def setUp(self) -> None:
+        self.module = load_tray("menu")
+        self.clicked: List[str] = []
+        idle = mock.patch.object(self.module.GLib, "idle_add", lambda function: function())
+        idle.start()
+        self.addCleanup(idle.stop)
+        self.menu: Menu = self.module.Menu(self.clicked.append)
+        sub = helpers.MenuItem("net", "Network_1", children=(helpers.MenuItem("a", "A"), helpers.MenuItem("b", "B")))
+        self.menu.set_items([helpers.MenuItem("open", "Open"), helpers.MenuItem("-", ""), sub])
+        self.data = self.module.GLib.Variant("s", "")
+
+    def call(self, method: str, signature: str = "()", *args: object) -> Invocation:
+        invocation = Invocation()
+        params = self.module.GLib.Variant(signature, args)
+        self.menu.handle(self.module.INTERFACE, method, params, invocation)
+        return invocation
+
+    def props(self, item_id: int) -> Dict[str, object]:
+        return {name: value.unpack() for name, value in self.menu.item_props(item_id).items()}
+
+    def test_items_are_numbered_depth_first(self) -> None:
+        self.assertEqual(
+            {i: children for i, (_, children) in self.menu.nodes.items()},
+            {0: [1, 2, 3], 1: [], 2: [], 3: [4, 5], 4: [], 5: []},
+        )
+
+    def test_a_new_layout_only_when_the_items_change(self) -> None:
+        revision = self.menu.revision
+        self.assertFalse(self.menu.set_items(list(self.menu.items)))
+        self.assertEqual(self.menu.revision, revision)
+        self.assertTrue(self.menu.set_items([helpers.MenuItem("open", "Open")]))
+        self.assertEqual(self.menu.revision, revision + 1)
+
+    def test_item_properties(self) -> None:
+        self.assertEqual(self.props(2)["type"], "separator")
+        self.assertEqual(self.props(3)["label"], "Network__1")  # "_" would be a mnemonic
+        self.assertEqual(self.props(3)["children-display"], "submenu")
+        self.assertEqual(self.props(0), {"children-display": "submenu"})
+
+    def test_only_leaves_are_clicked(self) -> None:
+        for item_id, event in ((3, "clicked"), (4, "clicked"), (1, "hovered")):
+            self.call("Event", "(isvu)", item_id, event, self.data, 0)
+        self.assertEqual(self.clicked, ["a"])
+
+    def test_unknown_items_are_reported(self) -> None:
+        events = [(1, "clicked", self.data, 0), (99, "clicked", self.data, 0)]
+        group = self.call("EventGroup", "(a(isvu))", events)
+        self.assertEqual(self.clicked, ["open"])
+        unpack = getattr(group.value, "unpack", None)
+        self.assertEqual(unpack() if callable(unpack) else None, ([99],))
+        self.assertEqual(self.call("GetLayout", "(iias)", 99, -1, []).error, self.module.INVALID_ARGS)
+        self.assertEqual(self.call("GetProperty", "(is)", 1, "nope").error, self.module.INVALID_ARGS)
+        self.assertTrue(self.call("Nope").error.endswith("UnknownMethod"))
 
 
 class TrayIconTests(unittest.TestCase):
