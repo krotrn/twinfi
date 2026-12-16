@@ -492,19 +492,9 @@ def status() -> Status:
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "config": {
+            **model.settings_of(config),
             "active_profile": model.active_name(config),
             "profiles": model.profile_names(config),
-            "ssid": config["ssid"],
-            "band": config["band"],
-            "channel": config["channel"],
-            "width": config["width"],
-            "security": config["security"],
-            "method": config["method"],
-            "interface": config["interface"],
-            "hidden": config["hidden"],
-            "allowed_macs": config["allowed_macs"],
-            "blocked_macs": config["blocked_macs"],
-            "client_limits": config["client_limits"],
         },
     }
 

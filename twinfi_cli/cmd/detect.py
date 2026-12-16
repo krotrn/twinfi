@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+from typing import Mapping, Sequence
 
 from ..core import output
 from ..core.output import C
+from ..hw.capability import HardwareCapability
+from ..hw.interfaces import WifiInterface
 from ..net import channels
+from ..schema import Verdict
 from ..services import detect
 from .args import Args
 
@@ -16,18 +20,28 @@ def cmd_detect(args: Args) -> int:
     if args.json:
         print(json.dumps(found.to_dict(), indent=2))
         return 0
-
-    ifaces, target, cap, result = found.ifaces, found.target, found.cap, found.verdict
     output.head("twinfi — Hardware Detection")
     output.blank()
+    _show_interfaces(found.ifaces)
+    _show_capability(found.target, found.cap)
+    _show_methods(found.methods)
+    _show_verdict(found.verdict)
+    output.blank()
+    return 0
+
+
+def _show_interfaces(ifaces: Sequence[WifiInterface]) -> None:
     output.info(f"Found {len(ifaces)} WiFi interface(s):")
     for i in ifaces:
-        if i.connected_ssid:
-            link = f"connected to {C.GREEN}{i.connected_ssid}{C.RESET}"
-        else:
-            link = f"{C.DIM}not connected{C.RESET}"
+        link = (
+            f"connected to {C.GREEN}{i.connected_ssid}{C.RESET}"
+            if i.connected_ssid
+            else f"{C.DIM}not connected{C.RESET}"
+        )
         output.detail(f"{C.BOLD}{i.name}{C.RESET}  [{i.mac}]  {link}")
 
+
+def _show_capability(target: WifiInterface, cap: HardwareCapability) -> None:
     output.head(f"Capability report for {target.name}")
     if cap.driver:
         output.info(f"Driver:   {cap.driver}")
@@ -48,29 +62,36 @@ def cmd_detect(args: Args) -> int:
         for combo in cap.combinations:
             output.detail(f"{C.DIM}{combo}{C.RESET}")
 
+
+def _show_methods(methods: Mapping[str, str]) -> None:
     output.head("Methods")
-    for name, status in found.methods.items():
+    for name, status in methods.items():
         colour = C.GREEN if status == "ready" else C.YELLOW
         output.detail(f"{name:<8} {colour}{status}{C.RESET}")
 
+
+def _show_verdict(verdict: Verdict) -> None:
     output.head("Verdict")
-    say = output.ok if result["mode"] == "ap+sta" else {"warn": output.warn}.get(result["level"], output.err)
-    for msg in result["messages"]:
+    say = output.ok if verdict["mode"] == "ap+sta" else {"warn": output.warn}.get(verdict["level"], output.err)
+    for msg in verdict["messages"]:
         say(msg)
-    for msg in result.get("warnings", []):
+    for msg in verdict.get("warnings", []):
         output.warn(msg)
-    if result["mode"] == "single":
-        capable = detect.capable_usb_adapters()
-        if capable:
-            output.ok("A compatible USB adapter is plugged in:")
-            for dev, chipset in capable:
-                output.detail(f"{chipset.chipset}  iface: {dev.interface or 'not yet assigned'}")
-            output.info("Use it: sudo twinfi config --set interface=<iface>")
-        else:
-            output.info("Keep WiFi with a USB adapter: twinfi recommend")
-    output.info(f"Next: {result['next']}")
-    output.blank()
-    return 0
+    if verdict["mode"] == "single":
+        _show_usb_way_out()
+    output.info(f"Next: {verdict['next']}")
+
+
+def _show_usb_way_out() -> None:
+    """A single-channel card can't keep WiFi; a second adapter can."""
+    capable = detect.capable_usb_adapters()
+    if not capable:
+        output.info("Keep WiFi with a USB adapter: twinfi recommend")
+        return
+    output.ok("A compatible USB adapter is plugged in:")
+    for dev, chipset in capable:
+        output.detail(f"{chipset.chipset}  iface: {dev.interface or 'not yet assigned'}")
+    output.info("Use it: sudo twinfi config --set interface=<iface>")
 
 
 def _row(label: str, value: bool) -> None:

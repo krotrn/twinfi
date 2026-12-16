@@ -5,7 +5,7 @@ import platform
 from typing import List, Tuple
 
 from ..core.output import C, head, info, ok, warn
-from ..hw.usb import USB_CHIPSET_DB, UsbWifiDevice, scan_usb_wifi
+from ..hw.usb import USB_CHIPSET_DB, UsbChipset, UsbWifiDevice, scan_usb_wifi
 from ..services import detect
 from .args import Args
 
@@ -32,51 +32,57 @@ def cmd_scan_usb(args: Args) -> int:
     print()
 
     for dev in devices:
-        cs = dev.chipset_db
-        vid_pid = f"{dev.vid}:{dev.pid}"
-
         if dev.driver_cd:
-            print(f"  {C.BOLD}Wi-Fi adapter in driver-CD mode{C.RESET}  [{vid_pid}]")
-            print(f"       Name:    {dev.name}")
-            warn("It shows up as a USB drive holding its Windows driver, not as a Wi-Fi adapter yet.")
-            info("Install usb_modeswitch (it switches such adapters when they are plugged in),")
-            info("then unplug the adapter, plug it back in and run:  twinfi scan-usb")
-        elif cs:
-            ap_sta_icon = f"{C.GREEN}✔ AP+STA{C.RESET}" if cs.ap_sta else f"{C.RED}✘ no AP+STA{C.RESET}"
-            print(f"  {C.BOLD}{cs.chipset}{C.RESET}  [{vid_pid}]  {cs.wifi_gen}  {ap_sta_icon}")
-            print(f"       Name:    {dev.name}")
-            print(f"       Driver:  {dev.driver or C.DIM + 'not loaded' + C.RESET}")
-            iface_display = dev.interface or f"{C.DIM}not assigned{C.RESET}"
-            print(f"       Iface:   {iface_display}")
-            print(f"       Kernel:  {cs.min_kernel}+ required for AP mode")
-            if cs.notes:
-                print(f"       Note:    {C.DIM}{cs.notes}{C.RESET}")
-
-            if cs.ap_sta and dev.interface:
-                print()
-                ok("This adapter supports AP+STA. Use it as your hotspot interface:")
-                info(f"  sudo twinfi config --set interface={dev.interface}")
-                info("  sudo twinfi start")
-            elif cs.ap_sta and not dev.interface:
-                print()
-                warn("Adapter is recognized but has no kernel interface assigned.")
-                info("Two likely causes:")
-                info("  1. Driver not loaded — check:  lsmod | grep " + (cs.driver or "mt7921u"))
-                info("  2. Missing firmware — check:   sudo dmesg | grep firmware")
+            _show_driver_cd(dev)
+        elif dev.chipset_db:
+            _show_known(dev, dev.chipset_db)
         else:
-            print(f"  {C.DIM}Unknown chipset{C.RESET}  [{vid_pid}]")
-            print(f"       Name:    {dev.name}")
-            print(f"       Driver:  {dev.driver or C.DIM + 'unknown' + C.RESET}")
-            iface_display = dev.interface or f"{C.DIM}not assigned{C.RESET}"
-            print(f"       Iface:   {iface_display}")
-            warn("This chipset is not in twinfi's database.")
-            info("Run:  twinfi detect   to check AP+STA via iw list")
-
+            _show_unknown(dev)
         print()
 
     kernel_ver = _kernel_version()
     _warn_kernel_if_needed(devices, kernel_ver)
     return 0
+
+
+def _show_driver_cd(dev: UsbWifiDevice) -> None:
+    print(f"  {C.BOLD}Wi-Fi adapter in driver-CD mode{C.RESET}  [{dev.vid}:{dev.pid}]")
+    print(f"       Name:    {dev.name}")
+    warn("It shows up as a USB drive holding its Windows driver, not as a Wi-Fi adapter yet.")
+    info("Install usb_modeswitch (it switches such adapters when they are plugged in),")
+    info("then unplug the adapter, plug it back in and run:  twinfi scan-usb")
+
+
+def _show_known(dev: UsbWifiDevice, cs: UsbChipset) -> None:
+    ap_sta_icon = f"{C.GREEN}✔ AP+STA{C.RESET}" if cs.ap_sta else f"{C.RED}✘ no AP+STA{C.RESET}"
+    print(f"  {C.BOLD}{cs.chipset}{C.RESET}  [{dev.vid}:{dev.pid}]  {cs.wifi_gen}  {ap_sta_icon}")
+    print(f"       Name:    {dev.name}")
+    print(f"       Driver:  {dev.driver or C.DIM + 'not loaded' + C.RESET}")
+    print(f"       Iface:   {dev.interface or f'{C.DIM}not assigned{C.RESET}'}")
+    print(f"       Kernel:  {cs.min_kernel}+ required for AP mode")
+    if cs.notes:
+        print(f"       Note:    {C.DIM}{cs.notes}{C.RESET}")
+    if not cs.ap_sta:
+        return
+    print()
+    if dev.interface:
+        ok("This adapter supports AP+STA. Use it as your hotspot interface:")
+        info(f"  sudo twinfi config --set interface={dev.interface}")
+        info("  sudo twinfi start")
+    else:
+        warn("Adapter is recognized but has no kernel interface assigned.")
+        info("Two likely causes:")
+        info("  1. Driver not loaded — check:  lsmod | grep " + (cs.driver or "mt7921u"))
+        info("  2. Missing firmware — check:   sudo dmesg | grep firmware")
+
+
+def _show_unknown(dev: UsbWifiDevice) -> None:
+    print(f"  {C.DIM}Unknown chipset{C.RESET}  [{dev.vid}:{dev.pid}]")
+    print(f"       Name:    {dev.name}")
+    print(f"       Driver:  {dev.driver or C.DIM + 'unknown' + C.RESET}")
+    print(f"       Iface:   {dev.interface or f'{C.DIM}not assigned{C.RESET}'}")
+    warn("This chipset is not in twinfi's database.")
+    info("Run:  twinfi detect   to check AP+STA via iw list")
 
 
 def _warn_kernel_if_needed(devices: List[UsbWifiDevice], kernel_ver: str) -> None:

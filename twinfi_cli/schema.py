@@ -248,18 +248,7 @@ def problems(
         branches = [problems(value, arg, strict=strict, extra=extra, where=where) for arg in args]
         return [] if any(not found for found in branches) else min(branches, key=len)
     if isinstance(expected, type) and typing.is_typeddict(expected):
-        if not isinstance(value, dict):
-            return [f"{where}: {value!r} is not an object"]
-        hints = _hints(expected)
-        found: List[str] = []
-        if strict:
-            required = getattr(expected, "__required_keys__", frozenset(hints))
-            found += [f"{where}: missing {key!r}" for key in sorted(required - value.keys())]
-            if not extra:
-                found += [f"{where}: undeclared key {key!r}" for key in sorted(value.keys() - hints.keys())]
-        for key in sorted(value.keys() & hints.keys()):
-            found += problems(value[key], hints[key], strict=strict, extra=extra, where=f"{where}.{key}")
-        return found
+        return _object_problems(value, expected, strict=strict, extra=extra, where=where)
     if origin is list:
         if not isinstance(value, list):
             return [f"{where}: {value!r} is not a list"]
@@ -277,6 +266,25 @@ def problems(
             for p in problems(key, args[0], strict=strict, extra=extra, where=f"{where} key")
             + problems(item, args[1], strict=strict, extra=extra, where=f"{where}[{key!r}]")
         ]
+    return _scalar_problems(value, expected, where)
+
+
+def _object_problems(value: object, expected: type, *, strict: bool, extra: bool, where: str) -> List[str]:
+    if not isinstance(value, dict):
+        return [f"{where}: {value!r} is not an object"]
+    hints = _hints(expected)
+    found: List[str] = []
+    if strict:
+        required = getattr(expected, "__required_keys__", frozenset(hints))
+        found += [f"{where}: missing {key!r}" for key in sorted(required - value.keys())]
+        if not extra:
+            found += [f"{where}: undeclared key {key!r}" for key in sorted(value.keys() - hints.keys())]
+    for key in sorted(value.keys() & hints.keys()):
+        found += problems(value[key], hints[key], strict=strict, extra=extra, where=f"{where}.{key}")
+    return found
+
+
+def _scalar_problems(value: object, expected: object, where: str) -> List[str]:
     if expected is bool:
         return [] if isinstance(value, bool) else [f"{where}: {value!r} is not a bool"]
     if expected is int or expected is str:

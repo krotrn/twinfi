@@ -6,8 +6,10 @@ from typing import Optional
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from twinfi_cli.share import wifi_share_string
+
 from .compat import Dialog, copy_to_clipboard
-from .helpers import qr_pixels, wifi_share_string
+from .helpers import qr_pixels
 
 
 def qr_texture(payload: str) -> Optional[Gdk.Texture]:

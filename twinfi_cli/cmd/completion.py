@@ -150,7 +150,7 @@ def cmd_completion(args: Args) -> int:
         print("\n".join(model.profile_names(store.load())))
         return 0
     if not args.shell:
-        raise UsageError("Choose a shell: twinfi completion bash|zsh|fish")
+        raise UsageError(f"Choose a shell: twinfi completion {'|'.join(GENERATORS)}")
     from ..cli import build_parser
 
     print(GENERATORS[args.shell](spec(build_parser())))

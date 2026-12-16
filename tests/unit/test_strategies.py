@@ -3,6 +3,7 @@ import unittest.mock as mock
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from tests.support import FakeBus, FakeShell, FakeWpaSupplicant, isolate_paths
+from twinfi_cli.config import validate
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
@@ -92,6 +93,12 @@ def ap_mode_shell(
     sh.on("iw", "dev", "wlo1", "interface", "add", fn=add_iface)
     sh.on("iw", "dev", "wlo1_ap", "del", fn=del_iface)
     return sh.install(testcase)
+
+
+class MethodNamesTests(unittest.TestCase):
+    def test_the_method_setting_offers_each_strategy(self) -> None:
+        # `twinfi config --set method=`, `start --method` and the app's Method row all use these.
+        self.assertEqual(validate.METHODS, ("auto", *(s.name for s in strategies.STRATEGIES)))
 
 
 class AvailabilityTests(unittest.TestCase):

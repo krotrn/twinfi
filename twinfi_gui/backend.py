@@ -151,46 +151,16 @@ class TwinfiBackend:
             result.config = data
         return result
 
-    def save_config(
-        self,
-        ssid: str,
-        password: str,
-        band: str,
-        interface: str,
-        hidden: bool = False,
-        method: str = "auto",
-        channel: str = "auto",
-        width: str = "auto",
-        security: str = "auto",
-        allowed_macs: Optional[List[str]] = None,
-    ) -> Result:
-        args = ["config", "--set", f"ssid={ssid}", "--set", f"band={band}", "--set", f"interface={interface or 'auto'}"]
-        args += [
-            "--set",
-            f"hidden={'yes' if hidden else 'no'}",
-            "--set",
-            f"method={method}",
-            "--set",
-            f"channel={channel}",
-            "--set",
-            f"width={width}",
-            "--set",
-            f"security={security}",
-        ]
-        if allowed_macs is not None:  # an empty list: anyone with the password may join
-            args += ["--set", f"allowed_macs={','.join(allowed_macs)}"]
-        if password:
-            args.append("--password-stdin")
-        return self._changed(
-            self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
-        )
-
-    def set_config(self, changes: Mapping[str, str], success: str = "Settings saved.") -> Result:
-        """Save some settings of the active profile, e.g. {"band": "a"}."""
+    def set_config(self, changes: Mapping[str, str], password: str = "", success: str = "Settings saved.") -> Result:
+        """Save settings of the active profile, e.g. {"band": "a"}, as ``twinfi config --set`` takes
+        them; a new ``password`` goes over stdin, never on the command line."""
         args = ["config"]
         for key, value in changes.items():
             args += ["--set", f"{key}={value}"]
-        return self._changed(self.privileged(*args, success=success))
+        if password:
+            args.append("--password-stdin")
+        stdin = password + "\n" if password else None
+        return self._changed(self.privileged(*args, stdin=stdin, success=success))
 
     def generate_password(self) -> Result:
         return self.privileged(

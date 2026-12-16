@@ -198,33 +198,38 @@ def iw(w: World, a: List[str]) -> Output:
     if a == ["reg", "get"]:
         return f"global\ncountry {w['reg']}: DFS-ETSI\n"
     if a[0] == "dev":
-        name, cmd = a[1], a[2:]
-        iface = w["ifaces"].get(name)
-        if iface is None:
-            fail("command failed: No such device (-19)", 237)
-        if cmd == ["info"]:
-            ssid = f"\tssid {iface['ssid']}\n" if iface.get("ssid") else ""
-            channel = f"\t{iface['channel']}\n" if iface.get("channel") else ""
-            return f"Interface {name}\n{ssid}\ttype {iface['type']}\n{channel}"
-        if cmd == ["link"]:
-            link = iface.get("link")
-            if not link or iface["type"] != "managed":
-                return "Not connected."
-            return f"Connected to aa:bb:cc:dd:ee:ff (on {name})\n\tSSID: {link['ssid']}\n\tfreq: {link['freq']}.0\n"
-        if cmd[:2] == ["interface", "add"]:
-            # Like real drivers: "type AP" right away, but no SSID until something
-            # actually brings the AP up.
-            add_iface(w, cmd[2], "AP" if cmd[-1] == "__ap" else "managed")
-            return ""
-        if cmd == ["del"]:
-            del_iface(w, name)
-            return ""
-        if cmd == ["station", "dump"]:
-            return "\n".join(f"Station {s['mac']} (on {name})" for s in w["stations"])
-        if cmd[:2] == ["station", "del"]:
-            w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[2]]
-            return ""
+        return _iw_dev(w, a[1], a[2:])
     fail(f"fake iw: unsupported {a}")
+
+
+def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
+    """``iw dev NAME ...``."""
+    iface = w["ifaces"].get(name)
+    if iface is None:
+        fail("command failed: No such device (-19)", 237)
+    if cmd == ["info"]:
+        ssid = f"\tssid {iface['ssid']}\n" if iface.get("ssid") else ""
+        channel = f"\t{iface['channel']}\n" if iface.get("channel") else ""
+        return f"Interface {name}\n{ssid}\ttype {iface['type']}\n{channel}"
+    if cmd == ["link"]:
+        link = iface.get("link")
+        if not link or iface["type"] != "managed":
+            return "Not connected."
+        return f"Connected to aa:bb:cc:dd:ee:ff (on {name})\n\tSSID: {link['ssid']}\n\tfreq: {link['freq']}.0\n"
+    if cmd[:2] == ["interface", "add"]:
+        # Like real drivers: "type AP" right away, but no SSID until something
+        # actually brings the AP up.
+        add_iface(w, cmd[2], "AP" if cmd[-1] == "__ap" else "managed")
+        return ""
+    if cmd == ["del"]:
+        del_iface(w, name)
+        return ""
+    if cmd == ["station", "dump"]:
+        return "\n".join(f"Station {s['mac']} (on {name})" for s in w["stations"])
+    if cmd[:2] == ["station", "del"]:
+        w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[2]]
+        return ""
+    fail(f"fake iw: unsupported dev {name} {cmd}")
 
 
 def ip(w: World, a: List[str]) -> Output:
@@ -245,13 +250,8 @@ def ip(w: World, a: List[str]) -> Output:
 def nmcli(w: World, a: List[str]) -> Output:
     if a[:2] == ["device", "set"]:
         return ""
-    if a[:2] == ["connection", "load"]:
-        text = Path(a[2]).read_text()
-        con_id = setting("id", text)
-        ssid = bytes(int(b) for b in setting("ssid", text).strip(";").split(";")).decode()
-        iface = setting("interface-name", text)
-        w["nm"][con_id] = {"iface": iface, "ssid": ssid, "active": False}
-        return ""
+    if a[:1] == ["connection"]:
+        return _nm_connection(w, a[1:])
     if a[:3] == ["general", "reload", "conf"]:
         return ""
     if a[:2] == ["-g", "GENERAL.STATE"]:
@@ -263,7 +263,21 @@ def nmcli(w: World, a: List[str]) -> Output:
         con["active"] = True
         w["ifaces"][con["iface"]].update({"type": "AP", "ssid": con["ssid"]})
         return "Connection successfully activated"
-    if a[:2] == ["connection", "down"]:
+    if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
+        return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
+    fail(f"fake nmcli: unsupported {a}")
+
+
+def _nm_connection(w: World, a: List[str]) -> Output:
+    """``nmcli connection ...``."""
+    if a[:1] == ["load"]:
+        text = Path(a[1]).read_text()
+        con_id = setting("id", text)
+        ssid = bytes(int(b) for b in setting("ssid", text).strip(";").split(";")).decode()
+        iface = setting("interface-name", text)
+        w["nm"][con_id] = {"iface": iface, "ssid": ssid, "active": False}
+        return ""
+    if a[:1] == ["down"]:
         con = w["nm"].get(a[-1])
         if not con or not con["active"]:
             fail("Error: not active", 10)
@@ -271,12 +285,10 @@ def nmcli(w: World, a: List[str]) -> Output:
         if con["iface"] in w["ifaces"]:
             w["ifaces"][con["iface"]].update({"type": "managed", "ssid": None})
         return ""
-    if a[:2] == ["connection", "delete"]:
+    if a[:1] == ["delete"]:
         w["nm"].pop(a[-1], None)
         return ""
-    if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
-        return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
-    fail(f"fake nmcli: unsupported {a}")
+    fail(f"fake nmcli: unsupported connection {a}")
 
 
 def hostapd(w: World, a: List[str]) -> Output:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Dict, Optional
 
+from ..config import validate
 from ..core import fsutil, output, paths
 from ..core.output import C
 from ..hw import interfaces
@@ -56,13 +57,10 @@ def _resume_marker() -> Optional[Dict[str, object]]:
 
 def cmd_start(args: Args) -> int:
     hotspot.require_root("Starting the hotspot")
-    opts = _options(args)
-    if args.resume:
-        saved = _resume_marker()
-        if saved is None:
-            output.info("No hotspot to restore after sleep.")
-            return 0
-        opts = hotspot.with_resume_options(opts, saved)
+    opts = _start_options(args)
+    if opts is None:
+        output.info("No hotspot to restore after sleep.")
+        return 0
     _apply_overrides(args)
     if not args.json:
         output.head("twinfi — Starting hotspot")
@@ -75,11 +73,26 @@ def cmd_start(args: Args) -> int:
     if args.json:
         document: StartJson = {"hotspot": st.to_dict(), "method": result.strategy.name}
         print(json.dumps(document, indent=2))
-        return 0
+    else:
+        _report_start(result, watching)
+    return 0
 
+
+def _start_options(args: Args) -> Optional[hotspot.StartOptions]:
+    """How to start: the command line's options, completed after sleep with how the hotspot
+    was started before (None: nothing to resume)."""
+    opts = _options(args)
+    if not args.resume:
+        return opts
+    saved = _resume_marker()
+    return None if saved is None else hotspot.with_resume_options(opts, saved)
+
+
+def _report_start(result: hotspot.StartResult, watching: bool) -> None:
+    st = result.state
     output.ok(
         f"Hotspot '{st.ssid}' is live on {C.BOLD}{st.ap_interface}{C.RESET} "
-        f"({st.method}, channel {st.channel}, {'5 GHz' if st.band == 'a' else '2.4 GHz'})"
+        f"({st.method}, channel {st.channel}, {validate.band_name(st.band)})"
     )
     link = interfaces.sta_link(st.base_interface)
     if link and result.strategy.keeps_wifi:
@@ -103,7 +116,6 @@ def cmd_start(args: Args) -> int:
         output.info("If your WiFi network changes channel, the hotspot steps aside and comes back when it can.")
     output.info("Stop with: sudo twinfi stop")
     output.blank()
-    return 0
 
 
 def cmd_stop(args: Args) -> int:

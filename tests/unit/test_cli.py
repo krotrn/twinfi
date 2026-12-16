@@ -29,6 +29,31 @@ def run_cli(*argv: str) -> Tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+class CommandRegistryTests(unittest.TestCase):
+    def test_each_command_runs_its_function(self) -> None:
+        for command in cli.COMMANDS:
+            module, _, function = command.handler.partition(":")
+            target = f"twinfi_cli.cmd.{module}.{function}"
+            with self.subTest(command.name), mock.patch(target, return_value=None) as run:
+                self.assertEqual(cli.load_handler(command)(Args(command=command.name)), 0)
+            run.assert_called_once()
+
+    def test_names_are_unique_and_parsed(self) -> None:
+        names = [name for c in cli.COMMANDS for name in (c.name, *c.aliases)]
+        self.assertEqual(len(names), len(set(names)))
+        parser = cli.build_parser()
+        for name in names:
+            self.assertEqual(
+                parser.parse_args([name] + (["list"] if name in ("clients", "profile") else [])).command, name
+            )
+
+    def test_a_wrong_entry_fails(self) -> None:
+        with self.assertRaises(AttributeError):
+            cli.load_handler(cli.Command("x", "", "status:nope"))
+        with self.assertRaises(TypeError):
+            cli.load_handler(cli.Command("x", "", "status:output"))  # a module
+
+
 class ArgsTests(unittest.TestCase):
     """Every option the parser has is a typed field of Args, with the parser's type."""
 
@@ -83,7 +108,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Missing required tools: iw", err)
 
     def test_keyboard_interrupt(self) -> None:
-        with mock.patch.object(cli, "_handler", return_value=mock.Mock(side_effect=KeyboardInterrupt)):
+        with mock.patch.object(cli, "load_handler", return_value=mock.Mock(side_effect=KeyboardInterrupt)):
             self.assertEqual(run_cli("stop")[0], 130)
 
     def test_run_entry_exits(self) -> None:

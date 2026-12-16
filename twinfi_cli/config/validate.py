@@ -14,6 +14,7 @@ _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 _TRUE, _FALSE = ("yes", "true", "on", "1"), ("no", "false", "off", "0")
 # "auto": 5 GHz where the card may host a hotspot there, else 2.4 GHz.
 BANDS = ("auto", "bg", "a")
+_BAND_NAMES = {"bg": "2.4 GHz", "a": "5 GHz"}
 # "auto" picks the best method; the rest name a strategy (see net.strategies).
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
@@ -47,6 +48,11 @@ def band(value: str) -> str:
     if value not in BANDS:
         raise UsageError("band must be 'auto', 'bg' (2.4 GHz) or 'a' (5 GHz).")
     return value
+
+
+def band_name(value: str) -> str:
+    """A running hotspot's band ("bg" or "a") in words."""
+    return _BAND_NAMES.get(value, "2.4 GHz")
 
 
 def channel(value: str) -> str:

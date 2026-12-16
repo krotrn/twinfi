@@ -188,30 +188,36 @@ class Watcher:
             if action == "exit":
                 output.info("Hotspot was stopped; exiting.")
                 return 0
-            if action:
-                output.warn(f"Restarting the hotspot: {action}.")
-                # From here on, starts are restarts: they give way to `twinfi stop`.
-                self.opts = dataclasses.replace(self.opts, automatic=True)
-                if st is not None and st.profile:
-                    # Come back as the same network, even after `twinfi profile use`.
-                    self.opts = dataclasses.replace(self.opts, profile=st.profile)
-                if blames_speed(st, obs):
-                    output.info("Using the most compatible speed settings from now on.")
-                    self.opts = dataclasses.replace(self.opts, basic_radio=True)
-                try:
-                    hotspot.stop()
-                except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
-                    output.warn(f"Could not stop the hotspot: {exc.message}")
-                    continue
-                except Exception as exc:
-                    _report_unexpected("stopping the hotspot", exc)
-                    continue
-                if not self._start_with_retry():
-                    break
+            if action and not self._restart(action, st, obs):
+                break
+        self._finish()
+        return 0
+
+    def _restart(self, why: str, st: Optional[HotspotState], obs: Observation) -> bool:
+        """Stop the hotspot and start it again; False if it can't come back (stop watching)."""
+        output.warn(f"Restarting the hotspot: {why}.")
+        # From here on, starts are restarts: they give way to `twinfi stop`.
+        self.opts = dataclasses.replace(self.opts, automatic=True)
+        if st is not None and st.profile:
+            # Come back as the same network, even after `twinfi profile use`.
+            self.opts = dataclasses.replace(self.opts, profile=st.profile)
+        if blames_speed(st, obs):
+            output.info("Using the most compatible speed settings from now on.")
+            self.opts = dataclasses.replace(self.opts, basic_radio=True)
+        try:
+            hotspot.stop()
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
+            output.warn(f"Could not stop the hotspot: {exc.message}")
+            return True
+        except Exception as exc:
+            _report_unexpected("stopping the hotspot", exc)
+            return True
+        return self._start_with_retry()
+
+    def _finish(self) -> None:
         if paths.KEEP_MARKER.exists():
             # `twinfi disable` is stopping the service, not the hotspot.
             fsutil.remove(paths.KEEP_MARKER)
             output.info("No longer watching; the hotspot keeps running.")
         else:
             hotspot.stop()
-        return 0

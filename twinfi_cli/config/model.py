@@ -21,7 +21,7 @@ from copy import deepcopy
 from typing import Dict, List, Mapping, Optional
 
 from ..core.errors import UsageError
-from ..schema import Config, Profile
+from ..schema import Config, Profile, Settings
 from . import validate
 
 PROFILE_KEYS = (
@@ -176,6 +176,23 @@ def normalize(raw: Optional[Mapping[str, object]]) -> Config:
 
 def had_legacy_runtime_keys(raw: Mapping[str, object]) -> bool:
     return any(raw.get(k) is not None for k in _LEGACY_RUNTIME_KEYS)
+
+
+def settings_of(profile: Settings) -> Settings:
+    """A profile's settings without its password (``config --json``, ``status --json``)."""
+    return {
+        "ssid": profile["ssid"],
+        "band": profile["band"],
+        "channel": profile["channel"],
+        "width": profile["width"],
+        "security": profile["security"],
+        "method": profile["method"],
+        "interface": profile["interface"],
+        "hidden": profile["hidden"],
+        "allowed_macs": profile["allowed_macs"],
+        "blocked_macs": profile["blocked_macs"],
+        "client_limits": profile["client_limits"],
+    }
 
 
 def profile_names(config: Config) -> List[str]:
