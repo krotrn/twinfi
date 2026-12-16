@@ -2,6 +2,7 @@ import hashlib
 import io
 import tarfile
 import tempfile
+import threading
 import unittest
 import unittest.mock as mock
 from contextlib import redirect_stderr, redirect_stdout
@@ -203,7 +204,7 @@ class UninstallTests(unittest.TestCase):
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.CONFIG_PATH.write_text("{}")
         paths.LOG_PATH.write_text("log\n")
-        mock.patch("twinfi_cli.core.log._stopped", False).start()  # uninstall stops logging for the process
+        mock.patch("twinfi_cli.core.log._stopped", threading.Event()).start()  # uninstall stops logging for the process
 
     def installed(self, method: str, root: Path = Path("/usr/lib/python3/dist-packages")) -> None:
         mock.patch.object(installation, "detect", return_value=Installation(method, root)).start()

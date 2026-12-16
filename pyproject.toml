@@ -94,7 +94,9 @@ extend-exclude = ["packaging/*/out"]
 [tool.ruff.lint]
 # C90, PLR0912, PLR0915: keep functions small (complexity, branches, statements);
 # split one that grows past them rather than raising the limits.
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PLR0912", "PLR0915"]
+# BLE: a bare `except Exception` says why in a noqa comment (or logs the traceback).
+# PLW0603: no `global`; keep process state in an object.
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PLR0912", "PLR0915", "BLE", "PLW0603"]
 ignore = [
   "UP006", "UP007", "UP035", "UP045",  # keep typing.List/Optional; switching is churn without benefit
   "SIM105",                   # explicit try/except/pass reads clearer here

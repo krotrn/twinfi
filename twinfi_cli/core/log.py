@@ -10,19 +10,19 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import paths
 
 MAX_BYTES = 1024 * 1024
-_stopped = False
+_stopped = threading.Event()  # set by stop(); an Event, so no module global is rebound
 
 
 def stop() -> None:
     """Write nothing more in this process (`twinfi uninstall` has deleted the log)."""
-    global _stopped
-    _stopped = True
+    _stopped.set()
 
 
 def debug_enabled() -> bool:
@@ -48,7 +48,7 @@ def _rotate_if_needed(path: Path) -> None:
 
 
 def event(level: str, name: str, **fields: object) -> None:
-    if _stopped or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
+    if _stopped.is_set() or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
         return
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),
