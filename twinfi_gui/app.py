@@ -1,7 +1,7 @@
 """twinfi-gtk: application bootstrap."""
 
 import sys
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import gi
 
@@ -111,10 +111,11 @@ class TwinfiApp(Adw.Application):
         self.background = background  # start hidden in the tray (e.g. at login)
         self.tray: Optional[AppTray] = None
         self.connect("activate", self._on_activate)
-        for name, callback, accels in (
-            ("quit", lambda *_: self.quit(), ["<Control>q"]),
-            ("about", lambda *_: show_about(self.get_active_window(), __version__, APP_ID), []),
-        ):
+        actions: List[Tuple[str, Callable[[Gio.SimpleAction, Optional[GLib.Variant]], None], List[str]]] = [
+            ("quit", lambda _action, _parameter: self.quit(), ["<Control>q"]),
+            ("about", lambda _action, _parameter: show_about(self.get_active_window(), __version__, APP_ID), []),
+        ]
+        for name, callback, accels in actions:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)

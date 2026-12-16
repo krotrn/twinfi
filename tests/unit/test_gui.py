@@ -388,20 +388,29 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.b.set_config({"band": "a"}).message, "Settings saved.")
 
     def test_secrets(self) -> None:
-        payload = {"settings": {"ssid": "S"}, "password": "p4ssword"}
-        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(payload))) as run:
+        payload = documents.config_json(documents.status_config(), password="p4ssword")
+        newer = {**payload, "added_later": 1}
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(newer))) as run:
             result = self.b.secrets()
-        self.assertEqual(result.config, payload)
+        self.assertEqual(result.config, newer)
         self.assertEqual(run.call_args[0][0][2:], ["config", "--json", "--show-password"])
-        for out in ("not json", "[1]"):
+        partial = {"settings": {"ssid": "S"}, "password": "p4ssword"}
+        for out in ("not json", "[1]", json.dumps(partial)):
             with mock.patch.object(subprocess, "run", return_value=completed(out=out)):
                 self.assertFalse(self.b.secrets().ok)
 
     def test_unprivileged_reads(self) -> None:
-        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps({"active": True}))):
-            self.assertEqual(self.b.status(), {"active": True})
-            self.assertEqual(self.b.detect(), {"active": True})
-        for failed in (completed(1), completed(out="[]"), completed(out="{}"), completed(out="nope")):
+        status, detect = documents.status(), documents.detect()
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(status))):
+            self.assertEqual(self.b.status(), status)
+            self.assertIsNone(self.b.detect())  # a status document isn't a detect one
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(detect))):
+            self.assertEqual(self.b.detect(), detect)
+        wrong = {**status, "active": "yes"}
+        for failed in (completed(1), completed(out="[]"), completed(out="{}"), completed(out="nope")) + (
+            completed(out=json.dumps({"active": True})),
+            completed(out=json.dumps(wrong)),
+        ):
             with mock.patch.object(subprocess, "run", return_value=failed):
                 self.assertIsNone(self.b.status())
         with mock.patch.object(subprocess, "run", return_value=completed(out="\x1b[1mhi\x1b[0m")):

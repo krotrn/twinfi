@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 from contextlib import contextmanager
@@ -13,6 +12,7 @@ from ..core import fsutil, output, paths, shell
 from ..core.errors import TwinfiError
 from ..services import autostart, guard, hotspot
 from ..services.autostart import detect_init
+from .args import Args
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PACKAGED_BINARY = "/usr/bin/twinfi"
@@ -157,7 +157,7 @@ ENABLE = {"systemd": _enable_systemd, "openrc": _enable_openrc, "runit": _enable
 DISABLE = {"systemd": _disable_systemd, "openrc": _disable_openrc, "runit": _disable_runit}
 
 
-def cmd_enable(args: argparse.Namespace) -> int:
+def cmd_enable(args: Args) -> int:
     hotspot.require_root("Enabling the service")
     output.head("twinfi — Enabling the hotspot service")
     init = detect_init()
@@ -192,7 +192,7 @@ def disable_boot_service() -> None:
         fsutil.remove(PM_SLEEP_HOOK)
 
 
-def cmd_disable(args: argparse.Namespace) -> int:
+def cmd_disable(args: Args) -> int:
     hotspot.require_root("Disabling the service")
     output.head("twinfi — Disabling the hotspot service")
     disable_boot_service()

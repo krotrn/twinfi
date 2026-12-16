@@ -237,7 +237,8 @@ and typed (as `TypedDict`s) in `twinfi_cli/schema.py`: the CLI builds each
 document as its type, the GUI reads it as that type, and the integration
 tests check every `--json` output against it at runtime
 (`schema.problems`). The state file is read back through the same check, so
-one written with wrong types counts as unreadable.
+one written with wrong types counts as unreadable, and so does the GUI
+(`schema.conforms`): a document that doesn't match counts as a failed read.
 
 ## The GUI
 

@@ -96,10 +96,12 @@ def resolve(clients: List[Client], identifier: str) -> Client:
     needle = identifier.strip().lower()
     if not needle:
         raise UsageError("Client identifier cannot be empty.")
-    for attr in ("mac", "ip"):
-        for client in clients:
-            if getattr(client, attr).lower() == needle:
-                return client
+    for client in clients:
+        if client.mac.lower() == needle:
+            return client
+    for client in clients:  # an IP only after every MAC
+        if client.ip.lower() == needle:
+            return client
     named = [c for c in clients if c.hostname and c.hostname.lower() == needle]
     if len(named) == 1:
         return named[0]

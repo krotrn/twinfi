@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import cli
 from twinfi_cli.cmd import completion, detect, service, usb
+from twinfi_cli.cmd.args import Args, from_namespace
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.shell import Result as shell_result
 from twinfi_cli.hw import capability, interfaces
@@ -26,6 +27,47 @@ def run_cli(*argv: str) -> Tuple[int, str, str]:
     with redirect_stdout(out), redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
+
+
+class ArgsTests(unittest.TestCase):
+    """Every option the parser has is a typed field of Args, with the parser's type."""
+
+    def test_each_command_line_converts(self) -> None:
+        parser = cli.build_parser()
+        for argv in (
+            ["detect", "--json"],
+            ["start", "--method", "p2p", "--allow-disconnect", "--wait-sta", "5", "--interface", "wlo1", "--ssid", "S"],
+            ["start", "--password-stdin", "--json", "--resume"],
+            ["stop", "--for-resume"],
+            ["run", "--wait-sta", "30"],
+            ["status", "--json", "--clients", "--check", "--disconnect", "a", "--limit-client", "b"],
+            ["status", "--limit-kbps", "5", "--use-profile", "p"],
+            ["clients", "--json", "disconnect", "aa", "--block"],
+            ["clients", "limit", "aa", "500"],
+            ["config", "--set", "a=1", "--set", "b=2", "--generate-password", "--show-password", "--json"],
+            ["qr"],
+            ["profile", "create", "x", "--from", "default"],
+            ["profile", "show"],
+            ["enable"],
+            ["update"],
+            ["uninstall", "--keep-config", "-y"],
+            ["completion", "bash", "--profile-names"],
+        ):
+            with self.subTest(argv=argv):
+                args = from_namespace(parser.parse_args(argv))
+                self.assertEqual(args.command, argv[0])
+        start = from_namespace(parser.parse_args(["start", "--wait-sta", "5", "--method", "p2p"]))
+        self.assertEqual((start.wait_sta, start.method), (5.0, "p2p"))
+        config = from_namespace(parser.parse_args(["config", "--set", "a=1", "--set", "b=2"]))
+        self.assertEqual(config.assignments, ["a=1", "b=2"])
+        limit = from_namespace(parser.parse_args(["clients", "limit", "aa", "500"]))
+        self.assertEqual((limit.action, limit.client, limit.kbps), ("limit", "aa", 500))
+
+    def test_parser_and_args_must_agree(self) -> None:
+        with self.assertRaises(TypeError):
+            from_namespace(argparse.Namespace(command="x", unknown_option=True))
+        with self.assertRaises(TypeError):
+            from_namespace(argparse.Namespace(command="x", kbps="500"))
 
 
 class CliTests(unittest.TestCase):
@@ -131,7 +173,7 @@ class DetectVerdictTests(unittest.TestCase):
             mock.patch.object(shell, "have", return_value=False),
         ):
             with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-                code = detect.cmd_detect(argparse.Namespace(json=False))
+                code = detect.cmd_detect(Args(json=False))
         self.assertIn("compatible USB adapter", out.getvalue())
         self.assertEqual(code, 0)
 
@@ -146,7 +188,7 @@ class DetectVerdictTests(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as out,
                 redirect_stderr(io.StringIO()),
             ):
-                detect.cmd_detect(argparse.Namespace(json=False))
+                detect.cmd_detect(Args(json=False))
             self.assertIn("Verdict", out.getvalue())
 
     def test_no_interfaces(self) -> None:
@@ -154,7 +196,7 @@ class DetectVerdictTests(unittest.TestCase):
             from twinfi_cli.core.errors import HardwareError
 
             with self.assertRaises(HardwareError):
-                detect.cmd_detect(argparse.Namespace(json=False))
+                detect.cmd_detect(Args(json=False))
 
 
 class CapabilitySysfsTests(unittest.TestCase):
@@ -204,7 +246,7 @@ class UsbCommandTests(unittest.TestCase):
             mock.patch.object(usb, "scan_usb_wifi", return_value=[known, no_iface, unknown]),
             mock.patch.object(usb, "_kernel_version", return_value="5.4"),
         ):
-            usb.cmd_scan_usb(argparse.Namespace())
+            usb.cmd_scan_usb(Args())
         text = self.out.getvalue()
         self.assertIn("mt7921au", text)
         self.assertIn("Unknown chipset", text)
@@ -213,7 +255,7 @@ class UsbCommandTests(unittest.TestCase):
     def test_scan_explains_an_adapter_in_driver_cd_mode(self) -> None:
         cd = UsbWifiDevice("0bda", "1a2b", "Realtek DISK", None, None, None, driver_cd=True)
         with mock.patch.object(usb, "scan_usb_wifi", return_value=[cd]):
-            usb.cmd_scan_usb(argparse.Namespace())
+            usb.cmd_scan_usb(Args())
         text = self.out.getvalue()
         self.assertIn("driver-CD mode", text)
         self.assertIn("usb_modeswitch", text)
@@ -221,7 +263,7 @@ class UsbCommandTests(unittest.TestCase):
 
     def test_scan_none(self) -> None:
         with mock.patch.object(usb, "scan_usb_wifi", return_value=[]):
-            usb.cmd_scan_usb(argparse.Namespace())
+            usb.cmd_scan_usb(Args())
         self.assertIn("No USB WiFi adapters", self.out.getvalue())
 
     def test_recommend_variants(self) -> None:
@@ -230,20 +272,20 @@ class UsbCommandTests(unittest.TestCase):
         bad = mock.Mock(ap_sta=False)
         with mock.patch.object(interfaces, "client_interfaces", return_value=[iface]):
             with mock.patch.object(capability, "probe", return_value=good):
-                usb.cmd_recommend(argparse.Namespace())
+                usb.cmd_recommend(Args())
             self.assertIn("already supports", self.out.getvalue())
             known = UsbWifiDevice("0e8d", "7961", "MediaTek", None, None, USB_CHIPSET_DB[0])
             with (
                 mock.patch.object(capability, "probe", return_value=bad),
                 mock.patch.object(hw_usb, "scan_usb_wifi", return_value=[known]),
             ):
-                usb.cmd_recommend(argparse.Namespace())
+                usb.cmd_recommend(Args())
             self.assertIn("already have a compatible", self.out.getvalue())
             with (
                 mock.patch.object(capability, "probe", return_value=bad),
                 mock.patch.object(hw_usb, "scan_usb_wifi", return_value=[]),
             ):
-                usb.cmd_recommend(argparse.Namespace())
+                usb.cmd_recommend(Args())
             self.assertIn("Recommended USB Adapters", self.out.getvalue())
 
     def test_scan_sysfs(self) -> None:
@@ -320,11 +362,11 @@ class ServiceCommandTests(unittest.TestCase):
             mock.patch.object(service, "detect_init", return_value=init),
             mock.patch.object(service, "twinfi_binary", return_value="/opt/twinfi/bin/twinfi"),
         ):
-            return service.cmd_enable(argparse.Namespace())
+            return service.cmd_enable(Args())
 
     def disable(self, init: str) -> int:
         with mock.patch.object(service, "detect_init", return_value=init):
-            return service.cmd_disable(argparse.Namespace())
+            return service.cmd_disable(Args())
 
     def test_systemd_local_install(self) -> None:
         self.assertEqual(self.enable("systemd"), 0)
@@ -379,7 +421,7 @@ class ServiceCommandTests(unittest.TestCase):
             mock.patch.object(service, "detect_init", return_value="systemd"),
             mock.patch.object(service, "twinfi_binary", return_value=service.PACKAGED_BINARY),
         ):
-            service.cmd_enable(argparse.Namespace())
+            service.cmd_enable(Args())
         self.assertFalse(service.SYSTEMD_LOCAL_UNIT.exists())
 
     def test_openrc(self) -> None:

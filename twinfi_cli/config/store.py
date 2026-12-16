@@ -35,7 +35,7 @@ UNREADABLE = _Unreadable()
 
 def _read_json(path: Path) -> Optional[Dict[str, object]]:
     with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+        data: object = json.load(f)
     return data if isinstance(data, dict) else None
 
 

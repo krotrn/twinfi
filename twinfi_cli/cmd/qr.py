@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import io
 from typing import Optional
 
@@ -10,6 +9,7 @@ from ..config import store
 from ..core import output
 from ..core.errors import TwinfiError
 from ..services import hotspot
+from .args import Args
 
 
 def escape_wifi_field(value: str) -> str:
@@ -39,7 +39,7 @@ def render_qr(payload: str) -> Optional[str]:
     return buf.getvalue()
 
 
-def cmd_qr(args: argparse.Namespace) -> int:
+def cmd_qr(args: Args) -> int:
     hotspot.require_root("Showing the password")
     join = hotspot.join_details(store.load())
     if join is None:

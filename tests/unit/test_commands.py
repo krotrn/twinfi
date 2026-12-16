@@ -1,6 +1,5 @@
 """Command-layer paths not reached by the integration tests."""
 
-import argparse
 import getpass
 import io
 import subprocess
@@ -15,6 +14,7 @@ from typing import List
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
+from twinfi_cli.cmd.args import Args
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import iface, supervisor
@@ -24,7 +24,7 @@ from twinfi_cli.services import watch
 class RunCommandTests(unittest.TestCase):
     def test_run_starts_a_watcher_with_signal_handlers(self) -> None:
         as_root(self)
-        args = argparse.Namespace(method="hostapd", allow_disconnect=True, wait_sta=30, interface="wlo1")
+        args = Args(method="hostapd", allow_disconnect=True, wait_sta=30.0, interface="wlo1")
         with mock.patch.object(watch, "Watcher") as watcher_cls:
             watcher_cls.return_value.run.return_value = 0
             self.assertEqual(hotspot_cmd.cmd_run(args), 0)
@@ -47,7 +47,7 @@ class WatcherLifecycleTests(unittest.TestCase):
     def test_start_launches_the_watcher_after_the_hotspot(self) -> None:
         self.hotspot.current.return_value = None
         self.hotspot.start.return_value.state.subnet = None
-        args = argparse.Namespace(method="auto", allow_disconnect=False, wait_sta=0, interface=None, json=True)
+        args = Args(method="auto", allow_disconnect=False, wait_sta=0.0, interface=None, json=True)
         with mock.patch.object(hotspot_cmd, "_apply_overrides"), mock.patch.object(hotspot_cmd, "json"):
             self.assertEqual(hotspot_cmd.cmd_start(args), 0)
         self.guard.stop.assert_called_once()  # a leftover watcher would race the start
@@ -63,7 +63,7 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.hotspot.current.return_value = None
         self.guard.stop.side_effect = stop_guard
         self.hotspot.stop.side_effect = lambda: order.append("hotspot")
-        self.assertEqual(hotspot_cmd.cmd_stop(argparse.Namespace()), 0)
+        self.assertEqual(hotspot_cmd.cmd_stop(Args()), 0)
         self.assertEqual(order, ["guard", "hotspot"])
 
 

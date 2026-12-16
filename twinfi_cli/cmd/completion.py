@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..config import model, store
 from ..core.errors import UsageError
+from .args import Args
 
 Spec = Dict[str, Tuple[str, List[str], List[str]]]  # command -> (help, options, subcommands)
 
@@ -144,11 +145,13 @@ def fish(s: Spec) -> str:
 GENERATORS = {"bash": bash, "zsh": zsh, "fish": fish}
 
 
-def cmd_completion(args: argparse.Namespace) -> int:
+def cmd_completion(args: Args) -> int:
     if args.profile_names:
         print("\n".join(model.profile_names(store.load())))
         return 0
     if not args.shell:
         raise UsageError("Choose a shell: twinfi completion bash|zsh|fish")
-    print(GENERATORS[args.shell](spec(args.parser)))
+    from ..cli import build_parser
+
+    print(GENERATORS[args.shell](spec(build_parser())))
     return 0

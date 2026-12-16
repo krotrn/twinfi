@@ -52,6 +52,16 @@ All notable changes to this project are documented here. The format follows
   command's `--json` output against its type.
 - A state file (`/run/twinfi/state.json`) with a value of the wrong type is
   treated as unreadable, like a corrupt one, instead of being used.
+- The app checks each document it reads from the CLI (`status`, `detect`,
+  `config --json`) against its type and treats one that doesn't match as a
+  failed read, instead of failing later on a missing or mistyped value. Keys
+  a newer CLI adds are allowed.
+- The command-line options are a typed `Args` class, checked against the
+  parser by the tests, so a misspelled option fails the type check instead
+  of a run.
+- jeepney and qrcode, which ship no type information, are checked against
+  small stubs in `typings/`, and most modules may not use `Any` even where a
+  library returns it (mypy's `disallow_any_expr`).
 
 ### Fixed
 

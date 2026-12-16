@@ -129,8 +129,12 @@ def select_interface(configured: Optional[str], override: Optional[str]) -> inte
             f"Configured interface '{wanted}' not found.",
             hints=["Reset to auto-detect: sudo twinfi config --set interface=auto", "List interfaces: twinfi detect"],
         )
-    # Prefer the interface that carries the current WiFi connection.
-    return sorted(ifaces, key=lambda i: (i.connected_ssid is None, i.state != "UP", i.name))[0]
+
+    def preference(i: interfaces.WifiInterface) -> Tuple[bool, bool, str]:
+        # The interface that carries the current WiFi connection first.
+        return i.connected_ssid is None, i.state != "UP", i.name
+
+    return min(ifaces, key=preference)
 
 
 def ensure_password(config: Config) -> Optional[str]:

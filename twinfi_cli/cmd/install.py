@@ -6,7 +6,6 @@ part-way through, after which nothing more can be imported.
 
 from __future__ import annotations
 
-import argparse
 import sys
 import tempfile
 from pathlib import Path
@@ -17,6 +16,7 @@ from ..core import log, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
 from ..services import guard, hotspot, installation
 from ..services.installation import Installation, Release
+from .args import Args
 from .service import boot_service_present, disable_boot_service, twinfi_binary
 
 HOW = {
@@ -74,7 +74,7 @@ def _installed_version() -> str:
     return words[-1] if words else ""
 
 
-def cmd_update(args: argparse.Namespace) -> int:
+def cmd_update(args: Args) -> int:
     inst = installation.detect()
     if inst.method == "checkout":
         raise TwinfiError("twinfi runs from a git checkout; update it with git.", hints=[f"git -C {inst.root} pull"])
@@ -151,7 +151,7 @@ def _confirm(what: str) -> bool:
     return input(f"Remove {what}? [y/N] ").strip().lower() in ("y", "yes")
 
 
-def cmd_uninstall(args: argparse.Namespace) -> int:
+def cmd_uninstall(args: Args) -> int:
     hotspot.require_root("Uninstalling twinfi")
     inst = installation.detect()
     output.head("twinfi — Uninstall")

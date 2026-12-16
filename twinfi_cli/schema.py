@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import functools
 import typing
-from typing import Dict, List, Mapping, Optional, TypedDict, Union
+from typing import Dict, List, Mapping, Optional, Type, TypedDict, TypeGuard, TypeVar, Union
 
 # ── configuration ─────────────────────────────────────────────────────────────
 
@@ -224,24 +224,28 @@ class StartJson(TypedDict):
 
 # ── runtime check ─────────────────────────────────────────────────────────────
 
+T = TypeVar("T")
+
 
 @functools.cache
 def _hints(typed_dict: type) -> Mapping[str, object]:
     return typing.get_type_hints(typed_dict)
 
 
-def problems(value: object, expected: object, *, strict: bool = True, where: str = "$") -> List[str]:
+def problems(
+    value: object, expected: object, *, strict: bool = True, extra: bool = False, where: str = "$"
+) -> List[str]:
     """Where ``value`` doesn't match the type ``expected`` (a TypedDict, list, Optional, ...).
 
-    ``strict`` also reports missing required keys and keys a TypedDict doesn't
-    declare; without it, only the declared keys present are checked (a file
-    written by another version may have fewer, or more).
+    ``strict`` also reports missing required keys and, unless ``extra``, keys a
+    TypedDict doesn't declare; without it, only the declared keys present are
+    checked (a file written by another version may have fewer, or more).
     """
     origin, args = typing.get_origin(expected), typing.get_args(expected)
     if expected is type(None) or expected is None:
         return [] if value is None else [f"{where}: {value!r} is not null"]
     if origin is Union:
-        branches = [problems(value, arg, strict=strict, where=where) for arg in args]
+        branches = [problems(value, arg, strict=strict, extra=extra, where=where) for arg in args]
         return [] if any(not found for found in branches) else min(branches, key=len)
     if isinstance(expected, type) and typing.is_typeddict(expected):
         if not isinstance(value, dict):
@@ -251,15 +255,18 @@ def problems(value: object, expected: object, *, strict: bool = True, where: str
         if strict:
             required = getattr(expected, "__required_keys__", frozenset(hints))
             found += [f"{where}: missing {key!r}" for key in sorted(required - value.keys())]
-            found += [f"{where}: undeclared key {key!r}" for key in sorted(value.keys() - hints.keys())]
+            if not extra:
+                found += [f"{where}: undeclared key {key!r}" for key in sorted(value.keys() - hints.keys())]
         for key in sorted(value.keys() & hints.keys()):
-            found += problems(value[key], hints[key], strict=strict, where=f"{where}.{key}")
+            found += problems(value[key], hints[key], strict=strict, extra=extra, where=f"{where}.{key}")
         return found
     if origin is list:
         if not isinstance(value, list):
             return [f"{where}: {value!r} is not a list"]
         return [
-            p for i, item in enumerate(value) for p in problems(item, args[0], strict=strict, where=f"{where}[{i}]")
+            p
+            for i, item in enumerate(value)
+            for p in problems(item, args[0], strict=strict, extra=extra, where=f"{where}[{i}]")
         ]
     if origin is dict:
         if not isinstance(value, dict):
@@ -267,8 +274,8 @@ def problems(value: object, expected: object, *, strict: bool = True, where: str
         return [
             p
             for key, item in value.items()
-            for p in problems(key, args[0], strict=strict, where=f"{where} key")
-            + problems(item, args[1], strict=strict, where=f"{where}[{key!r}]")
+            for p in problems(key, args[0], strict=strict, extra=extra, where=f"{where} key")
+            + problems(item, args[1], strict=strict, extra=extra, where=f"{where}[{key!r}]")
         ]
     if expected is bool:
         return [] if isinstance(value, bool) else [f"{where}: {value!r} is not a bool"]
@@ -276,3 +283,12 @@ def problems(value: object, expected: object, *, strict: bool = True, where: str
         ok = isinstance(value, expected) and not isinstance(value, bool)
         return [] if ok else [f"{where}: {value!r} is not {expected.__name__}"]
     raise TypeError(f"problems() can't check {expected!r}")
+
+
+def conforms(value: object, expected: Type[T]) -> TypeGuard[T]:
+    """True when ``value`` is a complete ``expected`` document.
+
+    Every required key must be there with the declared type; keys a newer
+    twinfi adds are allowed, as readers only use the ones they know.
+    """
+    return not problems(value, expected, extra=True)

@@ -85,7 +85,11 @@ def _move_items(src: Path, dst: Path) -> None:
         return
     except OSError:
         pass  # dst isn't empty, or is a mount point: move item by item
-    items = sorted(src.iterdir(), key=lambda item: item.name == paths.CONFIG_PATH.name)
+
+    def config_last(item: Path) -> bool:
+        return item.name == paths.CONFIG_PATH.name
+
+    items = sorted(src.iterdir(), key=config_last)
     for item in items:
         if not (dst / item.name).exists():
             shutil.move(str(item), str(dst / item.name))

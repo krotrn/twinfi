@@ -39,11 +39,14 @@ import os
 import socket
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, List, Optional, Protocol, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from ..core import fsutil, output, paths
 from ..core.errors import SetupError
 from .radio import BASIC, RadioMode
+
+if TYPE_CHECKING:  # jeepney is optional: imported where it is used
+    from jeepney.io.blocking import DBusConnection
 
 _counter = itertools.count()
 
@@ -295,19 +298,10 @@ def jeepney_installed() -> bool:
     return True
 
 
-class _Connection(Protocol):
-    """What twinfi uses of a jeepney connection (jeepney has no type information)."""
-
-    def send_and_get_reply(self, message: object, timeout: Optional[float] = None) -> object: ...
-
-    def close(self) -> None: ...
-
-
-def _connect() -> _Connection:
+def _connect() -> DBusConnection:
     from jeepney.io.blocking import open_dbus_connection
 
-    connection: _Connection = open_dbus_connection(bus="SYSTEM")
-    return connection
+    return open_dbus_connection(bus="SYSTEM")
 
 
 def dbus_available() -> bool:

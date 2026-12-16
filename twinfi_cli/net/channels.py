@@ -79,7 +79,11 @@ def least_congested(
                 scores[candidate] += overlap * max(1.0, signal / 25.0)  # strong neighbours weigh more
     if not seen:
         return None
-    return min(scores, key=lambda ch: (scores[ch], ch))
+
+    def crowding(ch: int) -> Tuple[float, int]:
+        return scores[ch], ch
+
+    return min(scores, key=crowding)
 
 
 def _overlap(band: str, a: int, b: int) -> float:

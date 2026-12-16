@@ -126,7 +126,12 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
   key to its `TypedDict` in `twinfi_cli/schema.py` too; the integration tests
   fail on keys the type doesn't declare.
 - Everything is typed, tests included: write no `Any` (mypy rejects it). Give
-  JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`.
+  JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`, or
+  with `schema.conforms` for a whole document; don't `cast`. Annotate what
+  `json.load` returns as `object`. The modules listed under
+  `disallow_any_expr` in `pyproject.toml` may not use an `Any` a library
+  returns either; add a module there once it has none. A new call into
+  jeepney or qrcode needs its signature in `typings/`.
 
 ## Releasing (maintainers)
 
