@@ -22,7 +22,7 @@ from twinfi_cli.config import validate
 from twinfi_gui import backend, helpers
 
 if TYPE_CHECKING:
-    from twinfi_gui.tray import TrayIcon
+    from twinfi_gui.tray.item import TrayIcon
     from twinfi_gui.tray.menu import Menu
 
 GUI_DIR = Path(__file__).resolve().parents[2] / "twinfi_gui"
