@@ -309,7 +309,7 @@ $W list_networks                        # remove wpa_supplicant's copy too: $W r
 | ---- | ------------ |
 | `twinfi_cli/hw/combinations.py` | `go_own_channel()`: reads the P2P-GO combination |
 | `twinfi_cli/net/wpa.py` | `ControlSocket` and `DBus` backends, `connect()` picks one |
-| `twinfi_cli/net/strategies.py` | `P2pStrategy`: start/stop, and `share_connection()` shared with hostapd |
+| `twinfi_cli/net/strategies/p2p_group.py` | `P2pStrategy`: start/stop; `share_connection()` in `strategies/sharing.py` is shared with hostapd |
 | `twinfi_cli/services/starting.py` | `build_context()`: lets p2p take over when the WiFi's channel can't host |
 | `twinfi_cli/services/detect.py` | the `p2p` method status (`methods()`); `cmd/detect.py` shows the "Wi-Fi Direct" row |
 

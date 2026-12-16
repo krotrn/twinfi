@@ -12,7 +12,7 @@ flowchart TD
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
     SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
-    NET["<b>net/</b><br/>strategies, transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
+    NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
     CORE["<b>core/</b><br/>shell (argv only), paths, fsutil (atomic)<br/>lock, output, log, errors"]
 
@@ -59,11 +59,15 @@ both directions. Real driver outputs live in `tests/fixtures/iw/`.
 
 ### Strategies + transactions
 
-`net/strategies.py` holds four implementations of one interface
-(`unavailable`, `start(ctx, tx)`, `stop(state)`): `hostapd`, `nmcli`
-(virtual interface), `p2p` (a Wi-Fi Direct group owner through
-wpa_supplicant, `net/wpa.py`: its control socket, or D-Bus where there is no
-socket; see [wifi-direct.md](wifi-direct.md)) and `nmcli-single`. `services/starting.start` tries them
+The `net/strategies/` package holds four implementations of one interface
+(`unavailable`, `start(ctx, tx)`, `stop(state)`, in `base.py`), one module
+each: `hostapd` (`hostapd_ap.py`), `nmcli` (virtual interface) and
+`nmcli-single` (`nm_hotspot.py`), and `p2p` (`p2p_group.py`, a Wi-Fi Direct
+group owner through wpa_supplicant, `net/wpa.py`: its control socket, or
+D-Bus where there is no socket; see [wifi-direct.md](wifi-direct.md)).
+`sharing.py` gives the hostapd and p2p hotspots addresses, DHCP/DNS and NAT.
+The package's `__init__` is the registry and the only interface the rest of
+twinfi uses. `services/starting.start` tries them
 in order. Each `start` registers an undo step with the `Transaction` after
 every side effect, so a failure part-way rolls back to a clean system before
 the next strategy is tried.
@@ -390,7 +394,7 @@ CI runs the GUI on the newest releases (Arch, Fedora) to catch problems early.
 
 | Task                     | Where                                                                      |
 | ------------------------ | -------------------------------------------------------------------------- |
-| New hotspot method       | subclass `Strategy` in `net/strategies.py`, add to `STRATEGIES` and its name to `METHODS` in `config/validate.py` (a test checks they agree); word it in `METHODS` in `twinfi_gui/helpers.py` (the app won't start without) |
+| New hotspot method       | subclass `Strategy` in a new module in `net/strategies/`, add it to `STRATEGIES` in that package's `__init__.py` and its name to `METHODS` in `config/validate.py` (a test checks they agree); word it in `METHODS` in `twinfi_gui/helpers.py` (the app won't start without) |
 | New setting value        | add it in `config/validate.py`; the CLI's choices follow, and the app's `Choices` must word it |
 | New firewall             | class with `name/apply/revert` in `net/firewall.py`, register in `detect()` |
 | New init system          | `ENABLE`/`DISABLE` in `cmd/service.py` + a file in `twinfi_cli/data/`        |

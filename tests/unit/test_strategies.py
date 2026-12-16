@@ -11,6 +11,7 @@ from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import hostapd, strategies, wpa
 from twinfi_cli.net.channels import Channel
+from twinfi_cli.net.strategies import p2p_group
 from twinfi_cli.net.supervisor import Daemon
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.state import HotspotState
@@ -485,7 +486,7 @@ class WifiDirectOverDBusWidthTests(unittest.TestCase):
         isolate_paths(self)
         FakeShell(["dnsmasq"]).install(self)
         bus = FakeBus().install(self)
-        with mock.patch.object(strategies, "_wait_for_group", return_value=None), self.assertRaises(SetupError):
+        with mock.patch.object(p2p_group, "_wait_for_group", return_value=None), self.assertRaises(SetupError):
             with Transaction() as tx:
                 strategies.P2pStrategy().start(wide_ctx(), tx)
         self.assertEqual(bus.members().count("GroupAdd"), 1)
