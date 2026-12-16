@@ -43,7 +43,8 @@ Current hotspot, connected devices and configuration. Works without root.
       "Method hostapd: the best one for this card and setup.",
       "Channel 6 (2.4 GHz): the same as your WiFi's (this card uses one channel for both)."
     ],
-    "start_options": {"method": null, "interface": null, "allow_disconnect": false}
+    "start_options": {"method": null, "interface": null, "allow_disconnect": false},
+    "metered": false
   },
   "clients": [
     {
@@ -80,7 +81,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | ------------- | ------- |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
-| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
+| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `metered` says whether Android devices are told the connection is metered. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
 | `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. `download_bytes` and `upload_bytes` are what the device received and sent during this connection, `signal_dbm` its signal strength at the hotspot and `connected_seconds` how long it has been connected; each is `null` when the driver doesn't report it. |
 | `idle_stop_at` | With `idle_stop` set and no device connected, when the watcher will stop the hotspot unless one connects (ISO 8601, UTC); else `null`. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |

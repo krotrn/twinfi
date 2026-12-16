@@ -12,7 +12,10 @@ Every few seconds the watcher checks that:
 * the WiFi connection survives the first minutes of a hotspot with faster
   radio settings, on every radio;
 * with the profile's ``idle_stop`` set, a device has been connected within
-  that many minutes. If not, it stops the hotspot as ``twinfi stop`` would.
+  that many minutes. If not, it stops the hotspot as ``twinfi stop`` would;
+* with ``metered`` set to ``auto``, this computer's connection is still as
+  metered as at the start. Devices learn it only when they join, so a change
+  restarts the hotspot.
 
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
@@ -37,7 +40,7 @@ from ..config import model, store
 from ..core import fsutil, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
-from ..net import channels, clients
+from ..net import channels, clients, nm
 from ..state import HotspotState
 from . import hotspot
 
@@ -46,6 +49,7 @@ STA_LOST_GRACE = 20.0
 TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the speed settings
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
+METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 
 
 @dataclass
@@ -62,6 +66,8 @@ class Memory:
     idle_since: Optional[float] = None  # when the hotspot was last seen with no device, if it has none
     idle_checked: float = float("-inf")  # when idle_stop last looked
     idle_recorded: bool = False  # idle_since is in paths.IDLE_SINCE, for `twinfi status`
+    metered_checked: float = float("-inf")  # when metered=auto last looked
+    metered_seen: Optional[bool] = None  # a metered state unlike the hotspot's, seen once
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -111,6 +117,21 @@ def idle_expired(minutes: Optional[int], anyone: bool, now: float, mem: Memory) 
     if mem.idle_since is None:
         mem.idle_since = now
     return now - mem.idle_since >= minutes * 60
+
+
+def metered_changed(announced: bool, metered: bool, mem: Memory) -> bool:
+    """Has this computer's connection become ``metered`` while devices are told ``announced``?
+
+    Only once seen on two checks in a row: a passing state isn't worth a restart.
+    """
+    if metered == announced:
+        mem.metered_seen = None
+        return False
+    if mem.metered_seen == metered:
+        mem.metered_seen = None
+        return True
+    mem.metered_seen = metered
+    return False
 
 
 def idle_minutes(st: HotspotState) -> Optional[int]:
@@ -220,6 +241,8 @@ class Watcher:
             if action == "exit":
                 output.info("Hotspot was stopped; exiting.")
                 return 0
+            if not action and st is not None:
+                action = self._metered_change(st, mem)
             if action and not self._restart(action, st, obs):
                 break
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -248,6 +271,24 @@ class Watcher:
             _report_unexpected("stopping the hotspot", exc)
             return True
         return self._start_with_retry()
+
+    def _metered_change(self, st: HotspotState, mem: Memory) -> Optional[str]:
+        """Why to restart, if metered=auto no longer matches what devices were told."""
+        now = time.monotonic()
+        if now - mem.metered_checked < METERED_CHECK_SECONDS:
+            return None
+        mem.metered_checked = now
+        try:
+            if model.profile_or_active(store.load(), st.profile)["metered"] != "auto":
+                mem.metered_seen = None
+                return None
+            if not metered_changed(st.metered, nm.computer_metered(), mem):
+                return None
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("checking whether the connection is metered", exc)
+            return None
+        state = "no longer metered" if st.metered else "metered"
+        return f"this computer's connection is {state} now, and devices learn it when they join"
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

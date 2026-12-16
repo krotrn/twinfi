@@ -116,6 +116,7 @@ class HotspotJson(TypedDict):
     security: str  # "wpa2/wpa3" or "wpa2"
     start_options: ResumeOptions
     profile: Optional[str]
+    metered: bool  # Android devices are told the connection is metered
 
 
 class ClientJson(TypedDict):

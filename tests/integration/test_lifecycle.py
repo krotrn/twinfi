@@ -352,6 +352,8 @@ class MeteredTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("start")[0], 0)
         self.assertIn("dhcp-option-force=43,ANDROID_METERED\n", paths.DNSMASQ_CONF.read_text())
         self.assertTrue(any("metered" in n for n in self.running().notes))
+        hotspot_json = self.status_json()["hotspot"]
+        self.assertTrue(hotspot_json and hotspot_json["metered"])  # what the watcher compares with
         self.twinfi("stop")
 
     def test_the_setting_overrides_the_computer(self) -> None:
