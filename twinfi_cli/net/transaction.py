@@ -45,7 +45,7 @@ class Transaction:
         return self
 
     def __exit__(
-        self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException], tb: Optional[TracebackType]
+        self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException], _tb: Optional[TracebackType]
     ) -> None:
         if exc_type is not None or not self._committed:
             self.rollback()

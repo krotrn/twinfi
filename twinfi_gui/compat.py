@@ -136,9 +136,6 @@ class EntryField:
     def set_text(self, text: str) -> None:
         self._entry.set_text(text)
 
-    def connect_changed(self, callback: Callable[[], object]) -> None:
-        self._entry.connect("changed", lambda *_: callback())
-
 
 # Quoted: evaluated at import, and libadwaita < 1.4 has no SwitchRow.
 Toggle = Union["Adw.SwitchRow", Gtk.Switch]

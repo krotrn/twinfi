@@ -38,7 +38,6 @@ PROFILE_KEYS = (
     "blocked_macs",
     "client_limits",
 )
-MAC_LIST_KEYS = ("allowed_macs", "blocked_macs")
 
 DEFAULT_PROFILE: Profile = {
     "ssid": "twinfi-hotspot",
