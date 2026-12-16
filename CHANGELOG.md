@@ -76,6 +76,12 @@ All notable changes to this project are documented here. The format follows
   `--show-password` is built without reading the password at all. A test
   lists the modules allowed to read a password, so a new one is a
   deliberate change.
+- The layers are checked, not just documented: a test fails when an import
+  points up the layers or the app imports CLI code that does I/O. The
+  command table moved to `cmd/registry.py`, the four hotspot methods to a
+  module each in `net/strategies/`, and the tray to one module per D-Bus
+  protocol in `twinfi_gui/tray/`, its menu now unit-tested. ruff also
+  requires a reason on catch-all `except Exception` and rejects `global`.
 - jeepney and qrcode, which ship no type information, are checked against
   small stubs in `typings/`, and most modules may not use `Any` even where a
   library returns it (mypy's `disallow_any_expr`).

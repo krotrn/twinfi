@@ -1,5 +1,6 @@
 """End-to-end: the real CLI against the simulated network stack, hostapd and its fallbacks."""
 
+import contextlib
 import itertools
 import json
 import stat
@@ -184,10 +185,9 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.twinfi("start")
         self.update_world(stations=[{"mac": PHONE}])
         with mock.patch("twinfi_cli.config.store.save", side_effect=OSError(28, "No space left")):
-            try:
+            # The command may report the failed save or raise it; either way, the state below matters.
+            with contextlib.suppress(OSError):
                 self.twinfi("clients", "limit", PHONE, "500")
-            except OSError:
-                pass
         # tc holds the limit, so the state must too, or stop and unlimit couldn't remove it.
         self.assertEqual(self.running().client_limits[PHONE]["kbps"], 500)
         self.twinfi("stop")

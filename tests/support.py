@@ -19,9 +19,13 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class Patcher(Protocol):
-    def start(self) -> object: ...
+    """What :func:`start_patch` needs of a ``mock.patch(...)``."""
 
-    def stop(self) -> object: ...
+    def start(self) -> object:
+        """Apply the patch."""
+
+    def stop(self) -> object:
+        """Undo it."""
 
 
 def start_patch(testcase: unittest.TestCase, patcher: Patcher) -> None:
