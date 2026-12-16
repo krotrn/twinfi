@@ -18,6 +18,16 @@ from twinfi_cli import state as state_store
 from twinfi_cli.schema import ClientJson, ConfigJson, Detect, HotspotJson, JoinStatus, Status
 
 HOME_24GHZ: fakeworld.Link = {"ssid": "Home", "freq": 2437}
+PHONE = "aa:bb:cc:dd:ee:ff"  # a client of the fake hotspot
+
+
+def alive(pidfile: Path) -> bool:
+    """Is the process a pidfile names running?"""
+    try:
+        os.kill(int(pidfile.read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 class FakeWorldTestCase(unittest.TestCase):

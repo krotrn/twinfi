@@ -125,6 +125,11 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
   add keys freely, and document renames or removals in the changelog. Add a
   key to its `TypedDict` in `twinfi_cli/schema.py` too; the integration tests
   fail on keys the type doesn't declare.
+- Keep functions small: ruff rejects complexity over 10 and too many
+  branches or statements. Split a long function into named steps, and
+  dispatch on a value with a table rather than an if/elif chain. Declare a
+  fact once: a new command is one `Command` in `cli.py`; a new setting value
+  goes in `config/validate.py` (the CLI and the app follow it).
 - Everything is typed, tests included: write no `Any` (mypy rejects it). Give
   JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`, or
   with `schema.conforms` for a whole document; don't `cast`. Annotate what

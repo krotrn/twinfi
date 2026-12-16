@@ -7,10 +7,10 @@ non-trivial change.
 
 ```mermaid
 flowchart TD
-    CLI["<b>twinfi_cli/cli.py</b><br/>argparse, errors → exit codes"]
+    CLI["<b>twinfi_cli/cli.py</b><br/>COMMANDS registry, argparse, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     CMD["<b>cmd/*</b> · present<br/>thin: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: start / stop / status, strategy selection<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies, transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
@@ -57,7 +57,7 @@ both directions. Real driver outputs live in `tests/fixtures/iw/`.
 (`unavailable`, `start(ctx, tx)`, `stop(state)`): `hostapd`, `nmcli`
 (virtual interface), `p2p` (a Wi-Fi Direct group owner through
 wpa_supplicant, `net/wpa.py`: its control socket, or D-Bus where there is no
-socket; see [wifi-direct.md](wifi-direct.md)) and `nmcli-single`. `services/hotspot.start` tries them
+socket; see [wifi-direct.md](wifi-direct.md)) and `nmcli-single`. `services/starting.start` tries them
 in order. Each `start` registers an undo step with the `Transaction` after
 every side effect, so a failure part-way rolls back to a clean system before
 the next strategy is tried.
@@ -368,18 +368,24 @@ CI runs the GUI on the newest releases (Arch, Fedora) to catch problems early.
 
 | Task                     | Where                                                                      |
 | ------------------------ | -------------------------------------------------------------------------- |
-| New hotspot method       | subclass `Strategy` in `net/strategies.py`, add to `STRATEGIES`             |
+| New hotspot method       | subclass `Strategy` in `net/strategies.py`, add to `STRATEGIES` and its name to `METHODS` in `config/validate.py` (a test checks they agree); word it in `METHODS` in `twinfi_gui/helpers.py` (the app won't start without) |
+| New setting value        | add it in `config/validate.py`; the CLI's choices follow, and the app's `Choices` must word it |
 | New firewall             | class with `name/apply/revert` in `net/firewall.py`, register in `detect()` |
 | New init system          | `ENABLE`/`DISABLE` in `cmd/service.py` + a file in `twinfi_cli/data/`        |
 | New USB chipset          | `USB_CHIPSET_DB` in `hw/usb.py`                                             |
 | Card detected wrongly    | add its `iw phy` output to `tests/fixtures/iw/` with a test                 |
-| New command              | parser in `cli.py`, handler in `cmd/`, logic in `services/`                 |
+| New command              | a `Command` in `COMMANDS` in `cli.py` (name, help, its arguments, `"module:function"` handler in `cmd/`, tools it needs); logic in `services/` |
 | GUI: new tab             | class in `twinfi_gui/pages/` with `widget` + `update(data, detect)`; register in `window.py` |
 | GUI: widget newer than libadwaita 1.1 | add a helper with a fallback to `twinfi_gui/compat.py` |
 | GUI: new action          | a `backend.py` method calling the CLI + `window.run_privileged(...)` |
 
 Shell completion is generated from the argparse tree, so new commands and
 flags are completable without extra work.
+
+Functions stay small: ruff limits complexity (10), branches and statements
+per function, so a long command or page builder is split into steps rather
+than growing. Commands dispatch through tables (`COMMANDS`, the clients
+actions, the tray's D-Bus methods) instead of if/elif chains.
 
 ## Testing
 

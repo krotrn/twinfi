@@ -310,7 +310,7 @@ $W list_networks                        # remove wpa_supplicant's copy too: $W r
 | `twinfi_cli/hw/combinations.py` | `go_own_channel()`: reads the P2P-GO combination |
 | `twinfi_cli/net/wpa.py` | `ControlSocket` and `DBus` backends, `connect()` picks one |
 | `twinfi_cli/net/strategies.py` | `P2pStrategy`: start/stop, and `share_connection()` shared with hostapd |
-| `twinfi_cli/services/hotspot.py` | `build_context()`: lets p2p take over when the WiFi's channel can't host |
+| `twinfi_cli/services/starting.py` | `build_context()`: lets p2p take over when the WiFi's channel can't host |
 | `twinfi_cli/services/detect.py` | the `p2p` method status (`methods()`); `cmd/detect.py` shows the "Wi-Fi Direct" row |
 
 Tests run without root, WiFi hardware or a real wpa_supplicant:
@@ -320,7 +320,7 @@ Tests run without root, WiFi hardware or a real wpa_supplicant:
   jeepney connection and answers D-Bus calls).
 - `tests/unit/test_wpa.py` checks every command and D-Bus message, and that
   the messages serialise.
-- `tests/integration/test_lifecycle.py` (`WifiDirectTests`,
+- `tests/integration/test_wifi_direct.py` (`WifiDirectTests`,
   `WifiDirectOverDBusTests`) runs `twinfi start` and `stop` through the CLI
   while the WiFi is on DFS channel 128, over both backends.
 
