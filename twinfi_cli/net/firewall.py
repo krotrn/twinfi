@@ -229,8 +229,10 @@ def detect() -> Backend:
     )
 
 
-def by_name(name: str) -> Backend:
-    return BACKENDS[name]()
+def by_name(name: str) -> Optional[Backend]:
+    """The backend a record names, or None for a name this version doesn't know."""
+    backend = BACKENDS.get(name)
+    return backend() if backend is not None else None
 
 
 def apply(ap_iface: str, subnet: str) -> FirewallRecord:
@@ -247,11 +249,20 @@ def apply(ap_iface: str, subnet: str) -> FirewallRecord:
 
 def caveats(ap_iface: str, record: FirewallRecord) -> List[str]:
     """Problems outside twinfi's rules that may stop clients reaching the internet, in words for the user."""
-    return by_name(record["backend"]).caveats(ap_iface)
+    backend = by_name(record.get("backend", ""))
+    return backend.caveats(ap_iface) if backend is not None else []
 
 
 def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
+    """Undo :func:`apply`. Never fails on a damaged record: stop must always finish."""
     if not record:
         return
-    by_name(record["backend"]).revert(ap_iface, subnet, record.get("data", {}))
+    backend = by_name(record.get("backend", ""))
+    if backend is None:
+        logger.warning(
+            "The hotspot's firewall record names no known backend (%r); its NAT rules may remain until a reboot.",
+            record.get("backend"),
+        )
+    else:
+        backend.revert(ap_iface, subnet, record.get("data", {}))
     restore_forwarding(record.get("ip_forward_prev", ""))
