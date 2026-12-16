@@ -79,7 +79,7 @@ class QrCommandTests(unittest.TestCase):
         self.save(ssid="Cafe", password="newpass123")
         state.save_join("Cafe", "oldpass123", False)
         self.assertEqual(paths.JOIN_PATH.stat().st_mode & 0o777, 0o600)
-        with mock.patch("twinfi_cli.services.hotspot.current", return_value=object()):
+        with mock.patch("twinfi_cli.services.lifecycle.current", return_value=object()):
             with mock.patch.dict(sys.modules, {"qrcode": fake_qrcode()}):
                 self.assertEqual(qr.cmd_qr(Args()), 0)
         self.assertIn("P:oldpass123;", self.written())

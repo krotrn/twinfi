@@ -1,0 +1,131 @@
+"""The running hotspot's lifecycle: whether it is up, and stopping it.
+
+The types every part of the service layer shares (:class:`StartOptions`,
+:class:`StartResult`) live here too; starting is :mod:`.starting`.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from dataclasses import dataclass, field
+from typing import Dict, Optional
+
+from .. import state as state_store
+from ..config import model, store
+from ..core import fsutil, lock, output, paths
+from ..core.errors import AlreadyRunning, PermissionDenied, TwinfiError
+from ..net import clients, iface, strategies
+from ..net.strategies import Strategy
+from ..schema import Config
+from ..state import HotspotState
+
+
+def require_root(action: str = "This command") -> None:
+    if os.geteuid() != 0:
+        raise PermissionDenied(f"{action} needs root.", hints=["Run it with sudo."])
+
+
+@dataclass
+class StartOptions:
+    method: Optional[str] = None  # None: the profile's ``method`` setting
+    allow_disconnect: bool = False
+    wait_sta: float = 0.0
+    interface: Optional[str] = None
+    basic_radio: bool = False  # plain 20 MHz, whatever the width setting says
+    # Start with this profile without making it the active one: an automatic restart
+    # keeps the running hotspot's profile even after `twinfi profile use`. None: the active one.
+    profile: Optional[str] = None
+    # A restart by a watcher, not a start someone asked for: it gives way to `twinfi stop`.
+    automatic: bool = False
+
+
+class StopRequested(TwinfiError):
+    """An automatic restart was refused because `twinfi stop` ran meanwhile."""
+
+
+def request_stop() -> None:
+    """Note that the user stopped the hotspot, so no watcher brings it back.
+
+    A watcher may be about to restart it (it saw the hotspot go down while
+    ``stop`` took it apart, or it waits for the WiFi). Cleared by the next
+    start that isn't automatic.
+    """
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.STOP_REQUEST, "", mode=0o644)
+
+
+def load_settings(opts: StartOptions) -> Config:
+    """The configuration a start uses: ``opts.profile``'s settings, else the active profile's.
+
+    Not saved: the active profile stays what it is. An unknown profile, or one with
+    no password yet, gives the active one.
+    """
+    config = store.load()
+    name = opts.profile
+    profile = config["profiles"].get(name) if name else None
+    if not name or name == model.active_name(config) or profile is None or not profile["password"]:
+        return config
+    config = copy.deepcopy(config)
+    model.use_profile(config, name)
+    return config
+
+
+@dataclass
+class StartResult:
+    state: HotspotState
+    strategy: Strategy
+    generated_password: Optional[str] = None
+    skipped: Dict[str, str] = field(default_factory=dict)
+
+
+# ── liveness ──────────────────────────────────────────────────────────────────
+
+
+def is_alive(st: HotspotState) -> bool:
+    if not state_store.interface_exists(st.ap_interface):
+        return False
+    if not iface.is_broadcasting(st.ap_interface):
+        return False
+    if st.method == "hostapd":
+        return strategies.HostapdStrategy.daemons_running(st)
+    if st.method == "p2p":
+        return strategies.P2pStrategy.daemons_running(st)
+    return True
+
+
+def reap_stale() -> None:
+    """Clean up after a hotspot that died; AlreadyRunning if one runs."""
+    st = state_store.load()
+    if st is None:
+        return
+    if is_alive(st):
+        raise AlreadyRunning(
+            f"A hotspot is already running on {st.ap_interface} ('{st.ssid}').",
+            hints=["Stop it first: sudo twinfi stop"],
+        )
+    output.warn("Cleaning up a hotspot that stopped unexpectedly.")
+    strategies.for_state(st).stop(st)
+    state_store.clear()
+
+
+# ── stop ──────────────────────────────────────────────────────────────────────
+
+
+def stop() -> Optional[HotspotState]:
+    require_root("Stopping the hotspot")
+    with lock.command_lock("stop"):
+        st = state_store.load()
+        if st is None:
+            return None
+        if st.client_limits and state_store.interface_exists(st.ap_interface):
+            clients.clear_limits(st)
+        strategies.for_state(st).stop(st)
+        state_store.clear()
+        return st
+
+
+def current() -> Optional[HotspotState]:
+    """The running hotspot, or None (also when the recorded one has died)."""
+    st = state_store.load()
+    return st if st is not None and is_alive(st) else None

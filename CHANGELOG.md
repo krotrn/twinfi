@@ -59,6 +59,17 @@ All notable changes to this project are documented here. The format follows
 - The command-line options are a typed `Args` class, checked against the
   parser by the tests, so a misspelled option fails the type check instead
   of a run.
+- The code is organised so each fact lives in one place: commands are
+  declared once in `cli.py` (help, arguments, handler, required tools); the
+  method, band, width and security values once in `config/validate.py`, the
+  CLI's choices and the app's lists following them (a test ties the methods
+  to the hotspot strategies); the Wi-Fi share text and QR code in
+  `twinfi_cli/share.py` for both the CLI and the app, whose two copies had
+  drifted. The hotspot service is split into lifecycle, starting, live
+  changes and overview modules behind the same interface, and long
+  functions into small steps; ruff now rejects functions over complexity
+  10. No behaviour changes: help text and completion scripts are
+  identical.
 - jeepney and qrcode, which ship no type information, are checked against
   small stubs in `typings/`, and most modules may not use `Any` even where a
   library returns it (mypy's `disallow_any_expr`).
