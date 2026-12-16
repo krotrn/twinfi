@@ -9,7 +9,8 @@ from tests.integration.base import HOME_24GHZ, PHONE, FakeWorldTestCase
 from tests.support import Body, BusReply, FakeBus, FakeWpaSupplicant, variant
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.net import strategies, wpa
+from twinfi_cli.net import wpa
+from twinfi_cli.net.strategies import p2p_group
 
 
 class WifiDirectWorld(FakeWorldTestCase):
@@ -154,8 +155,8 @@ class WifiDirectTests(WifiDirectWorld):
 
     def test_group_that_never_appears_is_rolled_back(self) -> None:
         self.no_group = True
-        wait = strategies._wait_for_group
-        with mock.patch.object(strategies, "_wait_for_group", lambda phy, before: wait(phy, before, timeout=0)):
+        wait = p2p_group._wait_for_group
+        with mock.patch.object(p2p_group, "_wait_for_group", lambda phy, before: wait(phy, before, timeout=0)):
             code, _, err = self.twinfi("start")
         self.assertEqual(code, 1)
         self.assertIn("didn't start the Wi-Fi Direct group", err)
@@ -164,7 +165,7 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertIsNone(self.state())
 
     def test_failure_after_the_group_started_removes_it(self) -> None:
-        with mock.patch.object(strategies, "share_connection", side_effect=SetupError("dnsmasq failed")):
+        with mock.patch.object(p2p_group, "share_connection", side_effect=SetupError("dnsmasq failed")):
             code, _, err = self.twinfi("start")
         self.assertEqual(code, 1)
         self.assertIn("P2P_GROUP_REMOVE p2p-wlo1-0", self.wpa.commands)
