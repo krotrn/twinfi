@@ -110,7 +110,7 @@ def cmd_update(args: Args) -> int:
 def _remove_pacman(inst: Installation, tmp: Path) -> None:
     _run(["pacman", "-Rns", "--noconfirm", "twinfi"], "Removing the package")
     if installation.remove_pacman_repo():
-        output.ok(f"Removed the twinfi repository from {installation.PACMAN_CONF}")
+        output.ok(f"Removed the twinfi repository from {paths.PACMAN_CONF}")
 
 
 def _remove_deb(inst: Installation, tmp: Path) -> None:

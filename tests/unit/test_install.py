@@ -200,7 +200,7 @@ class UninstallTests(unittest.TestCase):
         self.disable = mock.patch("twinfi_cli.cmd.install.disable_boot_service").start()
         self.present = mock.patch("twinfi_cli.cmd.install.boot_service_present", return_value=False).start()
         self.conf = root / "pacman.conf"
-        mock.patch.object(installation, "PACMAN_CONF", self.conf).start()
+        mock.patch.object(paths, "PACMAN_CONF", self.conf).start()
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.CONFIG_PATH.write_text("{}")
         paths.LOG_PATH.write_text("log\n")
