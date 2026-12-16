@@ -297,8 +297,13 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         from twinfi_cli.net import clients
         from twinfi_cli.services import hotspot, watch
 
-        self.assertEqual(self.twinfi("config", "--set", "idle_stop=20")[0], 0)
-        self.assertEqual(self.twinfi("start")[0], 0)
+        # No systemd here: only the service or `twinfi run` would watch, and both commands say so.
+        code, _, err = self.twinfi("config", "--set", "idle_stop=20")
+        self.assertEqual(code, 0, err)
+        self.assertIn("won't stop by itself", err)
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertIn("idle_stop is 20 min, but nothing watches this hotspot", err)
         st = self.running()
         self.assertEqual(watch.idle_minutes(st), 20)
         self.assertFalse(clients.anyone_connected(st))
