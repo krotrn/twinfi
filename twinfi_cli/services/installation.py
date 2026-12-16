@@ -88,7 +88,7 @@ def _download(url: str) -> bytes:
             data: bytes = response.read()
         return data
     except (urllib.error.URLError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         raise SetupError(f"Could not download {url}: {reason}", hints=["Check the internet connection."]) from exc
 
 

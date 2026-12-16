@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """USB scan and recommendation command implementations."""
 
-import argparse
 import platform
 from typing import List, Tuple
 
 from ..core.output import C, head, info, ok, warn
 from ..hw.usb import USB_CHIPSET_DB, UsbWifiDevice, scan_usb_wifi
 from ..services import detect
+from .args import Args
 
 
 def _kernel_version() -> str:
     return platform.release().split("-")[0]
 
 
-def cmd_scan_usb(args: argparse.Namespace) -> int:
+def cmd_scan_usb(args: Args) -> int:
     head("twinfi — USB WiFi Adapter Scan")
     print()
 
@@ -98,7 +98,7 @@ def _warn_kernel_if_needed(devices: List[UsbWifiDevice], kernel_ver: str) -> Non
                 info("AP mode will not work until you upgrade your kernel.")
 
 
-def cmd_recommend(args: argparse.Namespace) -> int:
+def cmd_recommend(args: Args) -> int:
     head("twinfi — USB Adapter Recommendations")
     print()
 

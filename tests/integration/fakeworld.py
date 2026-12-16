@@ -15,7 +15,9 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, TypedDict, Union, cast
+from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, TypedDict, Union
+
+from twinfi_cli.schema import conforms, problems
 
 TOOLS = ("iw", "ip", "nmcli", "hostapd", "dnsmasq", "hostapd_cli", "iptables", "tc", "lspci", "lsusb")
 
@@ -109,14 +111,20 @@ def install_tools(bindir: Path) -> None:
     for tool in TOOLS:
         exe = bindir / tool
         exe.write_text(
-            f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(here)!r})\n"
+            f"#!{sys.executable}\nimport sys\nsys.path[:0] = [{str(here)!r}, {str(here.parents[1])!r}]\n"
             f"import fakeworld\nfakeworld.main({tool!r})\n"
         )
         exe.chmod(0o755)
 
 
+def _checked(data: object) -> World:
+    if not conforms(data, World):
+        raise ValueError(f"world.json: {'; '.join(problems(data, World))}")
+    return data
+
+
 def load(root: Path) -> World:
-    return cast(World, json.loads((root / "world.json").read_text()))
+    return _checked(json.loads((root / "world.json").read_text()))
 
 
 # ── shared state ──────────────────────────────────────────────────────────────
@@ -126,7 +134,7 @@ def load(root: Path) -> World:
 def world() -> Iterator[World]:
     with open(WORLD, "r+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        data = json.load(f)
+        data = _checked(json.load(f))
         yield data
         f.seek(0)
         f.truncate()

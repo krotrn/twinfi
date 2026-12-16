@@ -8,8 +8,9 @@ unprivileged status readers (GUI, ``twinfi status``) can use it.
 
 from __future__ import annotations
 
+import copy
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
@@ -55,8 +56,35 @@ class HotspotState:
     profile: Optional[str] = None
 
     def to_dict(self) -> HotspotJson:
-        # The fields are HotspotJson's keys (tests/unit/test_schema.py checks).
-        return cast(HotspotJson, asdict(self))
+        """A copy as a document; tests/unit/test_schema.py checks every field is here."""
+        document: HotspotJson = {
+            "method": self.method,
+            "base_interface": self.base_interface,
+            "ap_interface": self.ap_interface,
+            "ssid": self.ssid,
+            "channel": self.channel,
+            "band": self.band,
+            "same_channel_required": self.same_channel_required,
+            "sta_ssid_at_start": self.sta_ssid_at_start,
+            "started_at": self.started_at,
+            "width": self.width,
+            "fast": self.fast,
+            "subnet": self.subnet,
+            "gateway": self.gateway,
+            "supervisor": self.supervisor,
+            "firewall": self.firewall,
+            "p2p_backend": self.p2p_backend,
+            "p2p_network": self.p2p_network,
+            "connection_id": self.connection_id,
+            "client_limits": self.client_limits,
+            "blocked": self.blocked,
+            "allowed_macs": self.allowed_macs,
+            "notes": self.notes,
+            "security": self.security,
+            "start_options": self.start_options,
+            "profile": self.profile,
+        }
+        return copy.deepcopy(document)
 
     @classmethod
     def from_dict(cls, data: object) -> HotspotState:
@@ -77,7 +105,7 @@ class HotspotState:
 
 def load() -> Optional[HotspotState]:
     try:
-        data = json.loads(paths.STATE_PATH.read_text(encoding="utf-8"))
+        data: object = json.loads(paths.STATE_PATH.read_text(encoding="utf-8"))
         return HotspotState.from_dict(data)
     except (FileNotFoundError, PermissionError):
         return None
@@ -107,7 +135,7 @@ def save_join(ssid: str, password: str, hidden: bool) -> None:
 
 def load_join() -> Optional[Join]:
     try:
-        data = json.loads(paths.JOIN_PATH.read_text(encoding="utf-8"))
+        data: object = json.loads(paths.JOIN_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not data.get("ssid") or not data.get("password"):

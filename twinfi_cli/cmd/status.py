@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from typing import Optional
 
@@ -10,11 +9,12 @@ from ..core import output
 from ..core.errors import UsageError
 from ..core.output import C
 from ..services import hotspot
+from .args import Args
 
 EXIT_INACTIVE = 3
 
 
-def cmd_status(args: argparse.Namespace) -> int:
+def cmd_status(args: Args) -> int:
     deprecated = _forward_deprecated(args)
     if deprecated is not None:
         return deprecated
@@ -70,22 +70,20 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _forward_deprecated(args: argparse.Namespace) -> Optional[int]:
+def _forward_deprecated(args: Args) -> Optional[int]:
     """Old ``status --disconnect/--limit-client/--use-profile`` flags still work, with a warning."""
     from .clients import cmd_clients
     from .profile import cmd_profile
 
-    if getattr(args, "use_profile", None):
+    if args.use_profile:
         output.warn("'status --use-profile' is deprecated; use 'twinfi profile use NAME'.")
-        return cmd_profile(argparse.Namespace(action="use", name=args.use_profile))
-    if getattr(args, "disconnect", None):
+        return cmd_profile(Args(command="profile", action="use", name=args.use_profile))
+    if args.disconnect:
         output.warn("'status --disconnect' is deprecated; use 'twinfi clients disconnect CLIENT'.")
-        return cmd_clients(argparse.Namespace(action="disconnect", client=args.disconnect, block=False, json=False))
-    if getattr(args, "limit_client", None) or getattr(args, "limit_kbps", None):
+        return cmd_clients(Args(command="clients", action="disconnect", client=args.disconnect))
+    if args.limit_client or args.limit_kbps is not None:
         output.warn("'status --limit-client' is deprecated; use 'twinfi clients limit CLIENT KBPS'.")
         if not args.limit_client or args.limit_kbps is None:
             raise UsageError("--limit-client and --limit-kbps must be used together.")
-        return cmd_clients(
-            argparse.Namespace(action="limit", client=args.limit_client, kbps=args.limit_kbps, json=False)
-        )
+        return cmd_clients(Args(command="clients", action="limit", client=args.limit_client, kbps=args.limit_kbps))
     return None

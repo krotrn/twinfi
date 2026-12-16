@@ -11,6 +11,7 @@ import sys
 from typing import Callable, List, Optional
 
 from . import __version__
+from .cmd.args import Args, from_namespace
 from .core import output, shell
 from .core.errors import TwinfiError
 
@@ -106,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("client")
 
     p = sub.add_parser("config", help="View or change the active profile's settings")
-    p.add_argument("--set", metavar="KEY=VALUE", action="append", help="Set a value (repeatable)")
+    p.add_argument("--set", dest="assignments", metavar="KEY=VALUE", action="append", help="Set a value (repeatable)")
     p.add_argument("--password-stdin", action="store_true", help="Read the new password from stdin/prompt")
     p.add_argument("--generate-password", action="store_true", help="Set a new random password")
     p.add_argument("--show-password", action="store_true", help="Show the password (root)")
@@ -153,7 +154,7 @@ REQUIRED_TOOLS = {
 }
 
 
-def _handler(command: str) -> Callable[[argparse.Namespace], int]:
+def _handler(command: str) -> Callable[[Args], int]:
     from .cmd import clients, completion, config, detect, hotspot, install, profile, qr, service, status, usb
 
     return {
@@ -188,13 +189,12 @@ def _check_tools(command: str) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = from_namespace(parser.parse_args(argv))
     if not args.command:
         parser.print_help()
         return 0
-    args.parser = parser  # for `completion`, which describes the whole CLI
     output.show_library_messages()
-    with output.machine_output(bool(getattr(args, "json", False))):
+    with output.machine_output(args.json):
         try:
             if os.geteuid() == 0:
                 from . import legacy

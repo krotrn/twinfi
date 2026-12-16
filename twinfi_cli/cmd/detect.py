@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 
 from ..core import output
 from ..core.output import C
 from ..net import channels
 from ..services import detect
+from .args import Args
 
 
-def cmd_detect(args: argparse.Namespace) -> int:
+def cmd_detect(args: Args) -> int:
     found = detect.report()
     if args.json:
         print(json.dumps(found.to_dict(), indent=2))

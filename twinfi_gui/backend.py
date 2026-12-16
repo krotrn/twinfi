@@ -14,9 +14,9 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import List, Mapping, Optional, cast
+from typing import List, Mapping, Optional
 
-from twinfi_cli.schema import ConfigJson, Detect, Status
+from twinfi_cli.schema import ConfigJson, Detect, Status, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -73,23 +73,28 @@ class TwinfiBackend:
 
     # ── unprivileged ──────────────────────────────────────────────────────────
 
-    def _json(self, *args: str) -> Optional[object]:
-        """A ``--json`` command's document (an object), or None if it failed."""
+    def _json(self, *args: str) -> object:
+        """A ``--json`` command's document, or None if it failed."""
         try:
             proc = _run([self.twinfi, *args], timeout=30)
-            data: object = json.loads(proc.stdout) if proc.returncode == 0 else None
+            if proc.returncode != 0:
+                return None
+            data: object = json.loads(proc.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
-        return data if isinstance(data, dict) and data else None
+        return data
 
-    # The CLI writes these documents (twinfi_cli.schema); one from another version
-    # may lack keys, so the pages read them with .get().
+    # The CLI ships in the same package and writes these documents
+    # (twinfi_cli.schema); one that doesn't conform is treated as a failure.
+    # Keys a newer CLI adds are allowed.
 
     def status(self) -> Optional[Status]:
-        return cast(Optional[Status], self._json("status", "--json"))
+        data = self._json("status", "--json")
+        return data if conforms(data, Status) else None
 
     def detect(self) -> Optional[Detect]:
-        return cast(Optional[Detect], self._json("detect", "--json"))
+        data = self._json("detect", "--json")
+        return data if conforms(data, Detect) else None
 
     def text(self, *args: str) -> str:
         try:
@@ -141,9 +146,9 @@ class TwinfiBackend:
                 data: object = json.loads(result.stdout)
             except ValueError:
                 data = None
-            if not isinstance(data, dict):
+            if not conforms(data, ConfigJson):
                 return Result(False, "Could not read the configuration.")
-            result.config = cast(ConfigJson, data)
+            result.config = data
         return result
 
     def save_config(

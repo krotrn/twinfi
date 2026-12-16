@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import getpass
 import json
 import sys
@@ -14,6 +13,7 @@ from ..core.errors import UsageError
 from ..core.output import C
 from ..schema import Config, ConfigJson
 from ..services import hotspot
+from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
@@ -112,9 +112,9 @@ def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
         output.detail(f"{key:<13} {shown}")
 
 
-def cmd_config(args: argparse.Namespace) -> int:
+def cmd_config(args: Args) -> int:
     settings: Dict[str, Optional[str]] = {}
-    for item in args.set or []:
+    for item in args.assignments or []:
         key, value = parse_assignment(item)
         if key == "password":
             output.warn("Passwords given on the command line end up in shell history and sudo logs.")
@@ -148,7 +148,7 @@ def cmd_config(args: argparse.Namespace) -> int:
     if args.show_password:
         hotspot.require_root("Showing the password")
     config = store.load()
-    if getattr(args, "json", False):
+    if args.json:
         profile = model.active_profile(config)
         data: ConfigJson = {
             "active_profile": model.active_name(config),

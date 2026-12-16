@@ -137,6 +137,15 @@ class SchemaErrorsTests(unittest.TestCase):
         self.assertEqual(schema_errors(None, typing.Optional[schema.Join]), [])
         self.assertEqual(schema_errors("x", typing.Optional[int]), ["$: 'x' is not int"])
 
+    def test_conforms_allows_keys_added_later(self) -> None:
+        client: typing.Dict[str, object] = {"mac": "m", "ip": "", "hostname": "", "limit_kbps": None, "blocked": False}
+        self.assertTrue(schema.conforms(client, schema.ClientJson))
+        self.assertTrue(schema.conforms({**client, "vendor": "x"}, schema.ClientJson))
+        self.assertEqual(schema.problems({**client, "vendor": "x"}, schema.ClientJson, extra=True), [])
+        self.assertFalse(schema.conforms({**client, "blocked": "no"}, schema.ClientJson))
+        self.assertFalse(schema.conforms({"mac": "m"}, schema.ClientJson))
+        self.assertFalse(schema.conforms([client], schema.ClientJson))
+
 
 class StateFileTests(unittest.TestCase):
     """The state file is checked against HotspotJson as it is read."""

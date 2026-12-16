@@ -111,9 +111,56 @@ strict = true
 # No `Any` written in the code: JSON documents are typed in twinfi_cli/schema.py.
 disallow_any_explicit = true
 
+# Stubs for the optional libraries without type information (jeepney, qrcode).
+mypy_path = "typings"
+
+# Modules with no `Any` at all, not even one a library hands back. The others
+# are left out because of what they call: re match groups and sys.stdin are
+# `str | Any` / `TextIO | Any` in typeshed, and so are argparse, dataclasses.fields,
+# GObject properties and unittest.mock.
 [[tool.mypy.overrides]]
-module = ["jeepney.*", "qrcode.*"]  # optional extras without type information
-ignore_missing_imports = true
+module = [
+    "tests.documents",
+    "twinfi_cli.cmd.clients",
+    "twinfi_cli.cmd.detect",
+    "twinfi_cli.cmd.hotspot",
+    "twinfi_cli.cmd.profile",
+    "twinfi_cli.cmd.qr",
+    "twinfi_cli.cmd.service",
+    "twinfi_cli.cmd.status",
+    "twinfi_cli.cmd.usb",
+    "twinfi_cli.config.model",
+    "twinfi_cli.config.store",
+    "twinfi_cli.core.errors",
+    "twinfi_cli.core.fsutil",
+    "twinfi_cli.core.lock",
+    "twinfi_cli.core.log",
+    "twinfi_cli.core.paths",
+    "twinfi_cli.core.shell",
+    "twinfi_cli.hw.capability",
+    "twinfi_cli.legacy",
+    "twinfi_cli.net.channels",
+    "twinfi_cli.net.dnsmasq",
+    "twinfi_cli.net.hostapd",
+    "twinfi_cli.net.iface",
+    "twinfi_cli.net.nm",
+    "twinfi_cli.net.radio",
+    "twinfi_cli.net.supervisor",
+    "twinfi_cli.net.transaction",
+    "twinfi_cli.services.autostart",
+    "twinfi_cli.services.detect",
+    "twinfi_cli.services.guard",
+    "twinfi_cli.services.hotspot",
+    "twinfi_cli.services.watch",
+    "twinfi_gui.app",
+    "twinfi_gui.backend",
+    "twinfi_gui.pages.clients",
+    "twinfi_gui.pages.hotspot",
+    "twinfi_gui.protocols",
+    "twinfi_gui.share",
+    "twinfi_gui.window",
+]
+disallow_any_expr = true
 
 [tool.coverage.run]
 branch = true

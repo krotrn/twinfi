@@ -160,5 +160,9 @@ def evaluate(combinations: List[Combination]) -> ApStaSupport:
     capable = [c for c in combinations if c.ap_sta]
     if not capable:
         return ApStaSupport(False, True, None)
-    best = max(capable, key=lambda c: (c.channels, c.total))
+
+    def strength(c: Combination) -> Tuple[int, int]:
+        return c.channels, c.total
+
+    best = max(capable, key=strength)
     return ApStaSupport(True, best.channels <= 1, best)

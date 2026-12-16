@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from typing import List, Optional
 
@@ -14,6 +13,7 @@ from ..net import clients
 from ..schema import ClientJson
 from ..services import hotspot
 from ..state import HotspotState
+from .args import Args, required
 
 
 def print_clients(items: List[ClientJson], active: bool) -> None:
@@ -31,8 +31,8 @@ def print_clients(items: List[ClientJson], active: bool) -> None:
     output.blank()
 
 
-def cmd_clients(args: argparse.Namespace) -> int:
-    action = getattr(args, "action", None) or "list"
+def cmd_clients(args: Args) -> int:
+    action = args.action or "list"
     if action == "list":
         data = hotspot.status()
         if args.json:
@@ -41,15 +41,16 @@ def cmd_clients(args: argparse.Namespace) -> int:
             print_clients(data["clients"], data["active"])
         return 0
 
+    client = required(args.client, "the client (MAC, IP or hostname)")
     with lock.command_lock("clients"):
         running = hotspot.current()
         # Only hostapd blocks devices, so with another method running only the saved list changes.
         if (action in ("unblock", "limit", "unlimit") and running is None) or (
             action == "unblock" and running is not None and running.method != "hostapd"
         ):
-            return _change_saved(action, args.client, getattr(args, "kbps", None), running)
+            return _change_saved(action, client, args.kbps, running)
         st = hotspot.with_running_state("Managing clients")
-        target = clients.resolve(clients.list_clients(st), args.client)
+        target = clients.resolve(clients.list_clients(st), client)
 
         # Each change is saved in the state before the profile, so a failed profile save
         # can't leave hostapd or tc holding something the state doesn't know about.
