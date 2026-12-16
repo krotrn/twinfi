@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- How much data the hotspot carried. `twinfi status` says how much all
+  devices used since the start ("1.2 GB used since the start"), devices that
+  left included when the watcher counted them, and so do the app's Hotspot
+  tab and the tray icon's tooltip. `status --json` reports it as
+  `data_used_bytes`.
 - A data cap per device. With `sudo twinfi config --set data_cap=2GB` (or
   *Data cap per device* in the app's Settings), a device that has used that
   much since the hotspot started, counted across reconnects, is slowed to

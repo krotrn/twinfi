@@ -72,6 +72,8 @@ class HelperTests(unittest.TestCase):
         on = documents.status(hotspot=documents.hotspot(ssid="S"), clients=[documents.client("aa")])
         title, subtitle, _ = helpers.hero_text(on)
         self.assertEqual((title, subtitle), ("Hotspot is on", "S · 1 device connected"))
+        used = documents.status(hotspot=documents.hotspot(ssid="S"), data_used_bytes=1_234_567_890)
+        self.assertEqual(helpers.hero_text(used)[1], "S · 0 devices connected · 1.2 GB used")  # the tray's too
 
     def menu(self, items: Sequence[helpers.MenuItem]) -> Dict[str, helpers.MenuItem]:
         """key -> MenuItem, submenus included."""
