@@ -250,6 +250,44 @@ def client_title(client: ClientJson) -> str:
     return client.get("hostname") or "Unknown device"
 
 
+# A device back within this many seconds rejoined (a hotspot restart, a phone
+# waking up); it isn't announced again.
+REJOIN_SECONDS = 300.0
+
+
+class JoinTracker:
+    """Which devices joined the hotspot since the last status, to tell the user."""
+
+    def __init__(self) -> None:
+        self._last_seen: Dict[str, float] = {}  # MAC -> when it was last connected
+        self._watching = False  # a status with the hotspot up was seen: the rest are joins
+
+    def joined(self, data: Optional[Status], now: float) -> List[ClientJson]:
+        """The devices in ``data`` that weren't connected a moment ago, oldest status first."""
+        hotspot = data.get("hotspot") if data else None
+        if not data or not hotspot:
+            self._watching = False
+            return []
+        connected = data.get("clients") or []
+        new = [
+            client
+            for client in connected
+            if self._watching and now - self._last_seen.get(client["mac"], float("-inf")) > REJOIN_SECONDS
+        ]
+        # Devices already there when the app opens, or the hotspot starts, joined before: not news.
+        self._watching = True
+        self._last_seen.update((client["mac"], now) for client in connected)
+        return new
+
+
+def joined_message(clients: Sequence[ClientJson]) -> str:
+    """ "Pixel 8 joined the hotspot", or "3 devices joined the hotspot: …"."""
+    names = [client_title(client) for client in clients]
+    if len(names) == 1:
+        return f"{names[0]} joined the hotspot"
+    return f"{len(names)} devices joined the hotspot: {', '.join(names)}"
+
+
 def client_subtitle(client: ClientJson) -> str:
     """Where the device is, then (on a second line) what it uses: the radio's numbers."""
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
@@ -463,6 +501,7 @@ def gui_prefs_path(env: Mapping[str, str] = os.environ) -> Path:
 
 class GuiPrefs(TypedDict, total=False):
     tray_hide_when_off: bool  # let the panel hide the tray icon while the hotspot is off
+    notify_joins: bool  # say when a device joins the hotspot (default: yes)
 
 
 def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
@@ -472,9 +511,13 @@ def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
     except (OSError, ValueError):
         return {}
     prefs: GuiPrefs = {}
-    hide = saved.get("tray_hide_when_off") if isinstance(saved, dict) else None
+    if not isinstance(saved, dict):
+        return prefs
+    hide, notify = saved.get("tray_hide_when_off"), saved.get("notify_joins")
     if isinstance(hide, bool):
         prefs["tray_hide_when_off"] = hide
+    if isinstance(notify, bool):
+        prefs["notify_joins"] = notify
     return prefs
 
 

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The app tells you when a device joins the hotspot: a message in the
+  window, or a desktop notification while it's in the tray. Devices that
+  were already connected, or rejoin within five minutes (after a restart,
+  say), aren't announced. *Settings*, *Notifications* turns it off.
 - The hotspot can stop itself when nobody uses it. With the new `idle_stop`
   setting (minutes, off by default), the watcher stops the hotspot once no
   device has been connected for that long, as `twinfi stop` would, so it

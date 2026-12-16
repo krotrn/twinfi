@@ -48,6 +48,7 @@ class Window(Protocol):
     data: Optional[Status]  # the last `twinfi status --json`; None until it worked
     busy: bool
     tray: Optional[Tray]
+    notify_joins: bool  # announce devices that join the hotspot
 
     def run_async(self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]) -> None:
         """Run ``work`` in a thread, then ``done`` with its result (or ``on_error``'s) on the main loop."""

@@ -206,6 +206,36 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(helpers.load_gui_prefs(path), {})
             path.write_text("[1]")
             self.assertEqual(helpers.load_gui_prefs(path), {})
+            path.write_text('{"notify_joins": false, "tray_hide_when_off": "yes"}')
+            self.assertEqual(helpers.load_gui_prefs(path), {"notify_joins": False})
+
+    def test_join_tracker(self) -> None:
+        phone, laptop = documents.client("aa:00:00:00:00:01", hostname="Pixel"), documents.client("aa:00:00:00:00:02")
+        up = documents.hotspot()
+        joins = helpers.JoinTracker()
+        # Already connected when the app opens: not news.
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[phone]), 0), [])
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[phone, laptop]), 5), [laptop])
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[phone, laptop]), 10), [])
+        # A quick rejoin (a restart, a phone waking up) isn't news either; a return later is.
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[laptop]), 15), [])
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[phone, laptop]), 60), [])
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[laptop]), 65), [])
+        later = 60 + helpers.REJOIN_SECONDS + 1
+        self.assertEqual(joins.joined(documents.status(hotspot=up, clients=[phone, laptop]), later), [phone])
+
+    def test_join_tracker_after_a_start(self) -> None:
+        phone = documents.client("aa:00:00:00:00:01")
+        joins = helpers.JoinTracker()
+        self.assertEqual(joins.joined(None, 0), [])  # status failed
+        self.assertEqual(joins.joined(documents.status(), 5), [])  # hotspot off
+        self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot()), 10), [])  # started
+        self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot(), clients=[phone]), 15), [phone])
+
+    def test_joined_message(self) -> None:
+        phone, other = documents.client("aa:00:00:00:00:01", hostname="Pixel"), documents.client("aa:00:00:00:00:02")
+        self.assertEqual(helpers.joined_message([phone]), "Pixel joined the hotspot")
+        self.assertEqual(helpers.joined_message([phone, other]), "2 devices joined the hotspot: Pixel, Unknown device")
 
     def test_packages_install_every_bundled_icon(self) -> None:
         root = GUI_DIR.parent

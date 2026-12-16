@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
@@ -72,7 +73,7 @@ if gi.version_info < (3, 44, 0):
     SCREENSHOTS["enabled"] = False
 from twinfi_gui.app import AppTray  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
-from twinfi_gui.helpers import APP_ID, TRAY_ICONS, tray_icons_installed  # noqa: E402
+from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
@@ -637,6 +638,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
+        ("join notifications", lambda: check_joins(app)),
         ("about window", lambda: check_about(app, out)),
         ("system tray", lambda: check_tray(app)),
         ("tray icons", check_tray_icons),
@@ -713,6 +715,37 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     assert backend.ran("clients", "limit"), backend.commands
 
 
+def check_joins(app: Adw.Application) -> None:
+    """A device that joins is announced, as a notification while the window is hidden; the switch turns it off."""
+    backend = FakeBackend(*SCENARIOS["on-empty"])
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    told: List[Tuple[str, str]] = []
+    win._notify = lambda notification_id, message: told.append((notification_id, message))  # type: ignore[method-assign]
+    win.set_visible(False)  # in the tray
+    pump(0.3)
+    backend._status = SCENARIOS["on"][0]
+    win.refresh()
+    pump(0.8)
+    assert told and told[-1][0] == "twinfi-joined", told
+    assert "joined the hotspot" in told[-1][1], told
+
+    told.clear()
+    backend._status = SCENARIOS["on-empty"][0]
+    win.refresh()
+    pump(0.5)
+    win.settings_page.notify_joins.set_active(False)
+    assert not win.notify_joins
+    assert load_gui_prefs().get("notify_joins") is False, load_gui_prefs()
+    backend._status = SCENARIOS["on"][0]
+    win.refresh()
+    pump(0.8)
+    assert not told, told
+    win.settings_page.notify_joins.set_active(True)
+    win.close()
+
+
 def check_narrow(app: Adw.Application, out: Path) -> None:
     narrow = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
     narrow.set_default_size(360, 700)
@@ -750,6 +783,8 @@ def check_missing(app: Adw.Application, out: Path) -> None:
 def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "gui-screenshots")
     out.mkdir(parents=True, exist_ok=True)
+    # The app's own settings (gui.json) go to a scratch directory, not the user's.
+    os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="twinfi-smoke-")
     app = Adw.Application(application_id="com.github.twinfi.Smoke")
     failure: List[Exception] = []
 
@@ -769,6 +804,7 @@ def main() -> int:
     app.connect("activate", activate)
     app.run([])
     DISPLAY_SERVER.terminate()
+    shutil.rmtree(os.environ["XDG_CONFIG_HOME"], ignore_errors=True)
     version = ".".join(map(str, compat.ADW_VERSION))
     gtk = f"{Gtk.get_major_version()}.{Gtk.get_minor_version()}"
     if failure:
