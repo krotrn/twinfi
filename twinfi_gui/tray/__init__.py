@@ -2,7 +2,8 @@
 
 One module per protocol: ``item`` (the icon in the panel), ``menu`` (its
 menu), ``bus`` (exporting objects and properties) and ``pixmaps`` (the
-icon as pictures). This package is their interface to the app.
+icon as pictures). The app imports ``item.TrayIcon`` and ``pixmaps``; this
+file imports nothing, so test discovery can load the package without PyGObject.
 
 StatusNotifierItem is how apps put an icon in the panel on KDE Plasma, Xfce,
 Cinnamon, MATE, Budgie, LXQt, Unity, waybar and other Wayland bars, and
@@ -15,10 +16,3 @@ session bus); ``available`` stays False and the app behaves as before. When a
 tray appears later (a panel restart, an extension turned on), the icon
 registers itself then.
 """
-
-from __future__ import annotations
-
-from .item import TrayIcon
-from .pixmaps import Pixmap, svg_pixmaps
-
-__all__ = ["Pixmap", "TrayIcon", "svg_pixmaps"]

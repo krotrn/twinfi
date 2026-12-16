@@ -26,7 +26,8 @@ from .helpers import (  # noqa: E402
     tray_status,
 )
 from .protocols import TrayOwner  # noqa: E402
-from .tray import Pixmap, TrayIcon, svg_pixmaps  # noqa: E402
+from .tray.item import TrayIcon  # noqa: E402
+from .tray.pixmaps import Pixmap, svg_pixmaps  # noqa: E402
 from .window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
 TRAY_GRACE = 3  # seconds a --background start waits for a tray before showing the window

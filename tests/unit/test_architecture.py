@@ -113,3 +113,13 @@ class LayerTests(unittest.TestCase):
             inside = {t for t in _imports(module, path) if t.startswith(f"{CLI}.")}
             with self.subTest(module):
                 self.assertLessEqual(inside, allowed)
+
+
+class PackageTests(unittest.TestCase):
+    def test_app_packages_import_nothing(self) -> None:
+        """Test discovery imports every package; the Debian build runs it without PyGObject."""
+        for init in sorted((ROOT / "twinfi_gui").rglob("__init__.py")):
+            tree = ast.parse(init.read_text(encoding="utf-8"))
+            imports = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+            with self.subTest(str(init.relative_to(ROOT))):
+                self.assertEqual(imports, [])
