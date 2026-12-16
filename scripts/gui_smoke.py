@@ -102,6 +102,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         channel="157",
         method="p2p",
         security="wpa2",
+        metered="no",
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
@@ -563,7 +564,7 @@ def check_clipboard() -> None:
 
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
-    from twinfi_gui.helpers import SECURITY
+    from twinfi_gui.helpers import METERED, SECURITY
 
     backend = FakeBackend(*SCENARIOS["off"])
     win = TwinfiWindow(app, backend)
@@ -572,6 +573,7 @@ def check_settings(app: Adw.Application) -> None:
     win.show_page("settings")
     page = win.settings_page
     assert SECURITY.at(page.security.get_selected()).value == "wpa2", page.security.get_selected()
+    assert METERED.at(page.metered.get_selected()).value == "no", page.metered.get_selected()
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
@@ -581,10 +583,12 @@ def check_settings(app: Adw.Application) -> None:
     assert not backend.ran("config", "--set"), "saved a list with a bad MAC address"
     page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
     page.security.set_selected(0)
+    page.metered.set_selected(METERED.index("yes"))
     page._on_save()
     pump(0.5)
     saved = backend.ran("config", "--set")
     assert saved and "security=auto" in saved, saved
+    assert "metered=yes" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()

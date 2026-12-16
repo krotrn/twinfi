@@ -117,6 +117,14 @@ SECURITY = Choices.of(
         "wpa2": ("WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
     },
 )
+METERED = Choices.of(
+    validate.METERED,
+    {
+        "auto": ("Automatic", "Phones save data when this computer's connection is metered"),
+        "yes": ("Metered", "Phones hold back updates and backups on the hotspot"),
+        "no": ("Not metered", "Phones use the hotspot like any Wi-Fi"),
+    },
+)
 
 
 def security_note(security: str, method: str) -> str:
@@ -152,6 +160,7 @@ class NetworkForm:
     channel: str
     width: str
     security: str
+    metered: str
     method: str
     interface: str  # "": automatic
     hidden: bool
@@ -168,6 +177,7 @@ class NetworkForm:
             "channel": self.channel,
             "width": self.width,
             "security": self.security,
+            "metered": self.metered,
             "allowed_macs": ",".join(self.allowed_macs),
         }
 

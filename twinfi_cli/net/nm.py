@@ -20,6 +20,8 @@ from ..core import fsutil, paths, shell
 from .channels import Channel
 
 CONNECTION_ID = "twinfi-hotspot"
+# connection.metered in a keyfile (0 would be "unknown": follow the computer's own state).
+METERED_YES, METERED_NO = 1, 2
 
 
 def _escape(value: str) -> str:
@@ -40,6 +42,7 @@ def render_keyfile(
     connection_uuid: Optional[str] = None,
     hidden: bool = False,
     width: int = 20,
+    metered: bool = False,
 ) -> str:
     # SSIDs are written as a byte list, the keyfile form that needs no escaping.
     ssid_bytes = ";".join(str(b) for b in ssid.encode("utf-8")) + ";"
@@ -50,6 +53,8 @@ def render_keyfile(
         "type=wifi",
         f"interface-name={interface}",
         "autoconnect=false",
+        # NetworkManager tells Android devices on a metered shared connection, so they save data.
+        f"metered={METERED_YES if metered else METERED_NO}",
         "",
         "[wifi]",
         "mode=ap",
@@ -80,6 +85,18 @@ def render_keyfile(
         "",
     ]
     return "\n".join(lines)
+
+
+def computer_metered() -> bool:
+    """Is this computer's own connection metered, as NetworkManager judges it (guesses included)?"""
+    return shell.out(["nmcli", "-g", "METERED", "general"]).lower().startswith("yes")
+
+
+def announce_metered(setting: str) -> bool:
+    """Should devices be told the hotspot is metered? ``setting`` is the profile's metered value."""
+    if setting == "auto":
+        return computer_metered()
+    return setting == "yes"
 
 
 def keyfile_path() -> Path:

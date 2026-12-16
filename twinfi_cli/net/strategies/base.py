@@ -41,6 +41,7 @@ class StartContext:
     sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
     width: str = "auto"  # the profile's width setting
     security: str = "auto"  # the profile's security setting
+    metered: bool = False  # tell Android devices the connection is metered
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:

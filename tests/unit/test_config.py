@@ -79,6 +79,15 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(model.normalize({"ssid": "Old"})["security"], "auto")
         self.assertEqual(model.normalize({"security": "bogus"})["security"], "auto")
 
+    def test_metered(self) -> None:
+        for value, expected in (("auto", "auto"), ("YES", "yes"), (" no", "no"), ("", "auto")):
+            self.assertEqual(validate.profile_value("metered", value), expected)
+        with self.assertRaises(UsageError):
+            validate.profile_value("metered", "maybe")
+        self.assertEqual(model.normalize({"ssid": "Old"})["metered"], "auto")
+        self.assertEqual(model.normalize({"metered": "bogus"})["metered"], "auto")
+        self.assertEqual(model.settings_of(model.normalize({"metered": "yes"}))["metered"], "yes")
+
     def test_client_limits(self) -> None:
         value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 8000, "11:22:33:44:55:66": 500})

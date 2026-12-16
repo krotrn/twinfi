@@ -30,8 +30,11 @@ def dnsmasq_daemon() -> supervisor.Daemon:
     )
 
 
-def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
-    """Address ``ap``, serve DHCP/DNS on it and NAT it to the uplink; records it in ``state``."""
+def share_connection(ap: str, tx: Transaction, state: HotspotState, *, metered: bool = False) -> None:
+    """Address ``ap``, serve DHCP/DNS on it and NAT it to the uplink; records it in ``state``.
+
+    ``metered``: tell Android devices the connection is metered.
+    """
     sup = supervisor.get()
     net = subnet.pick(subnet.networks_in_use())
     gateway, dhcp_start, dhcp_end = subnet.addresses(net)
@@ -42,7 +45,13 @@ def share_connection(ap: str, tx: Transaction, state: HotspotState) -> None:
         paths.DNSMASQ_CONF,
         dnsmasq.render(
             dnsmasq.DnsmasqConfig(
-                ap, gateway, dhcp_start, dhcp_end, str(paths.DNSMASQ_LEASES), dnsmasq.host_search_domains()
+                ap,
+                gateway,
+                dhcp_start,
+                dhcp_end,
+                str(paths.DNSMASQ_LEASES),
+                dnsmasq.host_search_domains(),
+                metered=metered,
             )
         ),
     )

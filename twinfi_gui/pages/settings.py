@@ -13,6 +13,7 @@ from ..compat import EntryField, Toggle, button_row, esc, switch_row
 from ..helpers import (
     AUTOSTART_INITS,
     BANDS,
+    METERED,
     METHODS,
     SECURITY,
     WIDTHS,
@@ -75,6 +76,10 @@ class SettingsPage:
         self.security = Adw.ComboRow(title="Security")
         self.security.set_model(Gtk.StringList.new(SECURITY.labels))
         self.security.connect("notify::selected", lambda *_: self._describe_security())
+        self.metered = Adw.ComboRow(title="Metered connection")
+        self.metered.set_model(Gtk.StringList.new(METERED.labels))
+        self.metered.connect("notify::selected", lambda *_: self._describe_metered())
+        self._describe_metered()
         self.method = Adw.ComboRow(title="Method")
         self.method.set_model(Gtk.StringList.new(METHODS.labels))
         self.method.connect("notify::selected", self._on_method_selected)
@@ -97,6 +102,7 @@ class SettingsPage:
             self.channel,
             self.speed,
             self.security,
+            self.metered,
             self.method,
             self.iface,
             self.hidden_row,
@@ -193,6 +199,9 @@ class SettingsPage:
         security, method = self._chosen(self.security, SECURITY), self._chosen(self.method, METHODS)
         self.security.set_subtitle(security_note(security, method))
 
+    def _describe_metered(self) -> None:
+        self.metered.set_subtitle(METERED.at(self.metered.get_selected()).about)
+
     def _on_method_selected(self, *_: object) -> None:
         self._describe_method()
         self._describe_security()
@@ -221,6 +230,7 @@ class SettingsPage:
             self._sync_choice("channel", self.channel, self._channels, config.get("channel"))
             self._sync_choice("width", self.speed, WIDTHS, config.get("width"))
             self._sync_choice("security", self.security, SECURITY, config.get("security"))
+            self._sync_choice("metered", self.metered, METERED, config.get("metered"))
             allowed = ", ".join(config.get("allowed_macs") or [])
             self._sync("allowed", self.allowed.get_text(), allowed, self.allowed.set_text)
             self._sync_choice("method", self.method, METHODS, config.get("method"))
@@ -292,6 +302,7 @@ class SettingsPage:
             channel=self._chosen(self.channel, self._channels),
             width=self._chosen(self.speed, WIDTHS),
             security=self._chosen(self.security, SECURITY),
+            metered=self._chosen(self.metered, METERED),
             method=self._chosen(self.method, METHODS),
             interface=self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else "",
             hidden=self.hidden.get_active(),

@@ -96,7 +96,7 @@ class P2pStrategy(Strategy):
         state.same_channel_required = False
         state.p2p_backend = supplicant.kind
         state.p2p_network = network
-        share_connection(ap, tx, state)
+        share_connection(ap, tx, state, metered=ctx.metered)
         if ctx.sta_ssid and ctx.sta_channel != ctx.channel:
             state.notes.append(
                 f"Wi-Fi Direct: the card switches between the hotspot's channel and your WiFi's "

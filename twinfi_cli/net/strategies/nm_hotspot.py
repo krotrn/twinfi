@@ -56,6 +56,7 @@ class _NmStrategy(Strategy):
                     connection_uuid=connection_uuid,
                     hidden=ctx.hidden,
                     width=mode.width,
+                    metered=ctx.metered,
                 )
             )
             basic = mode == radio.BASIC
