@@ -302,7 +302,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         # No systemd here: only the service or `twinfi run` would watch, and both commands say so.
         code, _, err = self.twinfi("config", "--set", "idle_stop=20")
         self.assertEqual(code, 0, err)
-        self.assertIn("won't stop by itself", err)
+        self.assertIn("won't follow idle_stop", err)
         code, _, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
         self.assertIn("idle_stop is 20 min, but nothing watches this hotspot", err)
@@ -320,6 +320,42 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIsNone(self.state())
         with self.assertRaises(hotspot.StopRequested):
             hotspot.start(hotspot.StartOptions(automatic=True))
+
+    def test_data_cap(self) -> None:
+        from twinfi_cli.services import hotspot, watch
+
+        self.assertEqual(self.twinfi("config", "--set", "data_cap=1MB")[0], 0)
+        code, _, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertIn("data_cap is 1 MB, but nothing watches this hotspot", err)
+        watcher, mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+
+        def count(tx_bytes: int) -> None:
+            self.update_world(stations=[{"mac": PHONE, "tx_bytes": tx_bytes, "rx_bytes": 1000}])
+            st = self.running()
+            mem.usage_checked = float("-inf")
+            watcher._count_usage(st, mem)
+
+        count(600_000)
+        count(400_000)  # it reconnected: 601 kB + 401 kB, past the cap
+        st = self.running()
+        self.assertEqual(st.capped, [PHONE])
+        self.assertEqual(st.client_limits[PHONE]["kbps"], 256)
+        self.assertIn(f"flower dst_mac {PHONE} action police rate 256kbit", " | ".join(self.world["tc"]))
+        (phone,) = self.status_json()["clients"]
+        self.assertEqual((phone["used_bytes"], phone["capped"]), (1_002_000, True))
+        self.assertIn("(data cap)", self.twinfi("clients")[1])
+        code, out, _ = self.twinfi("clients", "limit", PHONE, "5000")
+        self.assertEqual(code, 0)
+        self.assertIn("stays at 256 Kbps", out)
+        self.assertEqual(self.running().client_limits[PHONE]["kbps"], 256)
+        # A larger cap lets it go, with the limit it was given.
+        self.assertEqual(self.twinfi("config", "--set", "data_cap=2GB")[0], 0)
+        count(400_000)
+        st = self.running()
+        self.assertEqual((st.capped, st.client_limits[PHONE]["kbps"]), ([], 5000))
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertFalse(paths.USAGE.exists())
 
     def test_clients_when_not_running(self) -> None:
         self.assertIn("not running", self.twinfi("clients")[1])

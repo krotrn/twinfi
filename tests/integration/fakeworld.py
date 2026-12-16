@@ -50,6 +50,7 @@ class Iface(_Iface, total=False):
 class Station(TypedDict, total=False):
     mac: str  # always set
     tx_bytes: int  # sent to the device
+    rx_bytes: int  # received from it
     signal: int  # dBm
 
 
@@ -344,6 +345,8 @@ def _station_dump(station: Station, iface: str) -> str:
     lines = [f"Station {station['mac']} (on {iface})"]
     if "tx_bytes" in station:
         lines.append(f"\ttx bytes:\t{station['tx_bytes']}")
+    if "rx_bytes" in station:
+        lines.append(f"\trx bytes:\t{station['rx_bytes']}")
     if "signal" in station:
         lines.append(f"\tsignal:  \t{station['signal']} [{station['signal'] - 2}] dBm")
     return "\n".join(lines)

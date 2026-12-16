@@ -13,6 +13,13 @@ class UnitsTests(unittest.TestCase):
         self.assertEqual(units.data_size(5 * 10**15), "5000 TB")  # no unit above TB
         self.assertEqual(units.data_size(None), "")
 
+    def test_megabytes_without_a_needless_decimal(self) -> None:
+        cases = {500: "500 MB", 2000: "2 GB", 1500: "1.5 GB", 1_000_000: "1 TB"}
+        for mb, text in cases.items():
+            with self.subTest(mb):
+                self.assertEqual(units.megabytes(mb), text)
+        self.assertEqual(units.megabytes(None), "")
+
     def test_duration_rounds_down(self) -> None:
         cases = {5: "5 s", 60: "1 min", 1502: "25 min", 3600: "1 h", 11100: "3 h 5 min", 90000: "1 d 1 h"}
         for seconds, text in cases.items():

@@ -26,6 +26,7 @@ class Settings(TypedDict):
     security: str  # "auto" (WPA2 + WPA3) or "wpa2"
     metered: str  # "auto" (like the computer's own connection), "yes" or "no"
     idle_stop: Optional[int]  # minutes with no device before the hotspot stops; None: never
+    data_cap: Optional[int]  # MB each device may use before it is slowed; None: no cap
     isolate: bool  # devices on the hotspot can't reach each other
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
@@ -120,6 +121,15 @@ class HotspotJson(TypedDict):
     profile: Optional[str]
     metered: bool  # Android devices are told the connection is metered
     isolated: bool  # devices can't reach each other
+    capped: List[str]  # devices slowed for passing the data_cap
+
+
+class UsageRecord(TypedDict):
+    """A device's data since the hotspot started (the watcher's paths.USAGE, by MAC)."""
+
+    counted: int  # bytes of its earlier connections
+    last: int  # bytes of its latest connection, as last read
+    seconds: Optional[int]  # how long that connection had lasted then; None if the driver doesn't say
 
 
 class ClientJson(TypedDict):
@@ -134,6 +144,10 @@ class ClientJson(TypedDict):
     upload_bytes: Optional[int]
     signal_dbm: Optional[int]  # received signal strength
     connected_seconds: Optional[int]
+    # Since the hotspot started, both ways and across reconnects (counted by the watcher;
+    # this connection's download + upload without one); None where the driver doesn't say.
+    used_bytes: Optional[int]
+    capped: bool  # slowed for passing the data_cap
 
 
 class InterfaceJson(TypedDict):

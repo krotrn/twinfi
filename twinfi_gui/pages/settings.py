@@ -21,6 +21,8 @@ from ..helpers import (
     NetworkForm,
     capability_rows,
     channel_options,
+    data_cap_options,
+    data_cap_value,
     deletable_profiles,
     idle_stop_options,
     idle_stop_value,
@@ -98,12 +100,7 @@ class SettingsPage:
             "Keep devices apart",
             "Devices reach the internet but not each other; needs hostapd or NetworkManager 1.28",
         )
-        self.idle_stop = Adw.ComboRow(title="Stop when unused")
-        self._idle_choices = idle_stop_options(None)
-        self.idle_stop_model = Gtk.StringList.new(self._idle_choices.labels)
-        self.idle_stop.set_model(self.idle_stop_model)
-        self.idle_stop.connect("notify::selected", lambda *_: self._describe_idle_stop())
-        self._describe_idle_stop()
+        self._build_watched_rows()
         # Comma-separated MACs; empty: anyone with the password. Needs hostapd mode.
         self.allowed = EntryField("Only these devices may join (MAC addresses)")
         save_row, self.save_btn = button_row("Save", self._on_save, style="suggested-action")
@@ -121,11 +118,27 @@ class SettingsPage:
             self.hidden_row,
             self.isolate_row,
             self.idle_stop,
+            self.data_cap,
             self.allowed.widget,
         )
         for row in rows + (save_row,):
             net.add(row)
         self.widget.add(net)
+
+    def _build_watched_rows(self) -> None:
+        """The settings the watcher follows: when to stop, and how much each device may use."""
+        self.idle_stop = Adw.ComboRow(title="Stop when unused")
+        self._idle_choices = idle_stop_options(None)
+        self.idle_stop_model = Gtk.StringList.new(self._idle_choices.labels)
+        self.idle_stop.set_model(self.idle_stop_model)
+        self.idle_stop.connect("notify::selected", lambda *_: self._describe_idle_stop())
+        self._describe_idle_stop()
+        self.data_cap = Adw.ComboRow(title="Data cap per device")
+        self._cap_choices = data_cap_options(None)
+        self.data_cap_model = Gtk.StringList.new(self._cap_choices.labels)
+        self.data_cap.set_model(self.data_cap_model)
+        self.data_cap.connect("notify::selected", lambda *_: self._describe_data_cap())
+        self._describe_data_cap()
 
     def _build_profiles(self) -> None:
         """Creating and deleting profiles."""
@@ -224,6 +237,9 @@ class SettingsPage:
         security, method = self._chosen(self.security, SECURITY), self._chosen(self.method, METHODS)
         self.security.set_subtitle(security_note(security, method))
 
+    def _describe_data_cap(self) -> None:
+        self.data_cap.set_subtitle(self._cap_choices.at(self.data_cap.get_selected()).about)
+
     def _describe_idle_stop(self) -> None:
         self.idle_stop.set_subtitle(self._idle_choices.at(self.idle_stop.get_selected()).about)
 
@@ -273,6 +289,7 @@ class SettingsPage:
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
             self._sync("isolate", self.isolate.get_active(), bool(config.get("isolate")), self.isolate.set_active)
             self._sync_idle_stop(config.get("idle_stop"))
+            self._sync_data_cap(config.get("data_cap"))
 
             hotspot = data.get("hotspot")
             deletable = deletable_profiles(config, hotspot.get("profile") if hotspot else None)
@@ -287,6 +304,14 @@ class SettingsPage:
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
         finally:
             self._updating = False
+
+    def _sync_data_cap(self, mb: Optional[int]) -> None:
+        value = data_cap_value(mb)
+        if value not in self._cap_choices.values:
+            self._cap_choices = data_cap_options(mb)
+            self.data_cap_model.splice(0, self.data_cap_model.get_n_items(), self._cap_choices.labels)
+            self._synced.pop("data_cap", None)  # the positions moved: show the saved one
+        self._sync_choice("data_cap", self.data_cap, self._cap_choices, value)
 
     def _sync_idle_stop(self, minutes: Optional[int]) -> None:
         value = idle_stop_value(minutes)
@@ -347,6 +372,7 @@ class SettingsPage:
             isolate=self.isolate.get_active(),
             allowed_macs=allowed,
             idle_stop=self._chosen(self.idle_stop, self._idle_choices),
+            data_cap=self._chosen(self.data_cap, self._cap_choices),
         )
 
         def work() -> Result:

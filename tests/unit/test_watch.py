@@ -7,7 +7,7 @@ import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, NoReturn, Optional
+from typing import List, NoReturn, Optional, Tuple
 
 from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
@@ -17,9 +17,10 @@ from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
 from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
-from twinfi_cli.net import clients, nm
+from twinfi_cli.net import clients, nm, usage
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.services import hotspot, watch
+from twinfi_cli.state import HotspotState
 
 
 class DecideTests(unittest.TestCase):
@@ -99,6 +100,8 @@ class SpeedTrialTests(unittest.TestCase):
             mock.patch.object(hotspot, "stop"),
             mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
             mock.patch.object(watch, "observe", side_effect=[first, watch.Observation(False, False, None)]),
+            mock.patch.object(watch.Watcher, "_metered_change", return_value=None),
+            mock.patch.object(watch.Watcher, "_count_usage"),
         ):
             watch.Watcher(hotspot.StartOptions(), poll=0.001).run()
         options = start.call_args_list[1][0][0]
@@ -118,6 +121,7 @@ class WatcherTests(unittest.TestCase):
         mock.patch("sys.stderr").start()
         # The checks that read the profile and ask NetworkManager have tests of their own.
         mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
         mock.patch.object(watch, "idle_minutes", return_value=None).start()
         self.addCleanup(mock.patch.stopall)
 
@@ -352,6 +356,7 @@ class IdleStopTests(unittest.TestCase):
         mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
         mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
         self.addCleanup(mock.patch.stopall)
 
     def test_expires_after_the_minutes_without_a_device(self) -> None:
@@ -445,6 +450,7 @@ class MeteredTests(unittest.TestCase):
     def setUp(self) -> None:
         mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
         self.addCleanup(mock.patch.stopall)
 
     def test_a_change_counts_when_seen_twice(self) -> None:
@@ -508,3 +514,80 @@ class MeteredTests(unittest.TestCase):
         stop.assert_called_once()
         self.assertEqual(start.call_count, 2)
         self.assertTrue(start.call_args.args[0].automatic)  # a restart: it gives way to `twinfi stop`
+
+
+class DataCapTests(unittest.TestCase):
+    PHONE = "aa:bb:cc:dd:ee:ff"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        self.addCleanup(mock.patch.stopall)
+        self.slow = mock.patch.object(watch, "_slow").start()
+        self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+
+    def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int]) -> None:
+        """One count, with these devices connected (MAC, bytes this connection) and a cap in MB."""
+        radio = {mac: clients.StationStats(download_bytes=used, upload_bytes=0) for mac, used in stations}
+        self.mem.usage_checked = float("-inf")
+        with (
+            mock.patch.object(clients, "stations", return_value=radio),
+            mock.patch.object(watch, "data_cap", return_value=cap),
+        ):
+            self.watcher._count_usage(st, self.mem)
+
+    def test_counts_for_status_without_a_cap(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        self.assertEqual(usage.by_device(state_store.load_usage()), {self.PHONE: 1000})
+        self.slow.assert_not_called()
+
+    def test_slows_a_device_past_the_cap_once(self) -> None:
+        st = make_state()
+        self.count(st, 1, (self.PHONE, 999_999))
+        self.slow.assert_not_called()
+        self.count(st, 1, (self.PHONE, 1_000_000))
+        self.slow.assert_called_once_with({self.PHONE})
+        st.capped = [self.PHONE]
+        self.count(st, 1, (self.PHONE, 2_000_000))
+        self.slow.assert_called_once()  # already slowed
+
+    def test_a_raised_cap_lets_it_go(self) -> None:
+        st = make_state(capped=[self.PHONE])
+        self.count(st, 5, (self.PHONE, 2_000_000))
+        self.slow.assert_called_once_with(set())
+
+    def test_reconnecting_doesnt_reset_the_count(self) -> None:
+        st = make_state()
+        self.count(st, 1, (self.PHONE, 600_000))
+        self.count(st, 1, (self.PHONE, 500_000))  # a new connection counts from 0
+        self.slow.assert_called_once_with({self.PHONE})
+
+    def test_writes_nothing_until_a_device_is_counted(self) -> None:
+        self.count(make_state(), None)
+        self.assertFalse(paths.USAGE.exists())
+
+    def test_a_restart_doesnt_lose_the_count(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        state_store.clear()  # the watcher's restart stopped the hotspot
+        self.count(st, None)
+        self.assertEqual(usage.by_device(state_store.load_usage()), {self.PHONE: 1000})
+
+    def test_carries_on_from_an_earlier_watchers_count(self) -> None:
+        state_store.save_usage({self.PHONE: {"counted": 900_000, "last": 0, "seconds": None}})
+        self.count(make_state(), 1, (self.PHONE, 100_000))
+        self.slow.assert_called_once_with({self.PHONE})
+
+    def test_a_busy_lock_is_tried_again(self) -> None:
+        self.slow.side_effect = TwinfiError("busy")
+        self.count(make_state(), 1, (self.PHONE, 1_000_000))
+        self.slow.side_effect = None
+        self.count(make_state(), 1, (self.PHONE, 1_000_000))
+        self.assertEqual(self.slow.call_count, 2)
+
+    def test_the_cap_comes_from_the_running_profile(self) -> None:
+        config = model.normalize({})
+        model.set_field(config, "data_cap", "2GB")
+        store.save(config)
+        self.assertEqual(watch.data_cap(make_state()), 2000)

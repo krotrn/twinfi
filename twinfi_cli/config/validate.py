@@ -30,6 +30,10 @@ METERED = ("auto", "yes", "no")
 DEVICE_NAME_MAX = 40
 # The longest idle_stop, in minutes: a day.
 IDLE_STOP_MAX = 24 * 60
+# The largest data_cap, in MB: a terabyte.
+DATA_CAP_MAX = 1_000_000
+_DATA_CAP_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(mb|gb|tb)?$")
+_MB_PER = {None: 1, "mb": 1, "gb": 1000, "tb": 1_000_000}
 
 
 def ssid(value: str) -> str:
@@ -187,6 +191,19 @@ def idle_stop(value: str) -> Optional[int]:
     return int(value)
 
 
+def data_cap(value: str) -> Optional[int]:
+    """How much each device may use before it is slowed, in MB ("500MB", "2GB", "1.5 GB"; a bare
+    number is MB); None ("off"): no cap."""
+    value = value.strip().lower()
+    if value in _FALSE:
+        return None
+    match = _DATA_CAP_RE.match(value) if value.isascii() else None
+    mb = round(float(match.group(1)) * _MB_PER[match.group(2)]) if match else 0
+    if not 1 <= mb <= DATA_CAP_MAX:
+        raise UsageError("data_cap must be 'off' or a size per device from 1MB to 1TB, such as 500MB or 2GB.")
+    return mb
+
+
 # A profile setting's value, as the validators return it.
 Value = Union[str, bool, int, List[str], Dict[str, int], None]
 
@@ -203,6 +220,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "hidden": flag,
     "isolate": flag,
     "idle_stop": idle_stop,
+    "data_cap": data_cap,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
     "client_limits": limit_map,

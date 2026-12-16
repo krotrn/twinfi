@@ -33,6 +33,7 @@ RESUME_MARKER = RUN_DIR / "resume-pending"
 STOP_REQUEST = RUN_DIR / "stop-requested"  # `twinfi stop` ran: watchers must not restart the hotspot
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
 IDLE_SINCE = RUN_DIR / "idle-since"  # the watcher: when the hotspot last had no device (idle_stop)
+USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the start (data_cap)
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist
 HOSTAPD_DENY = RUN_DIR / "hostapd.deny"  # devices blocked before a restart

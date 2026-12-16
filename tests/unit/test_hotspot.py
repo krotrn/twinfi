@@ -4,6 +4,7 @@ import unittest.mock as mock
 from datetime import datetime, timezone
 from typing import List, Optional
 
+from tests.support import FakeShell
 from tests.unit.service_helpers import IFACE, FakeStrategy, ServiceTestCase, make_state, running
 from twinfi_cli import state as state_store
 from twinfi_cli.config import model, store
@@ -197,6 +198,46 @@ class LiveChangeTests(ServiceTestCase):
         clear.assert_called_once_with(st, "11:22:33:44:55:66")
         with mock.patch.object(lifecycle, "current", return_value=make_state()):
             self.assertIsNone(hotspot.apply_limits(None))  # nothing to change
+
+    def test_apply_limits_keeps_a_capped_device_slow(self) -> None:
+        st = make_state(capped=["aa:bb:cc:dd:ee:ff"], client_limits={"aa:bb:cc:dd:ee:ff": {"pref": 1, "kbps": 256}})
+        with (
+            mock.patch.object(lifecycle, "current", return_value=st),
+            mock.patch.object(clients, "set_limit") as set_limit,
+            mock.patch.object(clients, "clear_limit") as clear,
+        ):
+            self.assertIsNone(hotspot.apply_limits({"aa:bb:cc:dd:ee:ff": 9000}))  # still 256
+            self.assertIsNone(hotspot.apply_limits(None))
+        set_limit.assert_not_called()
+        clear.assert_not_called()
+
+    def test_apply_data_cap(self) -> None:
+        phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        config = store.load()
+        model.set_field(config, "client_limits", f"{laptop}=800")
+        store.save(config)
+        self.assertEqual(hotspot.apply_data_cap({phone}), ([], []))  # not running
+        FakeShell().install(self)
+        mock.patch.object(lifecycle, "is_alive", return_value=True).start()
+        state_store.save(make_state())
+        self.assertEqual(hotspot.apply_data_cap({phone, laptop}), ([laptop, phone], []))
+        st = state_store.load()
+        assert st is not None
+        self.assertEqual(st.capped, [laptop, phone])
+        self.assertEqual({mac: r["kbps"] for mac, r in st.client_limits.items()}, {phone: 256, laptop: 256})
+        # The cap was raised: they get their own limits back.
+        self.assertEqual(hotspot.apply_data_cap(set()), ([], [laptop, phone]))
+        st = state_store.load()
+        assert st is not None
+        self.assertEqual((st.capped, {mac: r["kbps"] for mac, r in st.client_limits.items()}), ([], {laptop: 800}))
+
+    def test_a_device_that_cant_be_slowed_is_tried_again(self) -> None:
+        FakeShell().on("tc", "filter", "add", rc=2, stderr="unknown filter flower").install(self)
+        mock.patch.object(lifecycle, "is_alive", return_value=True).start()
+        state_store.save(make_state())
+        self.assertEqual(hotspot.apply_data_cap({"aa:bb:cc:dd:ee:ff"}), ([], []))
+        st = state_store.load()
+        self.assertEqual(st.capped if st else None, [])
 
     def test_remember_limit_saves_the_profile(self) -> None:
         self.assertTrue(hotspot.remember_limit("aa:bb:cc:dd:ee:ff", 500))

@@ -115,6 +115,20 @@ class ListTests(unittest.TestCase):
         result = clients.list_clients(st())
         self.assertEqual((result[0].mac, result[0].ip), ("de:ad:be:ef:00:01", "10.0.0.99"))
 
+    def test_data_used_and_the_cap(self) -> None:
+        sh = FakeShell().install(self)
+        sh.on("hostapd_cli", rc=1)
+        dump = f"Station {PHONE} (on wlo1_ap)\n\ttx bytes:\t2000\n\trx bytes:\t500\nStation {LAPTOP}\n"
+        sh.on("iw", "dev", "wlo1_ap", "station", "dump", stdout=dump)
+        state = st()
+        state.capped = [PHONE]
+        phone, laptop = clients.list_clients(state)
+        self.assertEqual((phone.used_bytes, phone.capped, laptop.used_bytes, laptop.capped), (2500, True, None, False))
+        # What the watcher counted since the start, never less than this connection.
+        phone, laptop = clients.list_clients(state, used={PHONE: 9000, LAPTOP: 40})
+        self.assertEqual((phone.used_bytes, laptop.used_bytes), (9000, 40))
+        self.assertEqual(clients.list_clients(state, used={PHONE: 100})[0].used_bytes, 2500)
+
     def test_missing_leases_file(self) -> None:
         paths.DNSMASQ_LEASES.unlink()
         FakeShell().on("iw", "dev", "wlo1_ap", "station", "dump", stdout=f"Station {PHONE}\n").install(self)
@@ -191,6 +205,21 @@ class ActionTests(unittest.TestCase):
         self.assertIn("800kbit", added[0])
         self.assertTrue(clients.clear_limit(state, PHONE))
         self.assertFalse(clients.clear_limit(state, PHONE))
+
+    def test_a_capped_device_runs_no_faster_than_the_cap(self) -> None:
+        FakeShell().install(self)
+        state = st()
+        self.assertEqual(clients.effective_kbps(state, PHONE, None), None)
+        self.assertEqual(clients.effective_kbps(state, PHONE, 5000), 5000)
+        state.capped = [PHONE]
+        self.assertEqual(clients.effective_kbps(state, PHONE, None), clients.CAPPED_KBPS)
+        self.assertEqual(clients.effective_kbps(state, PHONE, 5000), clients.CAPPED_KBPS)
+        self.assertEqual(clients.effective_kbps(state, PHONE, 100), 100)  # a lower limit of its own stays
+        self.assertEqual(clients.apply_kbps(state, PHONE, 5000), clients.CAPPED_KBPS)
+        self.assertEqual(clients.saved_kbps(state.client_limits, PHONE), clients.CAPPED_KBPS)
+        state.capped = []
+        self.assertIsNone(clients.apply_kbps(state, PHONE, None))
+        self.assertNotIn(PHONE, state.client_limits)
 
     def test_stop_removes_the_limits(self) -> None:
         sh = FakeShell().install(self)

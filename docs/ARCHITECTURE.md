@@ -188,6 +188,19 @@ suspend brings it back, and exits. While it counts, it keeps the wall-clock
 start of the idle time in `/run/twinfi/idle-since`, which `status` turns into
 `idle_stop_at`; a stop removes it with the state.
 
+Every `watch.USAGE_CHECK_SECONDS` it also counts the data each device used
+(`net/usage.py`, pure). The radio's counters start again at 0 when a device
+reconnects, so `tally()` adds each finished connection to the device's record
+(a counter that went back, or a shorter connection time, is a new
+connection). The records go to `/run/twinfi/usage.json` for `status`, and stay
+in the watcher's memory across its own restarts of the hotspot, so a restart
+doesn't reset anyone's cap. With `data_cap` set, the devices `over_cap()`
+returns are slowed through `live.apply_data_cap()`, under the command lock:
+it lists them in the state's `capped` and gives them a `clients.CAPPED_KBPS`
+limit. `clients.effective_kbps()` is the one rule for a device's speed, so
+`clients limit`, a profile's new `client_limits` and the cap agree: a capped
+device runs no faster than the cap's speed until the cap is raised or off.
+
 When the watcher is stopped (SIGTERM) it stops the hotspot, unless
 `/run/twinfi/keep-hotspot` exists. `twinfi disable` writes that marker while it
 stops the service (`cmd/service.py: keeping_hotspot()`), so turning off *Start

@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
-from .schema import FirewallRecord, HotspotJson, Join, LimitRecord, ResumeOptions, problems
+from .schema import FirewallRecord, HotspotJson, Join, LimitRecord, ResumeOptions, UsageRecord, conforms, problems
 
 
 @dataclass
@@ -59,6 +59,8 @@ class HotspotState:
     metered: bool = False
     # Devices can't reach each other (the profile's isolate setting).
     isolated: bool = False
+    # Devices slowed for passing the profile's data_cap (see services.live.apply_data_cap).
+    capped: List[str] = field(default_factory=list)
 
     def to_dict(self) -> HotspotJson:
         """A copy as a document; tests/unit/test_schema.py checks every field is here."""
@@ -90,6 +92,7 @@ class HotspotState:
             "profile": self.profile,
             "metered": self.metered,
             "isolated": self.isolated,
+            "capped": self.capped,
         }
         return copy.deepcopy(document)
 
@@ -129,6 +132,7 @@ def clear() -> None:
     fsutil.remove(paths.STATE_PATH)
     fsutil.remove(paths.JOIN_PATH)
     fsutil.remove(paths.IDLE_SINCE)
+    fsutil.remove(paths.USAGE)
 
 
 def save_idle_since(when: datetime) -> None:
@@ -143,6 +147,24 @@ def load_idle_since() -> Optional[datetime]:
     except (OSError, ValueError):
         return None
     return when if when.tzinfo is not None else None
+
+
+def save_usage(usage: Dict[str, UsageRecord]) -> None:
+    """What each device used since the start (the watcher, for data_cap and `twinfi status`)."""
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.USAGE, json.dumps(usage, indent=2, sort_keys=True) + "\n", mode=0o644)
+
+
+def load_usage() -> Dict[str, UsageRecord]:
+    """The watcher's records by MAC; {} without a watcher, or if they're unreadable."""
+    try:
+        data: object = json.loads(paths.USAGE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    records: Dict[str, object] = {str(k): v for k, v in data.items()}
+    return {mac: record for mac, record in records.items() if conforms(record, UsageRecord)}
 
 
 def save_join(ssid: str, password: str, hidden: bool) -> None:

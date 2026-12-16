@@ -37,6 +37,7 @@ def _client_row(c: ClientJson) -> str:
         f"{(c['name'] or c['hostname'] or '-')[:20]:<20} {c['mac']:<18} {c['ip'] or '-':<16} "
         f"{units.data_size(c['download_bytes']) or '-':>9} {units.data_size(c['upload_bytes']) or '-':>9} "
         f"{units.signal_quality(c['signal_dbm']) or '-':<7} {units.duration(c['connected_seconds']) or '-':<10} {limit}"
+        + (" (data cap)" if c["capped"] else "")
     )
 
 
@@ -132,19 +133,28 @@ def _unblock(st: HotspotState, mac: str, args: Args) -> None:
 
 def _limit(st: HotspotState, mac: str, args: Args) -> None:
     kbps = _kbps(args.kbps)
-    clients.set_limit(st, mac, kbps)
+    speed = clients.apply_kbps(st, mac, kbps)
     state_store.save(st)
     hotspot.remember_limit(mac, kbps, st.profile)
     output.ok(f"Limited {mac} to {kbps} Kbps")
+    _say_capped(mac, speed if speed != kbps else None)
 
 
 def _unlimit(st: HotspotState, mac: str, args: Args) -> None:
-    cleared = clients.clear_limit(st, mac)
+    had = mac in st.client_limits
+    speed = clients.apply_kbps(st, mac, None)
     state_store.save(st)
-    if hotspot.remember_limit(mac, None, st.profile) or cleared:
+    if hotspot.remember_limit(mac, None, st.profile) or had:
         output.ok(f"Removed the limit for {mac}")
     else:
         output.info(f"{mac} had no limit.")
+    _say_capped(mac, speed)
+
+
+def _say_capped(mac: str, speed: Optional[int]) -> None:
+    """``speed``: what ``mac`` runs at instead of its own limit, because of the data_cap."""
+    if speed is not None:
+        output.info(f"{mac} used its data_cap, so it stays at {speed} Kbps until the hotspot stops.")
 
 
 _CHANGES: Dict[str, Callable[[HotspotState, str, Args], None]] = {
