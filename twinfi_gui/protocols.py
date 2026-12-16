@@ -20,19 +20,24 @@ class Tray(Protocol):
     """The app's tray icon (``app.AppTray``)."""
 
     @property
-    def available(self) -> bool: ...
+    def available(self) -> bool:
+        """Whether a tray is showing the icon."""
 
-    def update(self, data: Optional[Status], busy: bool) -> None: ...
+    def update(self, data: Optional[Status], busy: bool) -> None:
+        """Show the hotspot's state (``data`` None: unknown) and whether an action runs."""
 
-    def set_hide_when_off(self, hide: bool) -> None: ...
+    def set_hide_when_off(self, hide: bool) -> None:
+        """Let the panel hide the icon while the hotspot is off."""
 
 
 class TrayOwner(Protocol):
     """What the tray asks of the app (``app.TwinfiApp``)."""
 
-    def on_tray_change(self, available: bool) -> None: ...
+    def on_tray_change(self, available: bool) -> None:
+        """A tray started (``available``) or stopped showing the icon."""
 
-    def quit(self) -> None: ...
+    def quit(self) -> None:
+        """Quit the app."""
 
 
 class Window(Protocol):
@@ -43,16 +48,20 @@ class Window(Protocol):
     busy: bool
     tray: Optional[Tray]
 
-    def run_async(
-        self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]
-    ) -> None: ...
+    def run_async(self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]) -> None:
+        """Run ``work`` in a thread, then ``done`` with its result (or ``on_error``'s) on the main loop."""
 
-    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None: ...
+    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:
+        """Run a pkexec ``work`` while busy; report its outcome and refresh."""
 
-    def refresh(self) -> None: ...
+    def refresh(self) -> None:
+        """Read the status again now."""
 
-    def toast(self, message: str) -> None: ...
+    def toast(self, message: str) -> None:
+        """Show a short message (a notification while the window is hidden)."""
 
-    def show_page(self, name: str) -> None: ...
+    def show_page(self, name: str) -> None:
+        """Switch to the tab called ``name``."""
 
-    def share(self) -> None: ...
+    def share(self) -> None:
+        """Open the Share dialog."""
