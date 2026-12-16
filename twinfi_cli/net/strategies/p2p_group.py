@@ -114,6 +114,5 @@ class P2pStrategy(Strategy):
         if supplicant is not None and state.p2p_network is not None:
             supplicant.forget(state.p2p_network, state.ssid)
 
-    @staticmethod
-    def daemons_running(state: HotspotState) -> bool:
+    def daemons_running(self, state: HotspotState) -> bool:
         return supervisor.get(state.supervisor).running(dnsmasq_daemon())

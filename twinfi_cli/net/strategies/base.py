@@ -95,6 +95,14 @@ class Strategy(ABC):
     def stop(self, state: HotspotState) -> None:
         """Best-effort teardown; must tolerate partially-gone resources."""
 
+    def daemons_running(self, state: HotspotState) -> bool:
+        """Whether the programs twinfi started for ``state`` still run.
+
+        True unless a strategy starts programs of its own: NetworkManager's
+        hotspots are NetworkManager's to keep up.
+        """
+        return True
+
     def _base_state(self, ctx: StartContext, ap_iface: str, mode: RadioMode, wifi6: bool = False) -> HotspotState:
         number, width = iface.current_channel(ap_iface)
         speed = ([f"{width} MHz wide channel"] if width else []) + (["Wi-Fi 6"] if wifi6 else [])
