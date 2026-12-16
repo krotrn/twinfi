@@ -155,7 +155,7 @@ class Watcher:
             for hint in exc.hints:
                 output.hint(hint)
             return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             # The start rolled back; a crash here would leave the hotspot down for good.
             _report_unexpected("starting the hotspot", exc)
             return False
@@ -209,7 +209,7 @@ class Watcher:
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
             output.warn(f"Could not stop the hotspot: {exc.message}")
             return True
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("stopping the hotspot", exc)
             return True
         return self._start_with_retry()
