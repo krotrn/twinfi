@@ -198,7 +198,7 @@ Settings:
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
-| `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot |
+| `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot, and `twinfi status` and the app say when it will stop |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |

@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 
 from twinfi_cli import units
 
@@ -19,6 +20,12 @@ class UnitsTests(unittest.TestCase):
                 self.assertEqual(units.duration(seconds), text)
         self.assertEqual(units.duration(2 * 86400), "2 d")
         self.assertEqual(units.duration(None), "")
+
+    def test_clock_is_local_time(self) -> None:
+        when = "2026-01-02T10:30:00+00:00"
+        self.assertEqual(units.clock(when), datetime.fromisoformat(when).astimezone().strftime("%H:%M"))
+        for nothing in (None, "", "later"):
+            self.assertEqual(units.clock(nothing), "")
 
     def test_signal_quality(self) -> None:
         self.assertEqual(units.signal_quality(-40), "good")

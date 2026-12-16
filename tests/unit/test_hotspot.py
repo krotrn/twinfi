@@ -1,6 +1,7 @@
 """Starting and stopping the hotspot, and changing a running one (twinfi_cli.services)."""
 
 import unittest.mock as mock
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from tests.unit.service_helpers import IFACE, FakeStrategy, ServiceTestCase, make_state, running
@@ -13,7 +14,7 @@ from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import clients
 from twinfi_cli.net.strategies import StartContext
 from twinfi_cli.net.transaction import Transaction
-from twinfi_cli.services import hotspot, lifecycle
+from twinfi_cli.services import hotspot, lifecycle, overview
 from twinfi_cli.state import HotspotState
 
 
@@ -273,3 +274,16 @@ class StopStatusTests(ServiceTestCase):
             self.assertTrue(data["stale"])
             with self.assertRaises(TwinfiError):
                 hotspot.with_running_state("x")
+
+    def test_idle_stop_time(self) -> None:
+        st = make_state(profile="default")
+        config = store.load()
+        self.assertIsNone(overview.idle_stop_at(st, config))  # idle_stop off
+        model.set_field(config, "idle_stop", "30")
+        self.assertIsNone(overview.idle_stop_at(st, config))  # no idle time recorded: a device is there
+        state_store.save_idle_since(datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(overview.idle_stop_at(st, config), "2026-01-02T10:30:00+00:00")
+        state_store.clear()  # a stop
+        self.assertIsNone(state_store.load_idle_since())
+        paths.IDLE_SINCE.write_text("2026-01-02T10:00:00\n")  # no time zone: not one the watcher wrote
+        self.assertIsNone(state_store.load_idle_since())

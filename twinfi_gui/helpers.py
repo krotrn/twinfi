@@ -246,6 +246,13 @@ def format_rate(kbps: Optional[int]) -> str:
     return f"{kbps / 1000:g} Mbit/s" if kbps >= 1000 else f"{kbps} kbit/s"
 
 
+def devices_summary(clients: Sequence[ClientJson], idle_stop_at: Optional[str]) -> str:
+    """The Hotspot tab's "Connected devices": how many, and when idle_stop ends a hotspot with none."""
+    count = len(clients)
+    stops = units.clock(idle_stop_at)
+    return f"{count} · stops at {stops} unless a device connects" if stops else str(count)
+
+
 def client_title(client: ClientJson) -> str:
     return client.get("hostname") or "Unknown device"
 

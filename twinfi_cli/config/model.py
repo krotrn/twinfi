@@ -230,6 +230,11 @@ def _resync(config: Config) -> Config:
     return config
 
 
+def profile_or_active(config: Config, name: Optional[str]) -> Settings:
+    """The settings of profile ``name``; the active profile's if there is no such profile."""
+    return config["profiles"].get(name or "") or config
+
+
 def use_profile(config: Config, name: str) -> None:
     if name not in config["profiles"]:
         raise UsageError(f"Profile not found: {name}", hints=["List profiles with: twinfi profile list"])

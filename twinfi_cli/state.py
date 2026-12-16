@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass, field, fields
+from datetime import datetime
 from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
@@ -121,6 +122,21 @@ def save(state: HotspotState) -> None:
 def clear() -> None:
     fsutil.remove(paths.STATE_PATH)
     fsutil.remove(paths.JOIN_PATH)
+    fsutil.remove(paths.IDLE_SINCE)
+
+
+def save_idle_since(when: datetime) -> None:
+    """Since when the running hotspot has had no device (the watcher, for idle_stop)."""
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.IDLE_SINCE, when.isoformat() + "\n", mode=0o644)
+
+
+def load_idle_since() -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(paths.IDLE_SINCE.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return when if when.tzinfo is not None else None
 
 
 def save_join(ssid: str, password: str, hidden: bool) -> None:

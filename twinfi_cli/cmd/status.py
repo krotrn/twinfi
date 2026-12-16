@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Optional, Sequence
 
+from .. import units
 from ..config import validate
 from ..core import output
 from ..core.errors import UsageError
@@ -62,6 +63,9 @@ def _show_hotspot(data: Status) -> None:
     if hs.get("subnet"):
         output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
     output.detail(f"Clients connected: {len(data['clients'])}")
+    stops = units.clock(data["idle_stop_at"])
+    if stops:
+        output.detail(f"Stops at {stops} unless a device connects (idle_stop)")
     if hs.get("notes"):
         output.blank()
         output.info("Why it runs this way:")

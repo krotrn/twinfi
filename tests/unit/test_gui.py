@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tuple
 
 from tests import documents
+from twinfi_cli import units
 from twinfi_cli.config import validate
 from twinfi_gui import backend, helpers
 
@@ -231,6 +232,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(joins.joined(documents.status(), 5), [])  # hotspot off
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot()), 10), [])  # started
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot(), clients=[phone]), 15), [phone])
+
+    def test_devices_summary(self) -> None:
+        phone = documents.client("aa:00:00:00:00:01")
+        self.assertEqual(helpers.devices_summary([phone], None), "1")
+        stops = "2026-01-02T10:30:00+00:00"
+        summary = helpers.devices_summary([], stops)
+        self.assertTrue(summary.startswith("0 · stops at "), summary)
+        self.assertIn(units.clock(stops), summary)
 
     def test_joined_message(self) -> None:
         phone, other = documents.client("aa:00:00:00:00:01", hostname="Pixel"), documents.client("aa:00:00:00:00:02")

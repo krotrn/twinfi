@@ -117,10 +117,12 @@ def smoke_status(
     clients: Sequence[ClientJson] = (),
     config: Optional[StatusConfig] = None,
     stale: bool = False,
+    idle_stop_at: Optional[str] = None,
 ) -> Status:
     return documents.status(
         hotspot=hotspot,
         clients=clients,
+        idle_stop_at=idle_stop_at,
         interfaces=[documents.interface("wlo1", "Home")],
         autostart=documents.autostart("systemd", enabled=False, running=False),
         config=config or smoke_config(),
@@ -151,7 +153,8 @@ DETECT_SINGLE = documents.detect(
 
 SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
     "on": (smoke_status(smoke_hotspot(), CLIENTS), DETECT_OK),
-    "on-empty": (smoke_status(smoke_hotspot(blocked=())), DETECT_OK),
+    # idle_stop is on and nobody is connected: the Hotspot tab says when it stops.
+    "on-empty": (smoke_status(smoke_hotspot(blocked=()), idle_stop_at="2026-01-02T10:30:00+00:00"), DETECT_OK),
     "off": (smoke_status(None), DETECT_OK),
     # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
     "off-blocked": (smoke_status(None, config=smoke_config(blocked_macs=["de:ad:be:ef:00:01"])), DETECT_OK),
@@ -666,6 +669,8 @@ def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: P
         check_saved_devices(win, backend, status)
     if status and status["hotspot"]:
         check_running(win, backend, status, out / f"{name}-share.png")
+        devices = win.hotspot_page.clients_row.get_subtitle() or ""
+        assert ("stops at" in devices) == bool(status["idle_stop_at"]), devices
     print("  toggle", flush=True)
     win.hotspot_page.toggle.emit("clicked")
     pump(0.5)

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from .. import state as state_store
-from ..config import store
+from ..config import model, store
 from ..core import fsutil, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
@@ -61,6 +61,7 @@ class Memory:
     sta_lost_since: Optional[float] = None
     idle_since: Optional[float] = None  # when the hotspot was last seen with no device, if it has none
     idle_checked: float = float("-inf")  # when idle_stop last looked
+    idle_recorded: bool = False  # idle_since is in paths.IDLE_SINCE, for `twinfi status`
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -114,9 +115,7 @@ def idle_expired(minutes: Optional[int], anyone: bool, now: float, mem: Memory) 
 
 def idle_minutes(st: HotspotState) -> Optional[int]:
     """The idle_stop setting of the profile ``st`` runs, read now: a change applies without a restart."""
-    config = store.load()
-    profile = config["profiles"].get(st.profile or "")
-    return (profile or config)["idle_stop"]
+    return model.profile_or_active(store.load(), st.profile)["idle_stop"]
 
 
 def observe(st: Optional[HotspotState]) -> Observation:
@@ -130,6 +129,16 @@ def _report_unexpected(doing: str, exc: Exception) -> None:
     """Log an error that isn't twinfi's own, with its traceback (it goes to the journal)."""
     output.err(f"Unexpected error while {doing}: {exc}")
     traceback.print_exc()
+
+
+def _record_idle(mem: Memory) -> None:
+    """Keep paths.IDLE_SINCE in step with ``mem``, so `twinfi status` can say when the hotspot stops."""
+    if mem.idle_since is None:
+        fsutil.remove(paths.IDLE_SINCE)  # also one an earlier watcher left
+        mem.idle_recorded = False
+    elif not mem.idle_recorded:
+        state_store.save_idle_since(datetime.now(timezone.utc))
+        mem.idle_recorded = True
 
 
 class Watcher:
@@ -249,6 +258,7 @@ class Watcher:
         try:
             minutes = idle_minutes(st)
             expired = idle_expired(minutes, bool(minutes) and clients.anyone_connected(st), now, mem)
+            _record_idle(mem)
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("checking for connected devices", exc)
             return None

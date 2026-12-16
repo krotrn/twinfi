@@ -1,10 +1,11 @@
-"""How twinfi words quantities: data sizes, durations and signal strength.
+"""How twinfi words quantities: data sizes, durations, signal strength and times.
 
 Pure functions, used by the CLI and the app alike so both say the same thing.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 _SIZES = ("B", "kB", "MB", "GB", "TB")
@@ -50,3 +51,12 @@ def signal_quality(dbm: Optional[int]) -> str:
     if dbm >= GOOD_SIGNAL_DBM:
         return "good"
     return "fair" if dbm >= FAIR_SIGNAL_DBM else "weak"
+
+
+def clock(iso: Optional[str]) -> str:
+    """An ISO 8601 time as this computer's hours and minutes ("14:32"); "" if it isn't one."""
+    try:
+        when = datetime.fromisoformat(iso) if iso else None
+    except ValueError:
+        return ""
+    return when.astimezone().strftime("%H:%M") if when else ""

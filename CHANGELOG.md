@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows
   device has been connected for that long, as `twinfi stop` would, so it
   doesn't restart after suspend. `sudo twinfi config --set idle_stop=30`;
   in the app, *Stop when unused* in *Settings*. A change applies to a
-  running hotspot. Without systemd only the service and `twinfi run` watch
+  running hotspot. `twinfi status` (`idle_stop_at` in `--json`) and the
+  app's *Hotspot* tab say when it will stop. Without systemd only the service and `twinfi run` watch
   the hotspot; `config` and `start` say when nothing will stop it.
 - Phones save data on a metered connection. The new `metered` setting
   (`auto`, `yes` or `no`) tells Android devices the hotspot is metered, so
