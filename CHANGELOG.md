@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The hotspot can stop itself when nobody uses it. With the new `idle_stop`
+  setting (minutes, off by default), the watcher stops the hotspot once no
+  device has been connected for that long, as `twinfi stop` would, so it
+  doesn't restart after suspend. `sudo twinfi config --set idle_stop=30`;
+  in the app, *Stop when unused* in *Settings*. A change applies to a
+  running hotspot.
 - Phones save data on a metered connection. The new `metered` setting
   (`auto`, `yes` or `no`) tells Android devices the hotspot is metered, so
   they hold back updates, backups and large downloads. `auto`, the default,

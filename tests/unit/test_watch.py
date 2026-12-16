@@ -9,13 +9,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NoReturn, Optional
 
+from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
 from twinfi_cli import state as state_store
-from twinfi_cli.config import model
+from twinfi_cli.config import model, store
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
 from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
+from twinfi_cli.net import clients
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.services import hotspot, watch
 
@@ -340,3 +342,74 @@ class WatcherTests(unittest.TestCase):
         self.assertTrue(obs.alive)
         self.assertEqual(obs.sta_channel, Channel(11, "bg"))
         self.assertIsInstance(threading.Event(), type(watch.Watcher(hotspot.StartOptions()).stop_event))
+
+
+class IdleStopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_expires_after_the_minutes_without_a_device(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.idle_expired(10, False, 100, mem))
+        self.assertFalse(watch.idle_expired(10, False, 100 + 599, mem))
+        self.assertTrue(watch.idle_expired(10, False, 100 + 600, mem))
+
+    def test_a_device_resets_the_time(self) -> None:
+        mem = watch.Memory()
+        watch.idle_expired(10, False, 0, mem)
+        self.assertFalse(watch.idle_expired(10, True, 500, mem))
+        self.assertIsNone(mem.idle_since)
+        self.assertFalse(watch.idle_expired(10, False, 700, mem))  # counts again from here
+        self.assertTrue(watch.idle_expired(10, False, 1300, mem))
+
+    def test_off_never_expires(self) -> None:
+        mem = watch.Memory()
+        for now in (0, 10**6):
+            self.assertFalse(watch.idle_expired(None, False, now, mem))
+        self.assertIsNone(mem.idle_since)
+
+    def test_minutes_come_from_the_running_profile(self) -> None:
+        isolate_paths(self)
+        config = model.normalize({})
+        model.create_profile(config, "cafe")
+        model.use_profile(config, "cafe")
+        model.set_field(config, "idle_stop", "15")
+        store.save(config)
+        self.assertEqual(watch.idle_minutes(make_state(profile="cafe")), 15)
+        self.assertIsNone(watch.idle_minutes(make_state(profile="default")))
+        self.assertEqual(watch.idle_minutes(make_state(profile="gone")), 15)  # the active one's
+
+    def run_idle(self, stop: mock.Mock, anyone: bool = False) -> mock.Mock:
+        """Run a watcher whose hotspot stays up and whose idle time is over; the request_stop mock."""
+        states = iter([make_state()] * 3 + [None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())),
+            mock.patch.object(hotspot, "stop", stop),
+            mock.patch.object(hotspot, "request_stop") as request_stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=lambda st: watch.Observation(st is not None, True, None)),
+            mock.patch.object(watch, "idle_minutes", return_value=5),
+            mock.patch.object(watch, "IDLE_CHECK_SECONDS", 0.0),
+            mock.patch.object(clients, "anyone_connected", return_value=anyone),
+            mock.patch.object(watch, "idle_expired", side_effect=lambda _m, anyone, _n, _mem: not anyone),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        return request_stop
+
+    def test_stops_the_hotspot_for_good(self) -> None:
+        stop = mock.Mock()
+        request_stop = self.run_idle(stop)
+        request_stop.assert_called_once()  # like `twinfi stop`: nothing restarts it
+        stop.assert_called_once()
+
+    def test_a_connected_device_keeps_it_up(self) -> None:
+        stop = mock.Mock()
+        self.run_idle(stop, anyone=True)
+        stop.assert_not_called()
+
+    def test_a_failed_stop_is_tried_again(self) -> None:
+        stop = mock.Mock(side_effect=[TwinfiError("busy"), None])
+        self.run_idle(stop)
+        self.assertEqual(stop.call_count, 2)

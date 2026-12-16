@@ -26,6 +26,8 @@ SECURITY = ("auto", "wpa2")
 # Whether Android devices are told the connection is metered, so they save data.
 # "auto": when the computer's own connection is metered, as NetworkManager judges it.
 METERED = ("auto", "yes", "no")
+# The longest idle_stop, in minutes: a day.
+IDLE_STOP_MAX = 24 * 60
 
 
 def ssid(value: str) -> str:
@@ -163,8 +165,18 @@ def metered(value: str) -> str:
     return value
 
 
+def idle_stop(value: str) -> Optional[int]:
+    """Minutes with no device connected before the hotspot stops itself; None ("off"): never."""
+    value = value.strip().lower()
+    if value in _FALSE:
+        return None
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= IDLE_STOP_MAX:
+        raise UsageError(f"idle_stop must be 'off' or a number of minutes from 1 to {IDLE_STOP_MAX}.")
+    return int(value)
+
+
 # A profile setting's value, as the validators return it.
-Value = Union[str, bool, List[str], Dict[str, int], None]
+Value = Union[str, bool, int, List[str], Dict[str, int], None]
 
 VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "ssid": ssid,
@@ -177,6 +189,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "metered": metered,
     "interface": interface,
     "hidden": flag,
+    "idle_stop": idle_stop,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
     "client_limits": limit_map,

@@ -22,6 +22,8 @@ from ..helpers import (
     capability_rows,
     channel_options,
     deletable_profiles,
+    idle_stop_options,
+    idle_stop_value,
     load_gui_prefs,
     login_entry_path,
     parse_macs,
@@ -91,6 +93,12 @@ class SettingsPage:
         self.hidden_row, self.hidden = switch_row(
             "Hide network name", "Devices must type the name to join; the QR code still works"
         )
+        self.idle_stop = Adw.ComboRow(title="Stop when unused")
+        self._idle_choices = idle_stop_options(None)
+        self.idle_stop_model = Gtk.StringList.new(self._idle_choices.labels)
+        self.idle_stop.set_model(self.idle_stop_model)
+        self.idle_stop.connect("notify::selected", lambda *_: self._describe_idle_stop())
+        self._describe_idle_stop()
         # Comma-separated MACs; empty: anyone with the password. Needs hostapd mode.
         self.allowed = EntryField("Only these devices may join (MAC addresses)")
         save_row, self.save_btn = button_row("Save", self._on_save, style="suggested-action")
@@ -106,6 +114,7 @@ class SettingsPage:
             self.method,
             self.iface,
             self.hidden_row,
+            self.idle_stop,
             self.allowed.widget,
         )
         for row in rows + (save_row,):
@@ -199,6 +208,9 @@ class SettingsPage:
         security, method = self._chosen(self.security, SECURITY), self._chosen(self.method, METHODS)
         self.security.set_subtitle(security_note(security, method))
 
+    def _describe_idle_stop(self) -> None:
+        self.idle_stop.set_subtitle(self._idle_choices.at(self.idle_stop.get_selected()).about)
+
     def _describe_metered(self) -> None:
         self.metered.set_subtitle(METERED.at(self.metered.get_selected()).about)
 
@@ -243,6 +255,7 @@ class SettingsPage:
             iface_index = names.index(wanted) + 1 if wanted in names else 0
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
+            self._sync_idle_stop(config.get("idle_stop"))
 
             hotspot = data.get("hotspot")
             deletable = deletable_profiles(config, hotspot.get("profile") if hotspot else None)
@@ -257,6 +270,14 @@ class SettingsPage:
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
         finally:
             self._updating = False
+
+    def _sync_idle_stop(self, minutes: Optional[int]) -> None:
+        value = idle_stop_value(minutes)
+        if self._idle_choices.get(value) is None:  # a time set with the CLI: offer it
+            self._idle_choices = idle_stop_options(minutes)
+            self.idle_stop_model.splice(0, self.idle_stop_model.get_n_items(), self._idle_choices.labels)
+            self._synced.pop("idle_stop", None)  # the positions moved: show the saved one
+        self._sync_choice("idle_stop", self.idle_stop, self._idle_choices, value)
 
     def update_hardware(self, detect: Optional[Detect]) -> None:
         for row in self._hw_rows:
@@ -307,6 +328,7 @@ class SettingsPage:
             interface=self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else "",
             hidden=self.hidden.get_active(),
             allowed_macs=allowed,
+            idle_stop=self._chosen(self.idle_stop, self._idle_choices),
         )
 
         def work() -> Result:

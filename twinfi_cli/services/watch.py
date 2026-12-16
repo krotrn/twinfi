@@ -10,7 +10,9 @@ Every few seconds the watcher checks that:
   the AP may be what blocks NetworkManager from reconnecting elsewhere.
 
 * the WiFi connection survives the first minutes of a hotspot with faster
-  radio settings, on every radio.
+  radio settings, on every radio;
+* with the profile's ``idle_stop`` set, a device has been connected within
+  that many minutes. If not, it stops the hotspot as ``twinfi stop`` would.
 
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
@@ -31,10 +33,11 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from .. import state as state_store
+from ..config import store
 from ..core import fsutil, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
-from ..net import channels
+from ..net import channels, clients
 from ..state import HotspotState
 from . import hotspot
 
@@ -42,6 +45,7 @@ POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
 TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the speed settings
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
+IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 
 
 @dataclass
@@ -55,6 +59,8 @@ class Observation:
 @dataclass
 class Memory:
     sta_lost_since: Optional[float] = None
+    idle_since: Optional[float] = None  # when the hotspot was last seen with no device, if it has none
+    idle_checked: float = float("-inf")  # when idle_stop last looked
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -94,6 +100,23 @@ def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory
             mem.sta_lost_since = None
             return "the WiFi connection was lost"
     return None
+
+
+def idle_expired(minutes: Optional[int], anyone: bool, now: float, mem: Memory) -> bool:
+    """Has the hotspot had no device for ``minutes``? ``anyone``: whether a device is connected now."""
+    if not minutes or anyone:
+        mem.idle_since = None
+        return False
+    if mem.idle_since is None:
+        mem.idle_since = now
+    return now - mem.idle_since >= minutes * 60
+
+
+def idle_minutes(st: HotspotState) -> Optional[int]:
+    """The idle_stop setting of the profile ``st`` runs, read now: a change applies without a restart."""
+    config = store.load()
+    profile = config["profiles"].get(st.profile or "")
+    return (profile or config)["idle_stop"]
 
 
 def observe(st: Optional[HotspotState]) -> Observation:
@@ -190,6 +213,9 @@ class Watcher:
                 return 0
             if action and not self._restart(action, st, obs):
                 break
+            idle = self._idle(st, mem) if not action and st is not None else None
+            if idle and self._stop_idle(idle):
+                return 0
         self._finish()
         return 0
 
@@ -213,6 +239,31 @@ class Watcher:
             _report_unexpected("stopping the hotspot", exc)
             return True
         return self._start_with_retry()
+
+    def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
+        """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""
+        now = time.monotonic()
+        if now - mem.idle_checked < IDLE_CHECK_SECONDS:
+            return None
+        mem.idle_checked = now
+        try:
+            minutes = idle_minutes(st)
+            expired = idle_expired(minutes, bool(minutes) and clients.anyone_connected(st), now, mem)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("checking for connected devices", exc)
+            return None
+        return minutes if expired else None
+
+    def _stop_idle(self, minutes: int) -> bool:
+        """Stop the hotspot as `twinfi stop` would, so nothing restarts it; False if it couldn't."""
+        output.info(f"No device has been connected for {minutes} min (idle_stop); stopping the hotspot.")
+        hotspot.request_stop()
+        try:
+            hotspot.stop()
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not stop the hotspot: {exc.message}")
+            return False
+        return True
 
     def _finish(self) -> None:
         if paths.KEEP_MARKER.exists():
