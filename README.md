@@ -221,7 +221,8 @@ Configuration lives in `/etc/twinfi/` and passwords in the root-only
 
 ```bash
 twinfi clients                               # connected devices: IP, name, data used, signal, time
-sudo twinfi clients disconnect phone         # by hostname, IP or MAC
+sudo twinfi clients name aa:bb:cc:dd:ee:ff "Mia's phone"   # name a device
+sudo twinfi clients disconnect phone         # by your name for it, hostname, IP or MAC
 sudo twinfi clients disconnect phone --block # and keep it out, also after a restart
 sudo twinfi clients unblock aa:bb:cc:dd:ee:ff
 sudo twinfi clients limit 192.168.42.17 8000 # Kbps, upload and download
@@ -231,6 +232,13 @@ sudo twinfi clients unlimit 192.168.42.17
 For each device, `twinfi clients` and the app's *Devices* tab show what it
 downloaded and uploaded during this connection, its signal strength and how
 long it has been connected, as the WiFi driver reports them.
+
+Devices often call themselves things like `android-3f2a…`. Give one a name
+with `twinfi clients name` (or *Name* in its menu in the app): it shows in
+every list and notification and works wherever twinfi asks for a device, in
+every profile. A device that isn't connected is named by its MAC address;
+`twinfi clients name MAC` with no name forgets the name, and `twinfi clients
+name` alone lists the names.
 
 Listing, disconnecting and speed limits work in every mode. Blocking and the
 allowlist below need hostapd mode.

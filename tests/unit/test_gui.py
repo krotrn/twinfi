@@ -46,6 +46,10 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helpers.format_rate(None), "")
         client = documents.client("aa", limit_kbps=1500)
         self.assertEqual(helpers.client_title(client), "Unknown device")
+        self.assertEqual(helpers.client_title(documents.client("aa", hostname="android-3f2a")), "android-3f2a")
+        self.assertEqual(helpers.client_title(documents.client("aa", hostname="x", name="Mom's phone")), "Mom's phone")
+        self.assertEqual(helpers.saved_device("aa", {"aa": "Tablet"}), ("Tablet", "aa"))
+        self.assertEqual(helpers.saved_device("bb", {"aa": "Tablet"}), ("bb", ""))
         self.assertEqual(helpers.client_subtitle(client), "no address yet · aa · limited to 1.5 Mbit/s")
         used = documents.client(
             "aa",
@@ -518,6 +522,8 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.unblock("aa"), ["clients", "unblock", "aa"]),
                 (lambda: self.b.limit("phone", 100), ["clients", "limit", "phone", "100"]),
                 (lambda: self.b.unlimit("phone"), ["clients", "unlimit", "phone"]),
+                (lambda: self.b.rename("aa", "-Mia"), ["clients", "name", "--", "aa", "-Mia"]),
+                (lambda: self.b.rename("aa", ""), ["clients", "name", "--", "aa"]),
                 (lambda: self.b.set_autostart(True), ["enable"]),
                 (lambda: self.b.set_autostart(False), ["disable"]),
                 (lambda: self.b.stop(), ["stop"]),

@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Name your devices. `sudo twinfi clients name MAC "Mia's phone"` (or
+  *Name* in a device's menu in the app) gives a device a name that
+  `twinfi clients`, the app's lists and its join notifications show instead
+  of what the device calls itself, and that `disconnect`, `limit` and the
+  rest accept. Names are kept for every profile; `--json` has them as
+  `name` on each client and `config.device_names` in `status`.
 - The app tells you when a device joins the hotspot: a message in the
   window, or a desktop notification while it's in the tray. Devices that
   were already connected, or rejoin within five minutes (after a restart,

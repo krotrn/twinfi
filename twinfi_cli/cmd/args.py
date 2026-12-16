@@ -44,7 +44,7 @@ class Args:
     assignments: Optional[List[str]] = None  # --set KEY=VALUE, repeatable
     generate_password: bool = False
     show_password: bool = False
-    # profile
+    # profile; clients name (the device's new name)
     name: Optional[str] = None
     from_profile: Optional[str] = None
     # uninstall

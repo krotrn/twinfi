@@ -43,6 +43,7 @@ class Config(Profile):
 
     active_profile: str
     profiles: Dict[str, Profile]
+    device_names: Dict[str, str]  # MAC -> the name you gave the device, in every profile
 
 
 # ── runtime records ───────────────────────────────────────────────────────────
@@ -122,7 +123,8 @@ class HotspotJson(TypedDict):
 class ClientJson(TypedDict):
     mac: str
     ip: str
-    hostname: str
+    hostname: str  # what the device calls itself (DHCP)
+    name: str  # what you call it (twinfi clients name); "" if you haven't named it
     limit_kbps: Optional[int]
     blocked: bool
     # From the device's side, for this connection; None where the driver doesn't say.
@@ -150,6 +152,7 @@ class AutostartJson(TypedDict):
 class StatusConfig(Settings):
     active_profile: str
     profiles: List[str]
+    device_names: Dict[str, str]
 
 
 class Status(TypedDict):

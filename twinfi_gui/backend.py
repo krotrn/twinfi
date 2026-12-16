@@ -192,6 +192,11 @@ class TwinfiBackend:
     def unlimit(self, client: str) -> Result:
         return self.privileged("clients", "unlimit", client, success="Speed limit removed.")
 
+    def rename(self, mac: str, name: str) -> Result:
+        """Name a device; an empty ``name`` forgets its name."""
+        # "--": a name may start with "-" and must not be read as an option.
+        return self.privileged("clients", "name", "--", mac, *([name] if name else []), success="Device renamed.")
+
     def set_autostart(self, enabled: bool) -> Result:
         if enabled:
             return self.privileged("enable", success="The hotspot will start automatically.")

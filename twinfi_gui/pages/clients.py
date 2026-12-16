@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Callable, Collection, Dict, List, Optional
+from typing import Callable, Collection, Dict, List, Mapping, Optional
 
 from gi.repository import Adw, Gtk
 
+from twinfi_cli.config import validate
 from twinfi_cli.schema import ClientJson, Detect, Status
 
 from ..backend import Result, TwinfiBackend
 from ..compat import esc
-from ..helpers import client_subtitle, client_title, format_rate
+from ..helpers import client_subtitle, client_title, format_rate, saved_device
 from ..protocols import Window
 
 
@@ -32,6 +33,14 @@ class ClientRow:
         box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6
         )
+        name_label = Gtk.Label(label="Name", xalign=0)
+        name_label.add_css_class("heading")
+        self.name = Gtk.Entry(max_length=validate.DEVICE_NAME_MAX)
+        self.name.connect("activate", lambda *_: self._rename())
+        self.save_name = Gtk.Button(label="Save Name")
+        self.save_name.connect("clicked", lambda *_: self._rename())
+        self.popover.connect("show", lambda *_: self.name.set_text(self._given_name))
+        self._given_name = ""
         label = Gtk.Label(label="Speed limit (Mbit/s)", xalign=0)
         label.add_css_class("heading")
         self.rate = Gtk.SpinButton.new_with_range(0.1, 1000, 0.5)
@@ -52,15 +61,26 @@ class ClientRow:
         self.block.add_css_class("flat")
         self.block.add_css_class("error")
         self.block.connect("clicked", lambda *_: self._act(lambda b: b.disconnect(self.mac, block=True)))
-        for w in (label, self.rate, limit_buttons, Gtk.Separator(), disconnect, self.block):
+        widgets: List[Gtk.Widget] = [name_label, self.name, self.save_name, Gtk.Separator()]
+        widgets += [label, self.rate, limit_buttons, Gtk.Separator(), disconnect, self.block]
+        for w in widgets:
             box.append(w)
         self.popover.set_child(box)
 
     def update(self, client: ClientJson, can_block: bool) -> None:
+        self._given_name = client.get("name") or ""
+        self.name.set_placeholder_text(client.get("hostname") or "Unknown device")
         self.widget.set_title(esc(client_title(client)))
         self.widget.set_subtitle(esc(client_subtitle(client)))
         self.remove_btn.set_sensitive(bool(client.get("limit_kbps")))
         self.block.set_visible(can_block)
+
+    def _rename(self) -> None:
+        name = self.name.get_text().strip()
+        if name == self._given_name:
+            self.popover.popdown()
+            return
+        self._act(lambda b: b.rename(self.mac, name))
 
     def _limit(self, backend: TwinfiBackend) -> Result:
         return backend.limit(self.mac, int(self.rate.get_value() * 1000))
@@ -79,6 +99,7 @@ class ClientsPage:
         self.unblock_buttons: Dict[str, Gtk.Button] = {}
         self.limit_rows: Dict[str, Adw.ActionRow] = {}
         self.unlimit_buttons: Dict[str, Gtk.Button] = {}
+        self._names: Mapping[str, str] = {}  # MAC -> the name you gave the device
 
         self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.empty = Adw.StatusPage(icon_name="network-wireless-offline-symbolic")
@@ -113,6 +134,7 @@ class ClientsPage:
             self.empty.set_description("Devices that join your hotspot appear here.")
             self.widget.set_visible_child_name("empty")
             return
+        self._names = (config.get("device_names") if config else None) or {}
         if not hotspot:
             self.empty.set_icon_name("network-wireless-offline-symbolic")
             self.widget.set_visible_child_name("list")
@@ -159,7 +181,7 @@ class ClientsPage:
                 self.unblock_buttons.pop(mac, None)
         for mac in blocked:
             if mac not in self.blocked_rows:
-                row = Adw.ActionRow(title=esc(mac))
+                row = Adw.ActionRow()
                 button = Gtk.Button(label="Unblock", valign=Gtk.Align.CENTER)
                 button.connect(
                     "clicked", lambda _b, m=mac: self.window.run_privileged(lambda: self.window.backend.unblock(m))
@@ -168,7 +190,13 @@ class ClientsPage:
                 self.blocked_rows[mac] = row
                 self.unblock_buttons[mac] = button
                 self.blocked.add(row)
+            self._label(self.blocked_rows[mac], mac)
         self.blocked.set_visible(bool(self.blocked_rows))
+
+    def _label(self, row: Adw.ActionRow, mac: str) -> None:
+        title, subtitle = saved_device(mac, self._names)
+        row.set_title(esc(title))
+        row.set_subtitle(esc(subtitle))
 
     def _sync_limits(self, limits: Dict[str, int]) -> None:
         for mac in list(self.limit_rows):
@@ -177,7 +205,7 @@ class ClientsPage:
                 self.unlimit_buttons.pop(mac, None)
         for mac, kbps in limits.items():
             if mac not in self.limit_rows:
-                row = Adw.ActionRow(title=esc(mac))
+                row = Adw.ActionRow()
                 button = Gtk.Button(label="Remove limit", valign=Gtk.Align.CENTER)
                 button.connect(
                     "clicked", lambda _b, m=mac: self.window.run_privileged(lambda: self.window.backend.unlimit(m))
@@ -186,5 +214,8 @@ class ClientsPage:
                 self.limit_rows[mac] = row
                 self.unlimit_buttons[mac] = button
                 self.limits.add(row)
-            self.limit_rows[mac].set_subtitle(f"Limited to {format_rate(kbps)}")
+            title, named_mac = saved_device(mac, self._names)
+            self.limit_rows[mac].set_title(esc(title))
+            limit = f"Limited to {format_rate(kbps)}"
+            self.limit_rows[mac].set_subtitle(esc(f"{named_mac} · {limit}" if named_mac else limit))
         self.limits.set_visible(bool(self.limit_rows))

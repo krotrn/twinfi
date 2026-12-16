@@ -91,6 +91,25 @@ class ValidateTests(unittest.TestCase):
             self.assertIsNone(model.normalize({"idle_stop": stored})["idle_stop"])
         self.assertEqual(model.settings_of(model.normalize({"idle_stop": 90}))["idle_stop"], 90)
 
+    def test_device_names(self) -> None:
+        self.assertEqual(validate.device_name("  Mom's phone "), "Mom's phone")
+        for bad in ("", "  ", "x" * 41, "two\nlines"):
+            with self.subTest(bad=bad), self.assertRaises(UsageError):
+                validate.device_name(bad)
+        config = model.normalize(
+            {"device_names": {"AA-BB-CC-DD-EE-FF": "Phone", "bogus": "x", "11:22:33:44:55:66": ""}}
+        )
+        self.assertEqual(config["device_names"], {"aa:bb:cc:dd:ee:ff": "Phone"})  # the broken ones dropped
+        self.assertEqual(model.normalize({"profiles": "junk"})["device_names"], {})
+        self.assertTrue(model.set_device_name(config, "11:22:33:44:55:66", "Tablet"))
+        self.assertFalse(model.set_device_name(config, "11:22:33:44:55:66", "Tablet"))
+        model.create_profile(config, "travel")
+        model.use_profile(config, "travel")  # the names belong to every profile
+        self.assertEqual(config["device_names"]["11:22:33:44:55:66"], "Tablet")
+        self.assertTrue(model.set_device_name(config, "aa:bb:cc:dd:ee:ff", None))
+        self.assertFalse(model.set_device_name(config, "aa:bb:cc:dd:ee:ff", None))
+        self.assertEqual(config["device_names"], {"11:22:33:44:55:66": "Tablet"})
+
     def test_metered(self) -> None:
         for value, expected in (("auto", "auto"), ("YES", "yes"), (" no", "no"), ("", "auto")):
             self.assertEqual(validate.profile_value("metered", value), expected)

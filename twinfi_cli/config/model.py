@@ -6,7 +6,8 @@ Shape on disk (config.json, world-readable)::
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
-                               "idle_stop": null, "allowed_macs": null, "blocked_macs": null, "client_limits": null}}
+                               "idle_stop": null, "allowed_macs": null, "blocked_macs": null, "client_limits": null}},
+      "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
 Passwords are stored separately (see :mod:`.store`). Runtime facts such as the
@@ -186,7 +187,37 @@ def normalize(raw: Optional[Mapping[str, object]]) -> Config:
     if not isinstance(active, str) or active not in profiles:
         active = "default" if "default" in profiles else sorted(profiles)[0]
 
-    return {"active_profile": active, "profiles": profiles, **profiles[active]}
+    return {
+        "active_profile": active,
+        "profiles": profiles,
+        "device_names": _device_names(raw.get("device_names")),
+        **profiles[active],
+    }
+
+
+def _device_names(val: object) -> Dict[str, str]:
+    """MAC -> name, without the entries that aren't valid."""
+    names: Dict[str, str] = {}
+    for mac, name in val.items() if isinstance(val, dict) else ():
+        try:
+            names[validate.mac(str(mac))] = validate.device_name(str(name))
+        except UsageError:
+            continue
+    return names
+
+
+def set_device_name(config: Config, mac: str, name: Optional[str]) -> bool:
+    """Name the device ``mac`` (None: forget its name), in every profile; True if that changed it."""
+    mac = validate.mac(mac)
+    names = config["device_names"]
+    name = validate.device_name(name) if name is not None else None
+    if names.get(mac) == name:
+        return False
+    if name is None:
+        del names[mac]
+    else:
+        names[mac] = name
+    return True
 
 
 def had_legacy_runtime_keys(raw: Mapping[str, object]) -> bool:

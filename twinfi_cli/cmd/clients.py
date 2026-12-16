@@ -1,4 +1,4 @@
-"""clients: list, disconnect/block, unblock, rate-limit."""
+"""clients: list, disconnect/block, unblock, rate-limit, name."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional
 
 from .. import state as state_store
 from .. import units
-from ..config import validate
+from ..config import store, validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients
@@ -25,7 +25,7 @@ def print_clients(items: List[ClientJson], active: bool) -> None:
     elif not items:
         output.info("No clients connected.")
     else:
-        output.detail(f"{'HOSTNAME':<20} {'MAC':<18} {'IP':<16} {'DOWN':>9} {'UP':>9} {'SIGNAL':<7} {'TIME':<10} LIMIT")
+        output.detail(f"{'DEVICE':<20} {'MAC':<18} {'IP':<16} {'DOWN':>9} {'UP':>9} {'SIGNAL':<7} {'TIME':<10} LIMIT")
         for c in items:
             output.detail(_client_row(c))
     output.blank()
@@ -34,7 +34,7 @@ def print_clients(items: List[ClientJson], active: bool) -> None:
 def _client_row(c: ClientJson) -> str:
     limit = f"{c['limit_kbps']} Kbps" if c["limit_kbps"] else "-"
     return (
-        f"{(c['hostname'] or '-')[:20]:<20} {c['mac']:<18} {c['ip'] or '-':<16} "
+        f"{(c['name'] or c['hostname'] or '-')[:20]:<20} {c['mac']:<18} {c['ip'] or '-':<16} "
         f"{units.data_size(c['download_bytes']) or '-':>9} {units.data_size(c['upload_bytes']) or '-':>9} "
         f"{units.signal_quality(c['signal_dbm']) or '-':<7} {units.duration(c['connected_seconds']) or '-':<10} {limit}"
     )
@@ -45,6 +45,8 @@ def cmd_clients(args: Args) -> int:
     if action == "list":
         _list(args.json)
         return 0
+    if action == "name":
+        return _name(args.client, args.name)
     change = _CHANGES.get(action)
     if change is None:
         raise UsageError(f"Unknown clients action: {action}")
@@ -54,9 +56,43 @@ def cmd_clients(args: Args) -> int:
         if _only_saved(action, running):
             return _change_saved(action, client, args.kbps, running)
         st = hotspot.with_running_state("Managing clients")
-        target = clients.resolve(clients.list_clients(st), client)
+        target = clients.resolve(clients.list_clients(st, store.load()["device_names"]), client)
         change(st, target.mac, args)
     return 0
+
+
+def _name(client: Optional[str], name: Optional[str]) -> int:
+    """Name a device, forget its name, or (with no device) list the names."""
+    if client is None:
+        names = store.load()["device_names"]
+        for mac, given in names.items():
+            output.detail(f"{mac}  {given}")
+        if not names:
+            output.info("No devices are named. Name one with: sudo twinfi clients name MAC NAME")
+        return 0
+    hotspot.require_root("Naming devices")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        changed = hotspot.remember_name(mac, name)
+    if name is not None:
+        output.ok(f"{mac} is now called {validate.device_name(name)}")
+    elif changed:
+        output.ok(f"Forgot the name of {mac}")
+    else:
+        output.info(f"{mac} had no name.")
+    return 0
+
+
+def _mac_of(client: str) -> str:
+    """The MAC of ``client``: a MAC address, or a connected device's IP or name."""
+    try:
+        return validate.mac(client)
+    except UsageError:
+        pass
+    running = hotspot.current()
+    if running is None:
+        raise UsageError("Name a device by its MAC address while the hotspot is off.")
+    return clients.resolve(clients.list_clients(running, store.load()["device_names"]), client).mac
 
 
 def _list(as_json: bool) -> None:

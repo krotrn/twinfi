@@ -57,6 +57,7 @@ def client(
     *,
     ip: str = "",
     hostname: str = "",
+    name: str = "",
     limit_kbps: Optional[int] = None,
     blocked: bool = False,
     download_bytes: Optional[int] = None,
@@ -68,6 +69,7 @@ def client(
         "mac": mac,
         "ip": ip,
         "hostname": hostname,
+        "name": name,
         "limit_kbps": limit_kbps,
         "blocked": blocked,
         "download_bytes": download_bytes,
@@ -106,6 +108,7 @@ def status_config(
     allowed_macs: Optional[List[str]] = None,
     blocked_macs: Optional[List[str]] = None,
     client_limits: Optional[Dict[str, int]] = None,
+    device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
     """``status.config``: the active profile's settings, defaults unless given."""
     return {
@@ -124,6 +127,7 @@ def status_config(
         "allowed_macs": allowed_macs,
         "blocked_macs": blocked_macs,
         "client_limits": client_limits,
+        "device_names": dict(device_names or {}),
     }
 
 

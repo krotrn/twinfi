@@ -254,7 +254,14 @@ def devices_summary(clients: Sequence[ClientJson], idle_stop_at: Optional[str]) 
 
 
 def client_title(client: ClientJson) -> str:
-    return client.get("hostname") or "Unknown device"
+    """The name you gave the device, else the one it gives itself."""
+    return client.get("name") or client.get("hostname") or "Unknown device"
+
+
+def saved_device(mac: str, names: Mapping[str, str]) -> Tuple[str, str]:
+    """Title and subtitle of a device that isn't connected: its name and MAC, or just the MAC."""
+    name = names.get(mac)
+    return (name, mac) if name else (mac, "")
 
 
 # A device back within this many seconds rejoined (a hotspot restart, a phone

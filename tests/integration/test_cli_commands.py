@@ -113,6 +113,32 @@ class StatusOutputTests(FakeWorldTestCase):
         self.assertIn(PHONE, out)
         self.twinfi("stop")
 
+    def test_naming_devices(self) -> None:
+        # Off: by MAC address only.
+        code, _, err = self.twinfi("clients", "name", "phone", "Mia")
+        self.assertEqual(code, 2)  # a usage error
+        self.assertIn("by its MAC address", err)
+        code, out, err = self.twinfi("clients", "name", "--", PHONE, "-Mia's phone")
+        self.assertEqual(code, 0, err)
+        self.assertIn("-Mia's phone", out)
+        self.assertIn(f"{PHONE}  -Mia's phone", self.twinfi("clients", "name")[1])
+
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 android-3f2a *\n")
+        listed = json.loads(self.twinfi("clients", "--json")[1])
+        self.assertEqual((listed[0]["name"], listed[0]["hostname"]), ("-Mia's phone", "android-3f2a"))
+        self.assertIn("-Mia's phone", self.twinfi("clients")[1])
+        self.assertEqual(self.status_json()["config"]["device_names"], {PHONE: "-Mia's phone"})
+        # Running: by IP or by name too, and the name works wherever a device is named.
+        self.assertEqual(self.twinfi("clients", "name", "192.168.42.50", "Mia")[0], 0)
+        code, _, err = self.twinfi("clients", "limit", "mia", "800")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.status_json()["clients"][0]["limit_kbps"], 800)
+        self.assertEqual(self.twinfi("clients", "name", "Mia")[0], 0)  # no name: forget it
+        self.assertEqual(self.status_json()["config"]["device_names"], {})
+        self.twinfi("stop")
+
     def test_stale_hotspot_is_reported(self) -> None:
         self.twinfi("start")
         self._kill_daemons()
