@@ -1,0 +1,69 @@
+"""What the pages and the window need from each other, as types.
+
+The pages are given the window and the window is given the tray, but neither
+imports the other's module: they use these interfaces, which keeps the
+modules free of import cycles.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional, Protocol, TypeVar
+
+from twinfi_cli.schema import Status
+
+from .backend import Result, TwinfiBackend
+
+T = TypeVar("T")
+
+
+class Tray(Protocol):
+    """The app's tray icon (``app.AppTray``)."""
+
+    @property
+    def available(self) -> bool:
+        """Whether a tray is showing the icon."""
+        raise NotImplementedError  # a protocol: nothing calls this
+
+    def update(self, data: Optional[Status], busy: bool) -> None:
+        """Show the hotspot's state (``data`` None: unknown) and whether an action runs."""
+
+    def set_hide_when_off(self, hide: bool) -> None:
+        """Let the panel hide the icon while the hotspot is off."""
+
+
+class TrayOwner(Protocol):
+    """What the tray asks of the app (``app.TwinfiApp``)."""
+
+    def on_tray_change(self, available: bool) -> None:
+        """A tray started (``available``) or stopped showing the icon."""
+
+    def quit(self) -> None:
+        """Quit the app."""
+
+
+class Window(Protocol):
+    """The main window (``window.TwinfiWindow``) as the pages use it."""
+
+    backend: TwinfiBackend
+    data: Optional[Status]  # the last `twinfi status --json`; None until it worked
+    busy: bool
+    tray: Optional[Tray]
+    notify_joins: bool  # announce devices that join the hotspot
+
+    def run_async(self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]) -> None:
+        """Run ``work`` in a thread, then ``done`` with its result (or ``on_error``'s) on the main loop."""
+
+    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:
+        """Run a pkexec ``work`` while busy; report its outcome and refresh."""
+
+    def refresh(self) -> None:
+        """Read the status again now."""
+
+    def toast(self, message: str) -> None:
+        """Show a short message (a notification while the window is hidden)."""
+
+    def show_page(self, name: str) -> None:
+        """Switch to the tab called ``name``."""
+
+    def share(self) -> None:
+        """Open the Share dialog."""

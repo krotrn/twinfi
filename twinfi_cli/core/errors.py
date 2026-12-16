@@ -39,7 +39,3 @@ class SetupError(TwinfiError):
 
 class AlreadyRunning(TwinfiError):
     exit_code = 3
-
-
-class NotRunning(TwinfiError):
-    exit_code = 3

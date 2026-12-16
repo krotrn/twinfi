@@ -9,13 +9,14 @@ from __future__ import annotations
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from .. import __version__
 from ..core import log, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
 from ..services import guard, hotspot, installation
 from ..services.installation import Installation, Release
+from .args import Args
 from .service import boot_service_present, disable_boot_service, twinfi_binary
 
 HOW = {
@@ -31,7 +32,7 @@ PIP_HINTS = {
 }
 
 
-def _run(argv, what: str, env: Optional[dict] = None) -> None:
+def _run(argv: List[str], what: str, env: Optional[Dict[str, str]] = None) -> None:
     shell.run_visible(argv, env=env).check(what)
 
 
@@ -58,7 +59,7 @@ def _update_deb(inst: Installation, release: Release, tmp: Path) -> None:
 def _update_source(inst: Installation, release: Release, tmp: Path) -> None:
     output.info(f"Downloading the twinfi {release.version} source")
     tree = installation.fetch_source(release.version, tmp)
-    _run(["bash", tree / "install.sh"], "Running install.sh", env={"PREFIX": str(inst.prefix)})
+    _run(["bash", str(tree / "install.sh")], "Running install.sh", env={"PREFIX": str(inst.prefix)})
 
 
 UPDATE: Dict[str, Callable[[Installation, Release, Path], None]] = {
@@ -73,7 +74,7 @@ def _installed_version() -> str:
     return words[-1] if words else ""
 
 
-def cmd_update(args) -> int:
+def cmd_update(args: Args) -> int:
     inst = installation.detect()
     if inst.method == "checkout":
         raise TwinfiError("twinfi runs from a git checkout; update it with git.", hints=[f"git -C {inst.root} pull"])
@@ -109,7 +110,7 @@ def cmd_update(args) -> int:
 def _remove_pacman(inst: Installation, tmp: Path) -> None:
     _run(["pacman", "-Rns", "--noconfirm", "twinfi"], "Removing the package")
     if installation.remove_pacman_repo():
-        output.ok(f"Removed the twinfi repository from {installation.PACMAN_CONF}")
+        output.ok(f"Removed the twinfi repository from {paths.PACMAN_CONF}")
 
 
 def _remove_deb(inst: Installation, tmp: Path) -> None:
@@ -122,7 +123,7 @@ def _remove_deb(inst: Installation, tmp: Path) -> None:
 
 def _remove_source(inst: Installation, tmp: Path) -> None:
     script = installation.install_script(inst, __version__, tmp)
-    _run(["bash", script, "--uninstall"], "Running install.sh --uninstall", env={"PREFIX": str(inst.prefix)})
+    _run(["bash", str(script), "--uninstall"], "Running install.sh --uninstall", env={"PREFIX": str(inst.prefix)})
 
 
 def _remove_pip(inst: Installation, tmp: Path) -> None:
@@ -150,7 +151,7 @@ def _confirm(what: str) -> bool:
     return input(f"Remove {what}? [y/N] ").strip().lower() in ("y", "yes")
 
 
-def cmd_uninstall(args) -> int:
+def cmd_uninstall(args: Args) -> int:
     hotspot.require_root("Uninstalling twinfi")
     inst = installation.detect()
     output.head("twinfi — Uninstall")
@@ -162,6 +163,7 @@ def cmd_uninstall(args) -> int:
         return 1
     output.blank()
 
+    hotspot.request_stop()  # twinfi.service's watcher must not restart it meanwhile
     guard.stop()  # first, so it can't restart what is being stopped
     st = hotspot.stop()
     if st:

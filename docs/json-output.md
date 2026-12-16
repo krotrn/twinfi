@@ -28,6 +28,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "band": "bg",
     "width": 20,
     "fast": false,
+    "security": "wpa2/wpa3",
     "same_channel_required": true,
     "sta_ssid_at_start": "Home",
     "started_at": "2026-10-05T09:12:44.120931+00:00",
@@ -41,11 +42,22 @@ Current hotspot, connected devices and configuration. Works without root.
     "notes": [
       "Method hostapd: the best one for this card and setup.",
       "Channel 6 (2.4 GHz): the same as your WiFi's (this card uses one channel for both)."
-    ]
+    ],
+    "start_options": {"method": null, "interface": null, "allow_disconnect": false},
+    "metered": false,
+    "isolated": false,
+    "capped": []
   },
   "clients": [
-    {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "limit_kbps": 8000, "blocked": false}
+    {
+      "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "name": "Mia's phone",
+      "limit_kbps": 8000, "blocked": false,
+      "download_bytes": 1203398811, "upload_bytes": 84213377, "signal_dbm": -52, "connected_seconds": 1502,
+      "used_bytes": 2861023400, "capped": false
+    }
   ],
+  "idle_stop_at": null,
+  "data_used_bytes": 2861023400,
   "interfaces": [
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
   ],
@@ -57,8 +69,18 @@ Current hotspot, connected devices and configuration. Works without root.
     "band": "auto",
     "channel": "auto",
     "width": "auto",
+    "security": "auto",
+    "metered": "auto",
     "method": "auto",
-    "interface": null
+    "interface": null,
+    "hidden": false,
+    "isolate": false,
+    "idle_stop": null,
+    "data_cap": null,
+    "allowed_macs": null,
+    "blocked_macs": ["aa:bb:cc:dd:ee:ff"],
+    "client_limits": {"11:22:33:44:55:66": 8000},
+    "device_names": {"aa:bb:cc:dd:ee:ff": "Mia's phone"}
   }
 }
 ```
@@ -67,11 +89,13 @@ Current hotspot, connected devices and configuration. Works without root.
 | ------------- | ------- |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
-| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
-| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` may be empty. |
+| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `metered` says whether Android devices are told the connection is metered, and `isolated` whether devices are kept from reaching each other. `capped` lists the MAC addresses slowed for passing the `data_cap`. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
+| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` (what the device calls itself) may be empty; `name` is the name you gave it with `twinfi clients name`, or empty. `download_bytes` and `upload_bytes` are what the device received and sent during this connection, `signal_dbm` its signal strength at the hotspot and `connected_seconds` how long it has been connected; each is `null` when the driver doesn't report it. `used_bytes` is what it used both ways since the hotspot started, across reconnects, as the watcher counts it (without a watcher, this connection's), or `null`. `capped` says it passed the `data_cap` and is slowed. |
+| `data_used_bytes` | What all devices used, both ways, since the hotspot started: the watcher's count, which includes devices that have left, or without a watcher the connected devices' own figures. `null` while the hotspot is off or the driver doesn't report it. |
+| `idle_stop_at` | With `idle_stop` set and no device connected, when the watcher will stop the hotspot unless one connects (ISO 8601, UTC); else `null`. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width` and `method` may be `auto`. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.

@@ -1,0 +1,593 @@
+"""The watcher: when it restarts the hotspot, and how."""
+
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock as mock
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import List, NoReturn, Optional, Tuple
+
+from tests.support import isolate_paths
+from tests.unit.service_helpers import IFACE, make_state, stops_after
+from twinfi_cli import state as state_store
+from twinfi_cli.config import model, store
+from twinfi_cli.core import paths
+from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
+from twinfi_cli.hw import interfaces
+from twinfi_cli.hw.interfaces import StaLink
+from twinfi_cli.net import clients, nm, usage
+from twinfi_cli.net.channels import Channel
+from twinfi_cli.services import hotspot, watch
+from twinfi_cli.state import HotspotState
+
+
+class DecideTests(unittest.TestCase):
+    def obs(self, alive: bool = True, ch: Optional[int] = 6) -> watch.Observation:
+        return watch.Observation(True, alive, Channel(ch, "bg") if ch else None)
+
+    def test_exit_when_stopped(self) -> None:
+        self.assertEqual(watch.decide(None, watch.Observation(False, False, None), 0, watch.Memory()), "exit")
+
+    def test_restart_when_down(self) -> None:
+        self.assertIn("went down", watch.decide(make_state(), self.obs(alive=False), 0, watch.Memory()) or "")
+
+    def test_follow_channel_change(self) -> None:
+        self.assertIn("channel 11", watch.decide(make_state(), self.obs(ch=11), 0, watch.Memory()) or "")
+        self.assertIsNone(watch.decide(make_state(), self.obs(ch=6), 0, watch.Memory()))
+
+    def test_multichannel_radios_ignore_sta(self) -> None:
+        st = make_state(same_channel_required=False)
+        self.assertIsNone(watch.decide(st, self.obs(ch=11), 0, watch.Memory()))
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 100, watch.Memory()))
+
+    def test_sta_loss_needs_grace_period(self) -> None:
+        mem, st = watch.Memory(), make_state()
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 100, mem))
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 110, mem))
+        self.assertIn("lost", watch.decide(st, self.obs(ch=None), 100 + watch.STA_LOST_GRACE, mem) or "")
+        self.assertIsNone(mem.sta_lost_since)
+
+    def test_reconnect_resets_grace(self) -> None:
+        mem, st = watch.Memory(), make_state()
+        watch.decide(st, self.obs(ch=None), 100, mem)
+        watch.decide(st, self.obs(ch=6), 105, mem)
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 130, mem))
+
+    def test_offline_start_never_cycles(self) -> None:
+        st = make_state(sta_ssid_at_start=None)
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 1000, watch.Memory()))
+
+
+class SpeedTrialTests(unittest.TestCase):
+    """Trouble soon after a fast start is blamed on the speed settings."""
+
+    def obs(self, alive: bool = True, ch: Optional[int] = 6, age: float = 30.0) -> watch.Observation:
+        return watch.Observation(True, alive, Channel(ch, "bg") if ch else None, age)
+
+    def test_blamed_only_when_fast_new_and_broken(self) -> None:
+        fast = make_state(fast=True, sta_ssid_at_start="Home")
+        self.assertTrue(watch.blames_speed(fast, self.obs(alive=False)))
+        self.assertTrue(watch.blames_speed(fast, self.obs(ch=None)))
+        self.assertFalse(watch.blames_speed(fast, self.obs(ch=11)))  # the router changed channel
+        self.assertFalse(watch.blames_speed(fast, self.obs(alive=False, age=watch.TRIAL_SECONDS)))
+        self.assertFalse(watch.blames_speed(make_state(), self.obs(alive=False)))
+        self.assertFalse(watch.blames_speed(None, self.obs(alive=False)))
+
+    def test_wifi_direct_notices_lost_wifi_only_during_the_trial(self) -> None:
+        st = make_state(fast=True, same_channel_required=False, sta_ssid_at_start="Home")
+        mem = watch.Memory()
+        self.assertIsNone(watch.decide(st, self.obs(ch=None), 100, mem))
+        self.assertIn("lost", watch.decide(st, self.obs(ch=None), 100 + watch.STA_LOST_GRACE, mem) or "")
+        mem = watch.Memory()
+        for now in (100, 1000):
+            self.assertIsNone(watch.decide(st, self.obs(ch=None, age=watch.TRIAL_SECONDS), now, mem))
+        self.assertIsNone(watch.decide(st, self.obs(ch=11), 100, watch.Memory()))  # nothing to follow
+
+    def test_age(self) -> None:
+        now = datetime.now(timezone.utc)
+        self.assertAlmostEqual(watch.age(make_state(started_at=(now - timedelta(seconds=60)).isoformat())), 60, delta=5)
+        self.assertEqual(watch.age(make_state(started_at="")), float("inf"))
+
+    def restart_options(self, first: watch.Observation) -> hotspot.StartOptions:
+        """The options of the restart after ``first`` was observed on a fast hotspot."""
+        states = iter([make_state(fast=True), None])
+        with (
+            mock.patch("sys.stdout"),
+            mock.patch("sys.stderr"),
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(hotspot, "stop"),
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=[first, watch.Observation(False, False, None)]),
+            mock.patch.object(watch.Watcher, "_metered_change", return_value=None),
+            mock.patch.object(watch.Watcher, "_count_usage"),
+        ):
+            watch.Watcher(hotspot.StartOptions(), poll=0.001).run()
+        options = start.call_args_list[1][0][0]
+        assert isinstance(options, hotspot.StartOptions)
+        return options
+
+    def test_restarts_at_20mhz_after_early_trouble(self) -> None:
+        self.assertTrue(self.restart_options(self.obs(alive=False)).basic_radio)
+
+    def test_restarts_fast_after_late_trouble(self) -> None:
+        self.assertFalse(self.restart_options(self.obs(alive=False, age=9999)).basic_radio)
+
+
+class WatcherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.out = mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        # The checks that read the profile and ask NetworkManager have tests of their own.
+        mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
+        mock.patch.object(watch, "idle_minutes", return_value=None).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_restarts_then_exits_when_stopped_externally(self) -> None:
+        states = iter([make_state(), make_state(), None])
+        result = mock.Mock(state=make_state())
+        with (
+            mock.patch.object(hotspot, "start", return_value=result) as start,
+            mock.patch.object(hotspot, "stop") as stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, True, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            code = watch.Watcher(hotspot.StartOptions(), poll=0.001).run()
+        self.assertEqual(code, 0)
+        self.assertEqual(start.call_count, 2)
+        stop.assert_called_once()
+
+    def test_failed_stop_is_retried_instead_of_crashing(self) -> None:
+        states = iter([make_state(), make_state(), None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(hotspot, "stop", side_effect=[TwinfiError("busy"), None]) as stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, False, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(start.call_count, 2)  # the first start, then the restart after the second stop
+
+    def test_unexpected_errors_are_retried_instead_of_crashing(self) -> None:
+        # A restart that hits an error twinfi doesn't expect (here a full disk) must not end
+        # the watcher, or the hotspot would stay down.
+        states = iter([make_state(), make_state(), None])
+        started = mock.Mock(state=make_state())
+        with (
+            mock.patch.object(
+                hotspot, "start", side_effect=[started, OSError(28, "No space left on device"), started]
+            ) as start,
+            mock.patch.object(hotspot, "stop", side_effect=[RuntimeError("bug"), None, None]) as stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+            mock.patch("traceback.print_exc"),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[
+                    watch.Observation(True, False, None),
+                    watch.Observation(True, False, None),
+                    watch.Observation(False, False, None),
+                ],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(start.call_count, 3)  # first start; restart fails, is retried and works
+
+    def test_restart_keeps_the_running_hotspots_profile(self) -> None:
+        # After `twinfi profile use other`, a restart must not turn the hotspot into another network.
+        states = iter([make_state(profile="home"), None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(hotspot, "stop"),
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=[watch.Observation(True, False, None), watch.Observation(False, False, None)],
+            ),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual([c.args[0].profile for c in start.call_args_list], [None, "home"])
+
+    def test_twinfi_stop_during_a_restart_is_not_undone(self) -> None:
+        # The watcher saw the hotspot down while `twinfi stop` took it apart, and restarts it;
+        # the start finds the stop request and the watcher ends instead.
+        starts = [mock.Mock(state=make_state()), hotspot.StopRequested("stopped")]
+        with (
+            mock.patch.object(hotspot, "start", side_effect=starts) as start,
+            mock.patch.object(hotspot, "stop"),
+            mock.patch.object(state_store, "load", return_value=make_state()),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+            mock.patch.object(watch, "observe", return_value=watch.Observation(True, False, None)),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        self.assertEqual(start.call_count, 2)  # no retries
+        self.assertEqual([c.args[0].automatic for c in start.call_args_list], [False, True])
+
+    def test_twinfi_stop_ends_the_retries_of_a_failed_first_start(self) -> None:
+        # At boot without WiFi the service keeps retrying; `twinfi stop` must end that.
+        starts = [TwinfiError("no WiFi"), hotspot.StopRequested("stopped")]
+        with (
+            mock.patch.object(hotspot, "start", side_effect=starts) as start,
+            mock.patch.object(hotspot, "stop"),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions()).run(), 0)
+        self.assertEqual([c.args[0].automatic for c in start.call_args_list], [False, True])
+
+    def test_waiting_for_wifi_ends_on_a_stop_request(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "stop-requested"
+            marker.write_text("")
+            with (
+                mock.patch.object(paths, "STOP_REQUEST", marker),
+                mock.patch.object(hotspot, "select_interface", return_value=IFACE),
+                mock.patch.object(hotspot, "load_settings", return_value=model.normalize({})),
+                mock.patch.object(interfaces, "sta_link", return_value=None),
+            ):
+                began = time.monotonic()
+                watcher._wait_for_wifi()
+            self.assertLess(time.monotonic() - began, 1)
+
+    def test_adopts_running_hotspot_and_stops_on_signal(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)
+        with (
+            mock.patch.object(hotspot, "start", side_effect=AlreadyRunning("x")),
+            mock.patch.object(hotspot, "stop") as stop,
+            mock.patch.object(state_store, "load", return_value=make_state()),
+            mock.patch.object(
+                watch,
+                "observe",
+                side_effect=stops_after(watcher, watch.Observation(True, True, Channel(6, "bg"))),
+            ),
+        ):
+            self.assertEqual(watcher.run(), 0)
+        stop.assert_called_once()
+
+    def test_keep_marker_leaves_the_hotspot_up(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions(), poll=0.001)
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "keep-hotspot"
+            marker.write_text("")
+            with (
+                mock.patch.object(paths, "KEEP_MARKER", marker),
+                mock.patch.object(hotspot, "start", side_effect=AlreadyRunning("x")),
+                mock.patch.object(hotspot, "stop") as stop,
+                mock.patch.object(state_store, "load", return_value=make_state()),
+                mock.patch.object(
+                    watch,
+                    "observe",
+                    side_effect=stops_after(watcher, watch.Observation(True, True, None)),
+                ),
+            ):
+                self.assertEqual(watcher.run(), 0)
+            stop.assert_not_called()
+            self.assertFalse(marker.exists())  # used up: the next stop stops the hotspot again
+
+    def test_retry_backoff_until_stopped(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions())
+        calls = []
+
+        def failing_start(opts: hotspot.StartOptions) -> NoReturn:
+            calls.append(1)
+            if len(calls) == 2:
+                watcher.stop_event.set()
+            raise TwinfiError("no radio", hints=["plug it in"])
+
+        with (
+            mock.patch.object(hotspot, "start", side_effect=failing_start),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
+        ):
+            self.assertEqual(watcher.run(), 0)
+        self.assertEqual(len(calls), 2)
+
+    def test_waits_for_wifi_without_holding_the_lock(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
+        links = iter([None, None, StaLink("Home", 2437)])
+        result = mock.Mock(state=make_state())
+        with (
+            mock.patch.object(hotspot, "load_settings", return_value=model.normalize({})),
+            mock.patch.object(hotspot, "select_interface", return_value=IFACE),
+            mock.patch.object(interfaces, "sta_link", side_effect=lambda name: next(links)),
+            mock.patch.object(watcher.stop_event, "wait", return_value=False) as wait,
+            mock.patch.object(hotspot, "start", return_value=result) as start,
+        ):
+            self.assertTrue(watcher._start())
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(start.call_args[0][0].wait_sta, 0)  # the wait already happened
+
+    def test_stop_during_wifi_wait_skips_start(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
+        watcher.stop_event.set()
+        with (
+            mock.patch.object(hotspot, "load_settings", return_value=model.normalize({})),
+            mock.patch.object(hotspot, "select_interface", return_value=IFACE),
+            mock.patch.object(interfaces, "sta_link", return_value=None),
+            mock.patch.object(hotspot, "start") as start,
+        ):
+            self.assertEqual(watcher.run(), 0)
+        start.assert_not_called()
+
+    def test_signal_handlers(self) -> None:
+        watcher = watch.Watcher(hotspot.StartOptions())
+        with mock.patch("signal.signal") as sig:
+            watcher.install_signal_handlers()
+        handler = sig.call_args_list[0][0][1]
+        handler(15, None)
+        self.assertTrue(watcher.stop_event.is_set())
+
+    def test_observe(self) -> None:
+        self.assertFalse(watch.observe(None).state_present)
+        with (
+            mock.patch.object(interfaces, "sta_link", return_value=StaLink("x", 2462)),
+            mock.patch.object(hotspot, "is_alive", side_effect=[True, False]),
+        ):
+            obs = watch.observe(make_state())
+            self.assertFalse(watch.observe(make_state()).alive)
+        self.assertTrue(obs.alive)
+        self.assertEqual(obs.sta_channel, Channel(11, "bg"))
+        self.assertIsInstance(threading.Event(), type(watch.Watcher(hotspot.StartOptions()).stop_event))
+
+
+class IdleStopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        mock.patch.object(watch.Watcher, "_metered_change", return_value=None).start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_expires_after_the_minutes_without_a_device(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.idle_expired(10, False, 100, mem))
+        self.assertFalse(watch.idle_expired(10, False, 100 + 599, mem))
+        self.assertTrue(watch.idle_expired(10, False, 100 + 600, mem))
+
+    def test_a_device_resets_the_time(self) -> None:
+        mem = watch.Memory()
+        watch.idle_expired(10, False, 0, mem)
+        self.assertFalse(watch.idle_expired(10, True, 500, mem))
+        self.assertIsNone(mem.idle_since)
+        self.assertFalse(watch.idle_expired(10, False, 700, mem))  # counts again from here
+        self.assertTrue(watch.idle_expired(10, False, 1300, mem))
+
+    def test_off_never_expires(self) -> None:
+        mem = watch.Memory()
+        for now in (0, 10**6):
+            self.assertFalse(watch.idle_expired(None, False, now, mem))
+        self.assertIsNone(mem.idle_since)
+
+    def test_minutes_come_from_the_running_profile(self) -> None:
+        isolate_paths(self)
+        config = model.normalize({})
+        model.create_profile(config, "cafe")
+        model.use_profile(config, "cafe")
+        model.set_field(config, "idle_stop", "15")
+        store.save(config)
+        self.assertEqual(watch.idle_minutes(make_state(profile="cafe")), 15)
+        self.assertIsNone(watch.idle_minutes(make_state(profile="default")))
+        self.assertEqual(watch.idle_minutes(make_state(profile="gone")), 15)  # the active one's
+
+    def test_status_learns_when_the_hotspot_stops(self) -> None:
+        isolate_paths(self)
+        paths.IDLE_SINCE.parent.mkdir(parents=True)
+        paths.IDLE_SINCE.write_text("2020-01-01T00:00:00+00:00\n")  # an earlier watcher's
+        mem, watcher, st = watch.Memory(), watch.Watcher(hotspot.StartOptions()), make_state()
+        with (
+            mock.patch.object(watch, "idle_minutes", return_value=10),
+            mock.patch.object(clients, "anyone_connected", side_effect=[True, False, False, True]),
+        ):
+            self.assertIsNone(watcher._idle(st, mem))
+            self.assertFalse(paths.IDLE_SINCE.exists())  # a device is there
+            mem.idle_checked = float("-inf")
+            self.assertIsNone(watcher._idle(st, mem))
+            since = state_store.load_idle_since()
+            self.assertIsNotNone(since)
+            mem.idle_checked = float("-inf")
+            watcher._idle(st, mem)
+            self.assertEqual(state_store.load_idle_since(), since)  # written once, when it began
+            mem.idle_checked = float("-inf")
+            watcher._idle(st, mem)
+            self.assertFalse(paths.IDLE_SINCE.exists())
+
+    def run_idle(self, stop: mock.Mock, anyone: bool = False) -> mock.Mock:
+        """Run a watcher whose hotspot stays up and whose idle time is over; the request_stop mock."""
+        states = iter([make_state()] * 3 + [None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())),
+            mock.patch.object(hotspot, "stop", stop),
+            mock.patch.object(hotspot, "request_stop") as request_stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=lambda st: watch.Observation(st is not None, True, None)),
+            mock.patch.object(watch, "idle_minutes", return_value=5),
+            mock.patch.object(watch, "IDLE_CHECK_SECONDS", 0.0),
+            mock.patch.object(clients, "anyone_connected", return_value=anyone),
+            mock.patch.object(watch, "idle_expired", side_effect=lambda _m, anyone, _n, _mem: not anyone),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        return request_stop
+
+    def test_stops_the_hotspot_for_good(self) -> None:
+        stop = mock.Mock()
+        request_stop = self.run_idle(stop)
+        request_stop.assert_called_once()  # like `twinfi stop`: nothing restarts it
+        stop.assert_called_once()
+
+    def test_a_connected_device_keeps_it_up(self) -> None:
+        stop = mock.Mock()
+        self.run_idle(stop, anyone=True)
+        stop.assert_not_called()
+
+    def test_a_failed_stop_is_tried_again(self) -> None:
+        stop = mock.Mock(side_effect=[TwinfiError("busy"), None])
+        self.run_idle(stop)
+        self.assertEqual(stop.call_count, 2)
+
+
+class MeteredTests(unittest.TestCase):
+    def setUp(self) -> None:
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        mock.patch.object(watch.Watcher, "_count_usage").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_a_change_counts_when_seen_twice(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertTrue(watch.metered_changed(False, True, mem))
+        self.assertIsNone(mem.metered_seen)
+
+    def test_a_passing_change_is_ignored(self) -> None:
+        mem = watch.Memory()
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertFalse(watch.metered_changed(False, False, mem))  # back as it was
+        self.assertFalse(watch.metered_changed(False, True, mem))
+        self.assertFalse(watch.metered_changed(True, True, mem))
+
+    def check(self, setting: str, computer: List[bool], announced: bool = False) -> List[Optional[str]]:
+        """What ``_metered_change`` says on one check per value of ``computer``."""
+        isolate_paths(self)
+        config = model.normalize({})
+        model.set_field(config, "metered", setting)
+        store.save(config)
+        watcher, mem, st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state(metered=announced)
+        reasons: List[Optional[str]] = []
+        with mock.patch.object(nm, "computer_metered", side_effect=computer) as asked:
+            for _ in computer:
+                mem.metered_checked = float("-inf")
+                reasons.append(watcher._metered_change(st, mem))
+        if setting != "auto":
+            asked.assert_not_called()
+        return reasons
+
+    def test_auto_restarts_when_the_computer_changes(self) -> None:
+        reasons = self.check("auto", [True, True])
+        self.assertIsNone(reasons[0])
+        self.assertIn("connection is metered now", reasons[1] or "")
+        self.assertIn("no longer metered", self.check("auto", [False, False], announced=True)[1] or "")
+        self.assertEqual(self.check("auto", [False, False]), [None, None])
+
+    def test_a_fixed_setting_never_restarts(self) -> None:
+        self.assertEqual(self.check("yes", [False, False], announced=True), [None, None])
+
+    def test_looks_once_a_minute(self) -> None:
+        isolate_paths(self)
+        watcher, mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+        with mock.patch.object(nm, "computer_metered", return_value=True) as asked:
+            watcher._metered_change(make_state(), mem)
+            watcher._metered_change(make_state(), mem)
+        asked.assert_called_once()
+
+    def test_the_watcher_restarts_the_hotspot(self) -> None:
+        states = iter([make_state(), make_state(), None])
+        with (
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=make_state())) as start,
+            mock.patch.object(hotspot, "stop") as stop,
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states)),
+            mock.patch.object(watch, "observe", side_effect=lambda st: watch.Observation(st is not None, True, None)),
+            mock.patch.object(watch, "idle_minutes", return_value=None),
+            mock.patch.object(watch.Watcher, "_metered_change", side_effect=["metered now", None]),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        stop.assert_called_once()
+        self.assertEqual(start.call_count, 2)
+        self.assertTrue(start.call_args.args[0].automatic)  # a restart: it gives way to `twinfi stop`
+
+
+class DataCapTests(unittest.TestCase):
+    PHONE = "aa:bb:cc:dd:ee:ff"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        mock.patch("sys.stdout").start()
+        mock.patch("sys.stderr").start()
+        self.addCleanup(mock.patch.stopall)
+        self.slow = mock.patch.object(watch, "_slow").start()
+        self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+
+    def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int]) -> None:
+        """One count, with these devices connected (MAC, bytes this connection) and a cap in MB."""
+        radio = {mac: clients.StationStats(download_bytes=used, upload_bytes=0) for mac, used in stations}
+        self.mem.usage_checked = float("-inf")
+        with (
+            mock.patch.object(clients, "stations", return_value=radio),
+            mock.patch.object(watch, "data_cap", return_value=cap),
+        ):
+            self.watcher._count_usage(st, self.mem)
+
+    def test_counts_for_status_without_a_cap(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        self.assertEqual(usage.by_device(state_store.load_usage()), {self.PHONE: 1000})
+        self.slow.assert_not_called()
+
+    def test_slows_a_device_past_the_cap_once(self) -> None:
+        st = make_state()
+        self.count(st, 1, (self.PHONE, 999_999))
+        self.slow.assert_not_called()
+        self.count(st, 1, (self.PHONE, 1_000_000))
+        self.slow.assert_called_once_with({self.PHONE})
+        st.capped = [self.PHONE]
+        self.count(st, 1, (self.PHONE, 2_000_000))
+        self.slow.assert_called_once()  # already slowed
+
+    def test_a_raised_cap_lets_it_go(self) -> None:
+        st = make_state(capped=[self.PHONE])
+        self.count(st, 5, (self.PHONE, 2_000_000))
+        self.slow.assert_called_once_with(set())
+
+    def test_reconnecting_doesnt_reset_the_count(self) -> None:
+        st = make_state()
+        self.count(st, 1, (self.PHONE, 600_000))
+        self.count(st, 1, (self.PHONE, 500_000))  # a new connection counts from 0
+        self.slow.assert_called_once_with({self.PHONE})
+
+    def test_writes_nothing_until_a_device_is_counted(self) -> None:
+        self.count(make_state(), None)
+        self.assertFalse(paths.USAGE.exists())
+
+    def test_a_restart_doesnt_lose_the_count(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        state_store.clear()  # the watcher's restart stopped the hotspot
+        self.count(st, None)
+        self.assertEqual(usage.by_device(state_store.load_usage()), {self.PHONE: 1000})
+
+    def test_carries_on_from_an_earlier_watchers_count(self) -> None:
+        state_store.save_usage({self.PHONE: {"counted": 900_000, "last": 0, "seconds": None}})
+        self.count(make_state(), 1, (self.PHONE, 100_000))
+        self.slow.assert_called_once_with({self.PHONE})
+
+    def test_a_busy_lock_is_tried_again(self) -> None:
+        self.slow.side_effect = TwinfiError("busy")
+        self.count(make_state(), 1, (self.PHONE, 1_000_000))
+        self.slow.side_effect = None
+        self.count(make_state(), 1, (self.PHONE, 1_000_000))
+        self.assertEqual(self.slow.call_count, 2)
+
+    def test_the_cap_comes_from_the_running_profile(self) -> None:
+        config = model.normalize({})
+        model.set_field(config, "data_cap", "2GB")
+        store.save(config)
+        self.assertEqual(watch.data_cap(make_state()), 2000)

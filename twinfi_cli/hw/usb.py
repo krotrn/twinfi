@@ -11,9 +11,9 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from ..core import shell
+from ..core import paths, shell
 
 # ── USB WiFi chipset database ──────────────────────────────────────────────────
 
@@ -95,6 +95,16 @@ USB_CHIPSET_DB: List[UsbChipset] = [
 ]
 
 
+# Adapters that first appear as a USB "driver CD" (mass storage) and only become
+# Wi-Fi adapters once switched, which usb_modeswitch normally does when plugged in.
+DRIVER_CD_IDS = frozenset(
+    {
+        ("0bda", "1a2b"),  # Realtek RTL8188GU / RTL8821CU / RTL8811CU and others
+        ("0e8d", "2870"),  # MediaTek
+    }
+)
+
+
 @dataclass
 class UsbWifiDevice:
     vid: str
@@ -103,66 +113,79 @@ class UsbWifiDevice:
     interface: Optional[str]
     driver: Optional[str]
     chipset_db: Optional[UsbChipset]
+    driver_cd: bool = False  # still in its driver-CD mode, see DRIVER_CD_IDS
 
 
 def scan_usb_wifi() -> List[UsbWifiDevice]:
-    lsusb_names: dict = {}
-    lsusb_out = shell.out(["lsusb"])
-    for line in lsusb_out.splitlines():
-        m = re.match(r"Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4}\s+(.*)", line, re.IGNORECASE)
-        if m:
-            key = (m.group(1).zfill(3), m.group(2).zfill(3))
-            lsusb_names[key] = m.group(3).strip()
-
     usb_root = Path("/sys/bus/usb/devices")
     if not usb_root.exists():
         return []
+    names = _lsusb_names()
+    found = (_device(dev_path, names) for dev_path in sorted(usb_root.iterdir()))
+    return [device for device in found if device is not None]
 
-    devices: List[UsbWifiDevice] = []
 
-    for dev_path in sorted(usb_root.iterdir()):
-        vid_file = dev_path / "idVendor"
-        pid_file = dev_path / "idProduct"
-        if not (vid_file.exists() and pid_file.exists()):
-            continue
-        try:
-            vid = vid_file.read_text().strip().lower()
-            pid = pid_file.read_text().strip().lower()
-        except OSError:
-            continue
+def _lsusb_names() -> Dict[Tuple[str, str], str]:
+    """(bus, device) -> the name lsusb gives it."""
+    names: Dict[Tuple[str, str], str] = {}
+    for line in shell.out(["lsusb"]).splitlines():
+        m = re.match(r"Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4}\s+(.*)", line, re.IGNORECASE)
+        if m:
+            names[(m.group(1).zfill(3), m.group(2).zfill(3))] = m.group(3).strip()
+    return names
 
-        matched_chipset = None
-        for cs in USB_CHIPSET_DB:
-            if (vid, pid) in cs.vid_pids:
-                matched_chipset = cs
-                break
 
-        name = ""
-        try:
-            busnum = (dev_path / "busnum").read_text().strip().zfill(3)
-            devnum = (dev_path / "devnum").read_text().strip().zfill(3)
-            name = lsusb_names.get((busnum, devnum), "")
-        except OSError:
-            pass  # device vanished or sysfs entry unreadable; keep the name empty
+def _chipset(vid: str, pid: str) -> Optional[UsbChipset]:
+    return next((cs for cs in USB_CHIPSET_DB if (vid, pid) in cs.vid_pids), None)
 
-        if not matched_chipset:
-            wifi_keywords = ("wireless", "wlan", "wifi", "802.11", "wi-fi", "mediatek", "ralink")
-            if not any(k in name.lower() for k in wifi_keywords):
-                continue
 
-        iface, driver = _find_usb_iface_by_path(dev_path)
-        devices.append(
-            UsbWifiDevice(
-                vid=vid,
-                pid=pid,
-                name=name,
-                interface=iface,
-                driver=driver,
-                chipset_db=matched_chipset,
-            )
+def _device(dev_path: Path, names: Dict[Tuple[str, str], str]) -> Optional[UsbWifiDevice]:
+    """The Wi-Fi adapter at ``dev_path`` in sysfs; None if it is something else (or gone)."""
+    try:
+        vid = (dev_path / "idVendor").read_text().strip().lower()
+        pid = (dev_path / "idProduct").read_text().strip().lower()
+    except OSError:
+        return None  # not a device (a hub port, an interface), or it vanished
+    try:
+        bus_device = (
+            (dev_path / "busnum").read_text().strip().zfill(3),
+            (dev_path / "devnum").read_text().strip().zfill(3),
         )
+        name = names.get(bus_device, "")
+    except OSError:
+        name = ""  # device vanished or sysfs entry unreadable; keep the name empty
+    chipset = _chipset(vid, pid)
+    iface, driver = _find_usb_iface_by_path(dev_path)
+    driver_cd = (vid, pid) in DRIVER_CD_IDS
+    if not chipset and not driver_cd and not _looks_like_wifi(dev_path, iface, name):
+        return None
+    return UsbWifiDevice(
+        vid=vid, pid=pid, name=name, interface=iface, driver=driver, chipset_db=chipset, driver_cd=driver_cd
+    )
 
-    return devices
+
+# USB interface classes of devices that are never a Wi-Fi adapter: audio, HID
+# (keyboards, mice and their "wireless" receivers), mass storage, Bluetooth.
+_NOT_WIFI_CLASSES = frozenset({"01", "03", "08", "e0"})
+_WIFI_KEYWORDS = ("wireless", "wlan", "wifi", "802.11", "wi-fi", "mediatek", "ralink")
+
+
+def _looks_like_wifi(dev_path: Path, iface: Optional[str], name: str) -> bool:
+    """Is a USB device that isn't in the chipset list a Wi-Fi adapter?"""
+    if iface is not None and (paths.SYSFS_NET / iface / "phy80211").exists():
+        return True  # the kernel already says so
+    if not any(k in name.lower() for k in _WIFI_KEYWORDS):
+        return False
+    classes = set()
+    try:
+        for sub in dev_path.iterdir():
+            try:
+                classes.add((sub / "bInterfaceClass").read_text().strip().lower())
+            except OSError:
+                continue  # not an interface directory
+    except OSError:
+        return True  # unplugged meanwhile; trust the name
+    return not classes or not classes <= _NOT_WIFI_CLASSES
 
 
 def _find_usb_iface_by_path(dev_path: Path) -> Tuple[Optional[str], Optional[str]]:

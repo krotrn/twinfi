@@ -49,7 +49,19 @@ p2p = ["jeepney>=0.7"]
 # Development tools (PEP 735): `uv sync` installs them automatically;
 # with pip >= 25.1: `pip install -e . --group dev`. Or just `make dev`.
 [dependency-groups]
-dev = ["coverage[toml]>=7.16", "ruff>=0.16", "mypy>=2.4", "jeepney>=0.7"]
+dev = ["coverage[toml]>=7.16", "ruff>=0.16", "mypy>=2.4", "pyright[nodejs]>=1.1.414", "jeepney>=0.7"]
+# Type information for the GUI's GTK 4 / libadwaita code. The stubs depend on
+# PyGObject, which needs C libraries to build; the type checker doesn't need it
+# (the app uses the distribution's copy). uv leaves it out (below); with pip,
+# `make dev` installs the stubs with --no-deps.
+typing = ["pygobject-stubs==2.20.0"]
+
+[tool.uv]
+default-groups = ["dev", "typing"]
+override-dependencies = ["pygobject; sys_platform == 'never'"]
+
+[tool.uv.config-settings-package]
+pygobject-stubs = { config = "Gtk4,Gdk4" }
 
 [project.urls]
 Homepage = "https://krotrn.github.io/twinfi/"
@@ -80,40 +92,114 @@ target-version = "py310"
 extend-exclude = ["packaging/*/out"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+# C90, PLR0912, PLR0915: keep functions small (complexity, branches, statements);
+# split one that grows past them rather than raising the limits.
+# BLE: a bare `except Exception` says why in a noqa comment (or logs the traceback).
+# PLW0603: no `global`; keep process state in an object.
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PLR0912", "PLR0915", "BLE", "PLW0603"]
 ignore = [
   "UP006", "UP007", "UP035", "UP045",  # keep typing.List/Optional; switching is churn without benefit
   "SIM105",                   # explicit try/except/pass reads clearer here
   "B008",
 ]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E501", "SIM117"]
 
+[tool.pyright]
+# A second type checker for the code that ships: it reports what mypy can't,
+# such as reading a TypedDict key the type marks optional. Tests are left to
+# mypy (strict), which covers them; they read keys they have just checked.
+include = ["twinfi_cli", "twinfi_gui", "scripts"]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"
+stubPath = "typings"
+# PyGObject and qrcode come from the distribution; the stubs are enough here.
+reportMissingModuleSource = false
+
 [tool.mypy]
 python_version = "3.10"
-# The GUI's GTK modules need PyGObject from the distribution; its non-GTK
-# logic (unit-tested like the CLI) is checked.
-files = ["twinfi_cli", "twinfi_gui/backend.py", "twinfi_gui/helpers.py"]
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
+# The GUI's GTK code is checked against the GTK 4 / libadwaita stubs of the
+# "typing" dependency group (pygobject-stubs), not PyGObject itself.
+files = ["twinfi_cli", "twinfi_gui", "tests", "scripts"]
+strict = true
+# No `Any` written in the code: JSON documents are typed in twinfi_cli/schema.py.
+disallow_any_explicit = true
 
+# Stubs for the optional libraries without type information (jeepney, qrcode).
+mypy_path = "typings"
+
+# Modules with no `Any` at all, not even one a library hands back. The others
+# are left out because of what they call: re match groups and sys.stdin are
+# `str | Any` / `TextIO | Any` in typeshed, and so are argparse, dataclasses.fields,
+# GObject properties and unittest.mock.
 [[tool.mypy.overrides]]
-module = ["jeepney.*", "qrcode.*"]  # optional extras without type information
-ignore_missing_imports = true
+module = [
+    "tests.documents",
+    "twinfi_cli.cmd.clients",
+    "twinfi_cli.cmd.detect",
+    "twinfi_cli.cmd.hotspot",
+    "twinfi_cli.cmd.profile",
+    "twinfi_cli.cmd.qr",
+    "twinfi_cli.cmd.service",
+    "twinfi_cli.cmd.status",
+    "twinfi_cli.cmd.usb",
+    "twinfi_cli.config.model",
+    "twinfi_cli.config.store",
+    "twinfi_cli.core.errors",
+    "twinfi_cli.core.fsutil",
+    "twinfi_cli.core.lock",
+    "twinfi_cli.core.log",
+    "twinfi_cli.core.paths",
+    "twinfi_cli.core.shell",
+    "twinfi_cli.hw.capability",
+    "twinfi_cli.legacy",
+    "twinfi_cli.net.channels",
+    "twinfi_cli.net.dnsmasq",
+    "twinfi_cli.net.hostapd",
+    "twinfi_cli.net.iface",
+    "twinfi_cli.net.nm",
+    "twinfi_cli.net.radio",
+    "twinfi_cli.net.supervisor",
+    "twinfi_cli.net.transaction",
+    "twinfi_cli.services.autostart",
+    "twinfi_cli.services.detect",
+    "twinfi_cli.services.guard",
+    "twinfi_cli.services.hotspot",
+    "twinfi_cli.services.lifecycle",
+    "twinfi_cli.services.live",
+    "twinfi_cli.services.overview",
+    "twinfi_cli.services.starting",
+    "twinfi_cli.services.watch",
+    "twinfi_cli.share",
+    "twinfi_gui.app",
+    "twinfi_gui.backend",
+    "twinfi_gui.pages.clients",
+    "twinfi_gui.pages.hotspot",
+    "twinfi_gui.protocols",
+    "twinfi_gui.share",
+    "twinfi_gui.window",
+]
+disallow_any_expr = true
 
 [tool.coverage.run]
 branch = true
 source = ["twinfi_cli", "twinfi_gui"]
 # GTK widget code needs a display, and the tray needs PyGObject and a D-Bus
-# session; scripts/gui_smoke.py exercises both in the CI "gui" job.
+# session; scripts/gui_smoke.py exercises both in the CI "gui" job. The
+# window's protocols are type declarations for mypy, imported only by the GTK code.
 omit = [
   "*/__main__.py",
   "twinfi_gui/app.py",
   "twinfi_gui/compat.py",
+  "twinfi_gui/protocols.py",
   "twinfi_gui/share.py",
-  "twinfi_gui/tray.py",
+  "twinfi_gui/tray/bus.py",
+  "twinfi_gui/tray/item.py",
+  "twinfi_gui/tray/pixmaps.py",
   "twinfi_gui/window.py",
   "twinfi_gui/pages/*",
 ]

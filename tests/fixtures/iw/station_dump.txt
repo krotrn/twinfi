@@ -1,0 +1,37 @@
+Station 3a:1f:9c:22:6e:41 (on wlo1_ap)
+	inactive time:	1840 ms
+	rx bytes:	84213377
+	rx packets:	201377
+	tx bytes:	1203398811
+	tx packets:	874120
+	tx retries:	1204
+	tx failed:	3
+	beacon loss:	0
+	beacon rx:	0
+	rx drop misc:	12
+	signal:  	-52 [-54, -55] dBm
+	signal avg:	-53 [-55, -56] dBm
+	tx bitrate:	866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2
+	tx duration:	30212884 us
+	rx bitrate:	780.0 MBit/s VHT-MCS 8 80MHz short GI VHT-NSS 2
+	rx duration:	0 us
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		yes
+	TDLS peer:	no
+	DTIM period:	2
+	beacon interval:100
+	short slot time:yes
+	connected time:	1502 seconds
+	associated at [boottime]:	8132.412s
+	associated at:	1765881337610 ms
+	current time:	1765882839921 ms
+Station D4:6E:0E:11:9A:02 (on wlo1_ap)
+	inactive time:	30120 ms
+	rx bytes:	9912
+	tx bytes:	44120
+	signal:  	-78 dBm
+	connected time:	42 seconds

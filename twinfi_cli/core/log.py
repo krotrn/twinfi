@@ -10,25 +10,26 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import paths
 
 MAX_BYTES = 1024 * 1024
-_stopped = False
+_stopped = threading.Event()  # set by stop(); an Event, so no module global is rebound
 
 
 def stop() -> None:
     """Write nothing more in this process (`twinfi uninstall` has deleted the log)."""
-    global _stopped
-    _stopped = True
+    _stopped.set()
 
 
 def debug_enabled() -> bool:
     return os.environ.get("TWINFI_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _json_safe(value):
+def _json_safe(value: object) -> object:
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, dict):
@@ -38,7 +39,7 @@ def _json_safe(value):
     return str(value)
 
 
-def _rotate_if_needed(path) -> None:
+def _rotate_if_needed(path: Path) -> None:
     try:
         if path.stat().st_size > MAX_BYTES:
             os.replace(path, path.with_name(path.name + ".1"))
@@ -46,8 +47,8 @@ def _rotate_if_needed(path) -> None:
         pass  # rotation is best-effort; logging continues in the same file
 
 
-def event(level: str, name: str, **fields) -> None:
-    if _stopped or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
+def event(level: str, name: str, **fields: object) -> None:
+    if _stopped.is_set() or (os.geteuid() != 0 and not os.environ.get("TWINFI_LOG_PATH")):
         return
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),

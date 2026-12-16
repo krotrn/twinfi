@@ -7,10 +7,12 @@ hand-written scripts drifted from the real CLI.
 from __future__ import annotations
 
 import argparse
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from ..config import model, store
 from ..core.errors import UsageError
+from .args import Args
+from .registry import build_parser
 
 Spec = Dict[str, Tuple[str, List[str], List[str]]]  # command -> (help, options, subcommands)
 
@@ -19,7 +21,7 @@ PROFILE_ACTIONS = ("show", "use", "delete")
 PROFILE_NAMES = "twinfi completion --profile-names 2>/dev/null"
 
 
-def _subparsers(parser: argparse.ArgumentParser):
+def _subparsers(parser: argparse.ArgumentParser) -> Optional[argparse._SubParsersAction[argparse.ArgumentParser]]:
     for action in parser._actions:  # noqa: SLF001 - argparse has no public API for this
         if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
             return action
@@ -38,6 +40,8 @@ def _options(parser: argparse.ArgumentParser) -> List[str]:
 
 def spec(parser: argparse.ArgumentParser) -> Spec:
     sub = _subparsers(parser)
+    if sub is None:
+        return {}
     helps = {a.dest: a.help or "" for a in sub._choices_actions}  # noqa: SLF001
     result: Spec = {}
     for name, child in sub.choices.items():
@@ -142,11 +146,12 @@ def fish(s: Spec) -> str:
 GENERATORS = {"bash": bash, "zsh": zsh, "fish": fish}
 
 
-def cmd_completion(args) -> int:
+def cmd_completion(args: Args) -> int:
     if args.profile_names:
         print("\n".join(model.profile_names(store.load())))
         return 0
     if not args.shell:
-        raise UsageError("Choose a shell: twinfi completion bash|zsh|fish")
-    print(GENERATORS[args.shell](spec(args.parser)))
+        raise UsageError(f"Choose a shell: twinfi completion {'|'.join(GENERATORS)}")
+
+    print(GENERATORS[args.shell](spec(build_parser())))
     return 0

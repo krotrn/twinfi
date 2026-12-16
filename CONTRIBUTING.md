@@ -40,7 +40,8 @@ python3 -m venv .venv && . .venv/bin/activate && make dev
 make check      # lint + format check + type check + tests with coverage
 ```
 
-`make dev` installs the dev tools (ruff, mypy, coverage) into whichever environment
+`make dev` installs the dev tools (ruff, mypy, pyright, coverage) and the GTK 4 /
+libadwaita type stubs (pygobject-stubs, without PyGObject itself) into whichever environment
 is active, using uv when available. The dev tools are a PEP 735 dependency
 group (`[dependency-groups]` in `pyproject.toml`), so `uv sync` installs them
 by default. For the desktop app inside a venv, create it with
@@ -54,7 +55,7 @@ The test suite needs **no root and no WiFi hardware**:
 make test       # python -m unittest discover -s tests -t .
 make coverage   # same, with a coverage report (CI requires ≥ 94 %)
 make lint       # ruff check + ruff format --check
-make typecheck  # mypy (the CLI and the GUI's non-GTK modules)
+make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts); pyright
 make fmt        # apply formatting
 make gui        # run the desktop app from this checkout
 make gui-smoke  # build every GUI view headlessly (see below)
@@ -105,9 +106,12 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
 ## Guidelines
 
 - Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Keep dependencies
-  pointing down the layers: `cmd` → `services` → `net`/`hw`/`config` → `core`.
+  pointing down the layers: `cmd` → `services` → `net`/`hw`/`config` → `core`
+  (`tests/unit/test_architecture.py` checks it).
 - Start processes only through `core.shell.run` with an argv list. Never
   `shell=True`, and never put secrets in argv.
+- Show a secret only through `output.reveal_secret`, `reveal_field` or
+  `reveal_document`, never `print` or `output.info` (which is logged).
 - Library code raises `TwinfiError` subclasses with `hints`. It doesn't print
   advice or call `sys.exit`.
 - Any change to system state must be undoable: register a rollback step in the
@@ -121,7 +125,21 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
   (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `ci:`, `chore:`).
 - Add a line to `CHANGELOG.md` under "Unreleased" for user-visible changes.
 - `--json` output is a public interface ([docs/json-output.md](docs/json-output.md)):
-  add keys freely, and document renames or removals in the changelog.
+  add keys freely, and document renames or removals in the changelog. Add a
+  key to its `TypedDict` in `twinfi_cli/schema.py` too; the integration tests
+  fail on keys the type doesn't declare.
+- Keep functions small: ruff rejects complexity over 10 and too many
+  branches or statements. Split a long function into named steps, and
+  dispatch on a value with a table rather than an if/elif chain. Declare a
+  fact once: a new command is one `Command` in `cmd/registry.py`; a new setting value
+  goes in `config/validate.py` (the CLI and the app follow it).
+- Everything is typed, tests included: write no `Any` (mypy rejects it). Give
+  JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`, or
+  with `schema.conforms` for a whole document; don't `cast`. Annotate what
+  `json.load` returns as `object`. The modules listed under
+  `disallow_any_expr` in `pyproject.toml` may not use an `Any` a library
+  returns either; add a module there once it has none. A new call into
+  jeepney or qrcode needs its signature in `typings/`.
 
 ## Releasing (maintainers)
 

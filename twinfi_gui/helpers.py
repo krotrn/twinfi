@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple, Optional, Tuple
+from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+
+from twinfi_cli import units
+from twinfi_cli.config import validate
+from twinfi_cli.schema import AutostartJson, ClientJson, Detect, Status, StatusConfig
+from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
 # The tray shows the app's own icon: theme Wi-Fi icons look like the network applet's.
@@ -15,9 +22,10 @@ TRAY_ICON_OFF = f"{APP_ID}-off-symbolic"
 TRAY_ICON_ERROR = f"{APP_ID}-error-symbolic"
 TRAY_ICONS = (TRAY_ICON_ON, TRAY_ICON_OFF, TRAY_ICON_ERROR)
 POLL_INTERVAL = 5  # seconds between status refreshes
+HIDDEN_POLL_INTERVAL = 15  # the same while only the tray shows the status
 
 
-def tray_icons_installed(environ: Optional[dict] = None) -> bool:
+def tray_icons_installed(environ: Optional[Mapping[str, str]] = None) -> bool:
     """True when the system icon theme has the tray icons.
 
     Looks in ``$XDG_DATA_HOME/icons`` and each ``$XDG_DATA_DIRS`` entry's
@@ -33,21 +41,102 @@ def tray_icons_installed(environ: Optional[dict] = None) -> bool:
     return all(any((root / "hicolor/symbolic/apps" / f"{name}.svg").is_file() for root in roots) for name in TRAY_ICONS)
 
 
-BANDS = [("auto", "Automatic"), ("bg", "2.4 GHz"), ("a", "5 GHz")]
-# The ``method`` setting: (value, label, what it means).
-METHODS = [
-    ("auto", "Automatic", "Best for your card and network"),
-    ("hostapd", "hostapd", "Same channel; fastest; device control"),
-    ("nmcli", "NetworkManager", "Same channel; no blocking or allowlist"),
-    ("p2p", "Wi-Fi Direct", "Own channel; shares the radio's speed"),
-    ("nmcli-single", "Hotspot only", "Wi-Fi disconnects while it runs"),
-]
-# The ``width`` setting: (value, label, what it means).
-WIDTHS = [
-    ("auto", "Automatic", "Fast where it's known to work"),
-    ("wide", "Fastest", "Wide channel and Wi-Fi 6 if the card can"),
-    ("20", "Most compatible", "20 MHz channel; try this if devices drop"),
-]
+class Choice(NamedTuple):
+    value: str  # what the CLI takes
+    label: str
+    about: str = ""  # what it means, for a row's subtitle
+
+
+class Choices:
+    """A setting's options in a combo row: position <-> value, the first being the fallback."""
+
+    def __init__(self, items: Sequence[Choice]):
+        if not items:
+            raise ValueError("A setting needs at least one choice.")
+        self.items: Tuple[Choice, ...] = tuple(items)
+
+    @classmethod
+    def of(cls, values: Sequence[str], text: Mapping[str, Tuple[str, str]]) -> Choices:
+        """``values`` (the CLI's, in its order) worded by ``text``; one without wording is a bug."""
+        missing = [value for value in values if value not in text]
+        if missing:
+            raise ValueError(f"No label for {', '.join(missing)}")
+        return cls([Choice(value, *text[value]) for value in values])
+
+    def __iter__(self) -> Iterator[Choice]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    @property
+    def values(self) -> List[str]:
+        return [choice.value for choice in self.items]
+
+    @property
+    def labels(self) -> List[str]:
+        return [choice.label for choice in self.items]
+
+    def at(self, index: int) -> Choice:
+        """The choice at a row's selected position; the first if there is none there."""
+        return self.items[index] if 0 <= index < len(self.items) else self.items[0]
+
+    def index(self, value: Optional[str]) -> int:
+        """The position of ``value``; 0 (the first, usually "automatic") if it isn't a choice."""
+        return next((i for i, choice in enumerate(self.items) if choice.value == value), 0)
+
+    def get(self, value: Optional[str]) -> Optional[Choice]:
+        return next((choice for choice in self.items if choice.value == value), None)
+
+
+# The settings' values come from the CLI (twinfi_cli/config/validate.py); the app
+# only words them, so a value added there must be worded here (the import fails).
+BANDS = Choices.of(validate.BANDS, {"auto": ("Automatic", ""), **{b: (validate.band_name(b), "") for b in ("bg", "a")}})
+METHODS = Choices.of(
+    validate.METHODS,
+    {
+        "auto": ("Automatic", "Best for your card and network"),
+        "hostapd": ("hostapd", "Same channel; fastest; device control"),
+        "nmcli": ("NetworkManager", "Same channel; no blocking or allowlist"),
+        "p2p": ("Wi-Fi Direct", "Own channel; shares the radio's speed"),
+        "nmcli-single": ("Hotspot only", "Wi-Fi disconnects while it runs"),
+    },
+)
+WIDTHS = Choices.of(
+    validate.WIDTHS,
+    {
+        "auto": ("Automatic", "Fast where it's known to work"),
+        "wide": ("Fastest", "Wide channel and Wi-Fi 6 if the card can"),
+        "20": ("Most compatible", "20 MHz channel; try this if devices drop"),
+    },
+)
+SECURITY = Choices.of(
+    validate.SECURITY,
+    {
+        "auto": ("WPA2 and WPA3", "WPA3 for devices that support it, in hostapd mode"),
+        "wpa2": ("WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
+    },
+)
+METERED = Choices.of(
+    validate.METERED,
+    {
+        "auto": ("Automatic", "Phones save data when this computer's connection is metered"),
+        "yes": ("Metered", "Phones hold back updates and backups on the hotspot"),
+        "no": ("Not metered", "Phones use the hotspot like any Wi-Fi"),
+    },
+)
+
+
+def security_note(security: str, method: str) -> str:
+    """The Security row's subtitle: what the choice means with the chosen method."""
+    if security == "auto" and method not in ("auto", "hostapd"):
+        chosen = METHODS.get(method)
+        return f"With the {chosen.label if chosen else method} method: WPA2 only. WPA3 needs hostapd"
+    chosen = SECURITY.get(security)
+    return chosen.about if chosen else ""
+
+
+_MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 # Channels people can pick; the card may still forbid some (twinfi then says so).
 CHANNELS = {
     "bg": [str(n) for n in range(1, 14)],
@@ -56,28 +145,120 @@ CHANNELS = {
 CHANNELS["auto"] = CHANNELS["bg"] + CHANNELS["a"]
 
 
-def channel_options(band: str) -> list:
-    """(value, label) choices for the channel setting on ``band``, "auto" first."""
-    return [("auto", "Automatic (least crowded)")] + [(c, f"Channel {c}") for c in CHANNELS.get(band, CHANNELS["bg"])]
+def channel_options(band: str) -> Choices:
+    """The channel setting's choices on ``band``, "auto" first."""
+    channels = CHANNELS.get(band, CHANNELS["bg"])
+    return Choices([Choice("auto", "Automatic (least crowded)")] + [Choice(c, f"Channel {c}") for c in channels])
 
 
-def index_of(options: list, value) -> int:
-    """Position of ``value`` among (value, ...) tuples, or 0 (the first, "automatic") if absent."""
-    return next((i for i, option in enumerate(options) if option[0] == value), 0)
+IDLE_STOP_PRESETS = (15, 30, 60, 120)  # minutes
 
 
-def escape_wifi_field(value: str) -> str:
-    for ch in ("\\", ";", ",", ":", '"'):
-        value = value.replace(ch, "\\" + ch)
-    return value
+def idle_stop_value(minutes: Optional[int]) -> str:
+    """The idle_stop setting as the CLI takes it: "off" or a number of minutes."""
+    return str(minutes) if minutes else "off"
 
 
-def wifi_share_string(ssid: str, password: str, hidden: bool = False) -> str:
-    """The ``WIFI:`` payload phone cameras understand; ``H:true`` for hidden networks."""
-    if not ssid or not password:
-        return ""
-    tail = "H:true;" if hidden else ""
-    return f"WIFI:T:WPA;S:{escape_wifi_field(ssid)};P:{escape_wifi_field(password)};{tail};"
+def idle_stop_options(minutes: Optional[int]) -> Choices:
+    """The idle_stop row's choices, "never" first; a time set with the CLI is kept as a choice."""
+    times = sorted(set(IDLE_STOP_PRESETS) | ({minutes} if minutes else set()))
+    return Choices(
+        [Choice("off", "Never", "The hotspot runs until you stop it")]
+        + [Choice(str(m), f"After {units.duration(m * 60)}", "When no device is connected") for m in times]
+    )
+
+
+DATA_CAP_PRESETS = (500, 1000, 2000, 5000, 10000)  # MB
+
+
+def data_cap_value(mb: Optional[int]) -> str:
+    """The data_cap setting as the CLI takes it: "off" or a number of MB."""
+    return str(mb) if mb else "off"
+
+
+def data_cap_options(mb: Optional[int]) -> Choices:
+    """The data_cap row's choices, "no cap" first; a size set with the CLI is kept as a choice."""
+    sizes = sorted(set(DATA_CAP_PRESETS) | ({mb} if mb else set()))
+    return Choices(
+        [Choice("off", "No cap", "Devices use as much as they like")]
+        + [Choice(str(s), units.megabytes(s), "Then that device is slowed until the hotspot stops") for s in sizes]
+    )
+
+
+@dataclass(frozen=True)
+class NetworkForm:
+    """What the Settings tab's network group holds, as chosen values."""
+
+    ssid: str
+    band: str
+    channel: str
+    width: str
+    security: str
+    metered: str
+    method: str
+    interface: str  # "": automatic
+    hidden: bool
+    isolate: bool  # devices reach the internet but not each other
+    allowed_macs: List[str]  # empty: anyone with the password
+    idle_stop: str  # "off" or minutes
+    data_cap: str  # "off" or MB per device
+
+    def unwatched_note(self, autostart: Optional[AutostartJson]) -> Optional[str]:
+        """What to say when this form asks for what only the watcher does, on a system where a
+        hotspot started from the app has none (only systemd gives it one); else None."""
+        if autostart is not None and autostart["init"] == "systemd":
+            return None
+        asked = [
+            name
+            for name, value in (("Stop when unused", self.idle_stop), ("Data cap", self.data_cap))
+            if value != "off"
+        ]
+        if not asked:
+            return None
+        need, them = ("need", "them") if len(asked) > 1 else ("needs", "it")
+        return (
+            f"{' and '.join(asked)} {need} the watcher, which this system runs only for Start at boot. "
+            f"A hotspot started from the app won't follow {them}."
+        )
+
+    def changes(self) -> Dict[str, str]:
+        """The form as ``twinfi config --set KEY=VALUE`` settings."""
+        return {
+            "ssid": self.ssid,
+            "band": self.band,
+            "interface": self.interface or "auto",
+            "hidden": "yes" if self.hidden else "no",
+            "isolate": "yes" if self.isolate else "no",
+            "method": self.method,
+            "channel": self.channel,
+            "width": self.width,
+            "security": self.security,
+            "metered": self.metered,
+            "allowed_macs": ",".join(self.allowed_macs),
+            "idle_stop": self.idle_stop,
+            "data_cap": self.data_cap,
+        }
+
+
+def parse_macs(text: str) -> List[str]:
+    """MAC addresses separated by commas or spaces, as the CLI takes them; ValueError names a bad one."""
+    macs: List[str] = []
+    for item in re.split(r"[,\s]+", text.strip()):
+        mac = item.lower().replace("-", ":")
+        if not item:
+            continue
+        if not _MAC_RE.match(mac):
+            raise ValueError(item)
+        if mac not in macs:
+            macs.append(mac)
+    return macs
+
+
+def deletable_profiles(config: StatusConfig, running: Optional[str] = None) -> List[str]:
+    """Profiles that ``twinfi profile delete`` accepts: not the active one, not "default",
+    not ``running``, the running hotspot's."""
+    keep = (config.get("active_profile"), "default", running)
+    return [name for name in config.get("profiles") or [] if name not in keep]
 
 
 def qr_pixels(payload: str, scale: int = 10, border: int = 2) -> Optional[Tuple[int, bytes]]:
@@ -85,21 +266,17 @@ def qr_pixels(payload: str, scale: int = 10, border: int = 2) -> Optional[Tuple[
 
     Drawn straight from qrcode's module matrix, so no imaging library is needed.
     """
-    try:
-        import qrcode
-    except ImportError:
+    matrix = qr_matrix(payload, border)
+    if matrix is None:
         return None
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=border)
-    qr.add_data(payload)
-    qr.make(fit=True)
-    matrix = qr.get_matrix()  # border included
     dark, light = b"\x00\x00\x00" * scale, b"\xff\xff\xff" * scale
     rgb = b"".join(b"".join(dark if module else light for module in row) * scale for row in matrix)
     return len(matrix) * scale, rgb
 
 
 def band_label(band: Optional[str]) -> str:
-    return dict(BANDS).get(band or "bg", "2.4 GHz")
+    chosen = BANDS.get(band or "bg")
+    return chosen.label if chosen else "2.4 GHz"
 
 
 def format_rate(kbps: Optional[int]) -> str:
@@ -108,46 +285,129 @@ def format_rate(kbps: Optional[int]) -> str:
     return f"{kbps / 1000:g} Mbit/s" if kbps >= 1000 else f"{kbps} kbit/s"
 
 
-def client_title(client: dict) -> str:
-    return client.get("hostname") or "Unknown device"
+def devices_summary(clients: Sequence[ClientJson], idle_stop_at: Optional[str]) -> str:
+    """The Hotspot tab's "Connected devices": how many, and when idle_stop ends a hotspot with none."""
+    count = len(clients)
+    stops = units.clock(idle_stop_at)
+    return f"{count} · stops at {stops} unless a device connects" if stops else str(count)
 
 
-def client_subtitle(client: dict) -> str:
+def client_title(client: ClientJson) -> str:
+    """The name you gave the device, else the one it gives itself."""
+    return client.get("name") or client.get("hostname") or "Unknown device"
+
+
+def saved_device(mac: str, names: Mapping[str, str]) -> Tuple[str, str]:
+    """Title and subtitle of a device that isn't connected: its name and MAC, or just the MAC."""
+    name = names.get(mac)
+    return (name, mac) if name else (mac, "")
+
+
+# A device back within this many seconds rejoined (a hotspot restart, a phone
+# waking up); it isn't announced again.
+REJOIN_SECONDS = 300.0
+
+
+class JoinTracker:
+    """Which devices joined the hotspot since the last status, to tell the user."""
+
+    def __init__(self) -> None:
+        self._last_seen: Dict[str, float] = {}  # MAC -> when it was last connected
+        self._watching = False  # a status with the hotspot up was seen: the rest are joins
+
+    def joined(self, data: Optional[Status], now: float) -> List[ClientJson]:
+        """The devices in ``data`` that weren't connected a moment ago, oldest status first."""
+        hotspot = data.get("hotspot") if data else None
+        if not data or not hotspot:
+            self._watching = False
+            return []
+        connected = data.get("clients") or []
+        new = [
+            client
+            for client in connected
+            if self._watching and now - self._last_seen.get(client["mac"], float("-inf")) > REJOIN_SECONDS
+        ]
+        # Devices already there when the app opens, or the hotspot starts, joined before: not news.
+        self._watching = True
+        self._last_seen.update((client["mac"], now) for client in connected)
+        return new
+
+
+def joined_message(clients: Sequence[ClientJson]) -> str:
+    """ "Pixel 8 joined the hotspot", or "3 devices joined the hotspot: …"."""
+    names = [client_title(client) for client in clients]
+    if len(names) == 1:
+        return f"{names[0]} joined the hotspot"
+    return f"{len(names)} devices joined the hotspot: {', '.join(names)}"
+
+
+def client_subtitle(client: ClientJson) -> str:
+    """Where the device is, then (on a second line) what it uses: the radio's numbers."""
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
-    if client.get("limit_kbps"):
-        parts.append(f"limited to {format_rate(client['limit_kbps'])}")
+    limit = client.get("limit_kbps")
+    if client.get("capped"):
+        parts.append(f"used its data cap, slowed to {format_rate(limit or 0)}")
+    elif limit:
+        parts.append(f"limited to {format_rate(limit)}")
+    usage = client_usage(client)
+    return " · ".join(p for p in parts if p) + (f"\n{usage}" if usage else "")
+
+
+def client_usage(client: ClientJson) -> str:
+    """ "↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min", leaving out what the driver didn't report."""
+    down, up = units.data_size(client.get("download_bytes")), units.data_size(client.get("upload_bytes"))
+    quality = units.signal_quality(client.get("signal_dbm"))
+    parts = [
+        " ".join(text for text in (f"↓ {down}" if down else "", f"↑ {up}" if up else "") if text),
+        since_start(client),
+        f"{quality} signal" if quality else "",
+        units.duration(client.get("connected_seconds")),
+    ]
     return " · ".join(p for p in parts if p)
 
 
-def hero_text(data: dict) -> tuple:
-    """(title, subtitle, icon) for the status hero."""
-    hotspot = data.get("hotspot")
+def since_start(client: ClientJson) -> str:
+    """ "1.8 GB since start" when the device used more than this connection shows (it reconnected)."""
+    used = client.get("used_bytes")
+    this = (client.get("download_bytes") or 0) + (client.get("upload_bytes") or 0)
+    return f"{units.data_size(used)} since start" if used is not None and used > this else ""
+
+
+def hero_text(data: Optional[Status]) -> Tuple[str, str, str]:
+    """(title, subtitle, icon) for the status hero; ``data`` None: twinfi couldn't be run."""
     if not data:
         return "Status unavailable", "Could not run twinfi.", "dialog-warning-symbolic"
+    hotspot = data.get("hotspot")
     if hotspot:
         count = len(data.get("clients") or [])
         devices = "1 device" if count == 1 else f"{count} devices"
-        return "Hotspot is on", f"{hotspot['ssid']} · {devices} connected", "network-wireless-hotspot-symbolic"
+        used = units.data_size(data.get("data_used_bytes"))
+        subtitle = f"{hotspot['ssid']} · {devices} connected" + (f" · {used} used" if used else "")
+        return "Hotspot is on", subtitle, "network-wireless-hotspot-symbolic"
     return "Hotspot is off", "Share this computer's internet over Wi-Fi.", "network-wireless-offline-symbolic"
 
 
-def uplink(data: dict) -> Optional[str]:
+def uplink(data: Status) -> Optional[str]:
     """SSID of the Wi-Fi connection the hotspot shares, if still connected."""
-    hotspot = data.get("hotspot") or {}
+    hotspot = data.get("hotspot")
+    if not hotspot:
+        return None
     for iface in data.get("interfaces") or []:
         if iface.get("name") == hotspot.get("base_interface") and iface.get("connected_ssid"):
             return iface["connected_ssid"]
     return None
 
 
-def capability_rows(detect: dict) -> list:
+def capability_rows(detect: Optional[Detect]) -> List[Tuple[str, str, bool]]:
     """(title, subtitle, ok) rows describing the hardware report."""
-    cap = detect.get("capability") or {}
+    if not detect:
+        return []
+    cap = detect.get("capability")
     if not cap:
         return []
     rows = [
-        ("Hotspot (AP mode)", "The card can act as an access point", cap.get("supports_ap")),
-        ("Keep Wi-Fi while hosting", "Hotspot and Wi-Fi connection at the same time", cap.get("ap_sta")),
+        ("Hotspot (AP mode)", "The card can act as an access point", bool(cap.get("supports_ap"))),
+        ("Keep Wi-Fi while hosting", "Hotspot and Wi-Fi connection at the same time", bool(cap.get("ap_sta"))),
     ]
     if cap.get("ap_sta"):
         p2p_ready = (detect.get("methods") or {}).get("p2p") == "ready"
@@ -157,7 +417,8 @@ def capability_rows(detect: dict) -> list:
             subtitle += " (as a Wi-Fi Direct group)"
         rows.append(("Independent channel", subtitle, bool(own_channel)))
     if "ap_frequencies" in cap:
-        five_ghz = any(f >= 5000 for f in cap["ap_frequencies"])
+        # 6 GHz (from 5925 MHz) doesn't count: Linux drivers don't host there.
+        five_ghz = any(5150 <= f < 5925 for f in cap["ap_frequencies"])
         rows.append(("Hotspot on 5 GHz", "Some 5 GHz channels allow starting a network", five_ghz))
     for name, state in (detect.get("methods") or {}).items():
         label = {"hostapd": "hostapd (client management)", "p2p": "Wi-Fi Direct (own channel)"}.get(
@@ -176,14 +437,14 @@ class MenuItem(NamedTuple):
     visible: bool = True
     toggle: str = ""  # "radio" or "checkmark" to show ``checked``
     checked: bool = False
-    children: tuple = ()
+    children: Tuple[MenuItem, ...] = ()
 
 
 SEPARATOR = MenuItem("-")
 AUTOSTART_INITS = ("systemd", "openrc", "runit")
 
 
-def tray_state(data: dict, busy: bool = False) -> tuple:
+def tray_state(data: Optional[Status], busy: bool = False) -> Tuple[str, str, str, List[MenuItem]]:
     """(icon, tooltip title, tooltip body, menu items) for the tray icon.
 
     Like the window, profile and band can be changed only while the hotspot is
@@ -191,20 +452,22 @@ def tray_state(data: dict, busy: bool = False) -> tuple:
     "autostart", "settings", "show", "quit".
     """
     title, subtitle, _ = hero_text(data)
-    hotspot = bool(data.get("hotspot"))
+    hotspot = bool(data and data.get("hotspot"))
     icon = TRAY_ICON_ERROR if not data else TRAY_ICON_ON if hotspot else TRAY_ICON_OFF
-    config = data.get("config") or {}
-    autostart = data.get("autostart") or {}
+    config = data.get("config") if data else None
+    autostart = data.get("autostart") if data else None
     if busy:
         title = "Working…"
     idle = bool(data) and not busy
+    active = config.get("active_profile") if config else None
     profiles = tuple(
-        MenuItem(f"profile:{name}", name, idle and not hotspot, True, "radio", name == config.get("active_profile"))
-        for name in config.get("profiles") or []
+        MenuItem(f"profile:{name}", name, idle and not hotspot, True, "radio", name == active)
+        for name in (config.get("profiles") if config else None) or []
     )
+    current_band = (config.get("band") if config else None) or "bg"
     bands = tuple(
-        MenuItem(f"band:{band}", label, idle and not hotspot, True, "radio", (config.get("band") or "bg") == band)
-        for band, label in BANDS
+        MenuItem(f"band:{band}", label, idle and not hotspot, True, "radio", current_band == band)
+        for band, label, _ in BANDS
     )
     items = [
         MenuItem("status", title, enabled=False),
@@ -219,9 +482,9 @@ def tray_state(data: dict, busy: bool = False) -> tuple:
             "autostart",
             "Start Automatically",
             idle,
-            autostart.get("init") in AUTOSTART_INITS,
+            bool(autostart and autostart.get("init") in AUTOSTART_INITS),
             "checkmark",
-            bool(autostart.get("enabled")),
+            bool(autostart and autostart.get("enabled")),
         ),
         MenuItem("settings", "Settings…"),
         SEPARATOR,
@@ -231,7 +494,7 @@ def tray_state(data: dict, busy: bool = False) -> tuple:
     return icon, title, subtitle, items
 
 
-def tray_status(data: dict, busy: bool = False, hide_when_off: bool = False) -> str:
+def tray_status(data: Optional[Status], busy: bool = False, hide_when_off: bool = False) -> str:
     """StatusNotifierItem ``Status``: "Passive" lets the panel hide the icon.
 
     Only while the hotspot is known to be off and nothing is in progress, so an
@@ -242,20 +505,33 @@ def tray_status(data: dict, busy: bool = False, hide_when_off: bool = False) -> 
     return "Active"
 
 
-def band_change(config: dict, band: str) -> dict:
+def band_change(config: Optional[StatusConfig], band: str) -> Dict[str, str]:
     """Settings to save for a band switch; a fixed channel that doesn't fit it becomes automatic."""
     changes = {"band": band}
-    channel = config.get("channel") or "auto"
+    channel = (config.get("channel") if config else None) or "auto"
     # With an automatic band, a fixed channel would decide the band.
     if channel != "auto" and (band == "auto" or channel not in CHANNELS.get(band, [])):
         changes["channel"] = "auto"
     return changes
 
 
-def login_entry_path(env=os.environ) -> Path:
+def login_entry_path(env: Mapping[str, str] = os.environ) -> Path:
     """The XDG autostart entry that starts the app in the tray at login."""
     config = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
     return Path(config) / "autostart" / f"{APP_ID}.desktop"
+
+
+def desktop_exec_arg(arg: str) -> str:
+    """``arg`` written for a .desktop ``Exec=`` line (Desktop Entry spec, "The Exec key").
+
+    Arguments with spaces or shell characters must be in double quotes, with
+    ``"`` `` ` `` ``$`` ``\\`` escaped inside; ``%`` is a field code unless doubled. The
+    file format then escapes each backslash once more.
+    """
+    arg = arg.replace("%", "%%")
+    if any(ch in arg for ch in " \t\n\"'\\><~|&;$*?#()`"):
+        arg = '"' + "".join("\\" + ch if ch in '"`$\\' else ch for ch in arg) + '"'
+    return arg.replace("\\", "\\\\")
 
 
 def login_entry(exe: Optional[str] = None) -> str:
@@ -265,7 +541,7 @@ def login_entry(exe: Optional[str] = None) -> str:
         "Type=Application\n"
         "Name=Hotspot (twinfi)\n"
         "Comment=Show the hotspot in the system tray\n"
-        f"Exec={exe} --background\n"
+        f"Exec={desktop_exec_arg(exe)} --background\n"
         f"Icon={APP_ID}\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"
@@ -282,22 +558,35 @@ def set_login_start(enabled: bool, path: Optional[Path] = None) -> None:
         path.unlink()
 
 
-def gui_prefs_path(env=os.environ) -> Path:
+def gui_prefs_path(env: Mapping[str, str] = os.environ) -> Path:
     """Per-user settings of the GTK app (the hotspot's own settings are system-wide)."""
     config = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
     return Path(config) / "twinfi" / "gui.json"
 
 
-def load_gui_prefs(path: Optional[Path] = None) -> dict:
+class GuiPrefs(TypedDict, total=False):
+    tray_hide_when_off: bool  # let the panel hide the tray icon while the hotspot is off
+    notify_joins: bool  # say when a device joins the hotspot (default: yes)
+
+
+def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
     """The saved settings; {} when there are none or the file is unreadable."""
     try:
-        prefs = json.loads((path or gui_prefs_path()).read_text(encoding="utf-8"))
+        saved: object = json.loads((path or gui_prefs_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return prefs if isinstance(prefs, dict) else {}
+    prefs: GuiPrefs = {}
+    if not isinstance(saved, dict):
+        return prefs
+    hide, notify = saved.get("tray_hide_when_off"), saved.get("notify_joins")
+    if isinstance(hide, bool):
+        prefs["tray_hide_when_off"] = hide
+    if isinstance(notify, bool):
+        prefs["notify_joins"] = notify
+    return prefs
 
 
-def save_gui_prefs(prefs: dict, path: Optional[Path] = None) -> None:
+def save_gui_prefs(prefs: GuiPrefs, path: Optional[Path] = None) -> None:
     """Write the settings (raises OSError)."""
     path = path or gui_prefs_path()
     path.parent.mkdir(parents=True, exist_ok=True)

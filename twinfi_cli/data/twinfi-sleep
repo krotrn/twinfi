@@ -4,8 +4,12 @@
 #   pm-utils: /etc/pm/sleep.d/10_twinfi                    ($1 = suspend|resume|...)
 #
 # When twinfi.service is running, the service notices the hotspot is gone after
-# resume and restarts it once WiFi reconnects, so this hook does nothing.
-# It only handles hotspots started by hand with `sudo twinfi start`.
+# resume and restarts it once WiFi reconnects, so this hook does nothing. The
+# watcher `twinfi start` launches on systemd (twinfi-watch.service) does the
+# same, with the options the hotspot was started with (--method,
+# --allow-disconnect, --interface): a plain `twinfi start` here would lose them.
+# So this hook only handles hotspots that nothing watches: `stop --for-resume`
+# saves those options in $MARKER and `start --resume` starts with them again.
 
 TWINFI="$(command -v twinfi || echo /usr/bin/twinfi)"
 MARKER="${TWINFI_RUN_DIR:-/run/twinfi}/resume-pending"
@@ -16,26 +20,28 @@ case "$1" in
     *) exit 0 ;;
 esac
 
-if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet twinfi.service; then
-    exit 0
+if command -v systemctl >/dev/null 2>&1; then
+    for unit in twinfi.service twinfi-watch.service; do
+        systemctl is-active --quiet "$unit" && exit 0
+    done
 fi
 
 case "$action" in
     sleep)
         if "$TWINFI" status --check; then
-            "$TWINFI" stop >/dev/null 2>&1 && touch "$MARKER"
+            "$TWINFI" stop --for-resume >/dev/null 2>&1
         fi
         ;;
     wake)
+        # start --resume removes the marker itself, after reading the options in it.
         [ -f "$MARKER" ] || exit 0
-        rm -f "$MARKER"
         # Don't block resume. Wait for WiFi to reassociate (--wait-sta) so the
         # hotspot shares its channel. systemd-run puts the start outside the
         # sleep unit, which would otherwise kill it once this hook returns.
         if command -v systemd-run >/dev/null 2>&1; then
-            systemd-run --no-block --collect --unit=twinfi-resume "$TWINFI" start --wait-sta 30 >/dev/null 2>&1
+            systemd-run --no-block --collect --unit=twinfi-resume "$TWINFI" start --resume --wait-sta 30 >/dev/null 2>&1
         else
-            ("$TWINFI" start --wait-sta 30 >/dev/null 2>&1 &)
+            ("$TWINFI" start --resume --wait-sta 30 >/dev/null 2>&1 &)
         fi
         ;;
 esac

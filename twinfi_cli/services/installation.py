@@ -26,7 +26,6 @@ from ..core.errors import SetupError
 REPO = "krotrn/twinfi"
 LATEST = f"https://github.com/{REPO}/releases/latest/download"
 PPA = "ppa:krotrn/apsta"
-PACMAN_CONF = Path("/etc/pacman.conf")
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]  # the directory holding twinfi_cli
 DOWNLOAD_TIMEOUT = 60
 
@@ -85,9 +84,10 @@ class Release:
 def _download(url: str) -> bytes:
     try:
         with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
-            return response.read()
+            data: bytes = response.read()
+        return data
     except (urllib.error.URLError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         raise SetupError(f"Could not download {url}: {reason}", hints=["Check the internet connection."]) from exc
 
 
@@ -166,13 +166,13 @@ def without_pacman_repo(text: str) -> str:
 
 def remove_pacman_repo() -> bool:
     try:
-        text = PACMAN_CONF.read_text(encoding="utf-8")
+        text = paths.PACMAN_CONF.read_text(encoding="utf-8")
     except FileNotFoundError:
         return False
     updated = without_pacman_repo(text)
     if updated == text:
         return False
-    fsutil.atomic_write(PACMAN_CONF, updated, mode=0o644)
+    fsutil.atomic_write(paths.PACMAN_CONF, updated, mode=0o644)
     return True
 
 

@@ -15,10 +15,16 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from ..core import paths, shell
 from ..core.errors import SetupError
+from ..schema import FirewallRecord
+
+# A backend's own record of what it changed, for its revert().
+UndoData = Dict[str, List[str]]
+# In a backend's undo data: the hotspot interface whose devices may not be routed to each other.
+ISOLATED = "isolated"
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +61,16 @@ class IptablesBackend:
 
     @staticmethod
     def caveats(ap_iface: str) -> List[str]:
-        return []
+        # iptables may run on nftables (iptables-nft) next to native nftables tables, such
+        # as Arch's default nftables.conf, whose drop policies twinfi's rules can't override.
+        # Its own "ip filter" table doesn't count: twinfi's rules come first there (ufw, Docker).
+        return nft_drop_caveats(ap_iface, skip_tables={("ip", "filter")})
 
     @staticmethod
-    def rules(ap_iface: str, subnet: str) -> List[Tuple[str, str, List[str]]]:
+    def rules(ap_iface: str, subnet: str, isolate: bool = False) -> List[Tuple[str, str, List[str]]]:
         tag = ["-m", "comment", "--comment", COMMENT]
+        # Each rule is inserted first, so the drop, listed last, comes before the accepts.
+        hairpin = [("filter", "FORWARD", ["-i", ap_iface, "-o", ap_iface, *tag, "-j", "DROP"])] if isolate else []
         return [
             # No "-o <iface>": traffic may leave via ethernet, a VPN, or WiFi.
             ("nat", "POSTROUTING", ["-s", subnet, "!", "-d", subnet, *tag, "-j", "MASQUERADE"]),
@@ -73,22 +84,23 @@ class IptablesBackend:
             ("filter", "INPUT", ["-i", ap_iface, "-p", "udp", "--dport", "67", *tag, "-j", "ACCEPT"]),
             ("filter", "INPUT", ["-i", ap_iface, "-p", "udp", "--dport", "53", *tag, "-j", "ACCEPT"]),
             ("filter", "INPUT", ["-i", ap_iface, "-p", "tcp", "--dport", "53", *tag, "-j", "ACCEPT"]),
+            *hairpin,
         ]
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
+    def apply(self, ap_iface: str, subnet: str, isolate: bool = False) -> UndoData:
         applied = []
         try:
-            for table, chain, spec in self.rules(ap_iface, subnet):
+            for table, chain, spec in self.rules(ap_iface, subnet, isolate):
                 shell.run(["iptables", "-w", "-t", table, "-I", chain, "1", *spec]).check(f"iptables {chain} rule")
                 applied.append((table, chain, spec))
         except SetupError:
             for table, chain, spec in reversed(applied):
                 shell.run(["iptables", "-w", "-t", table, "-D", chain, *spec])
             raise
-        return {}
+        return {ISOLATED: [ap_iface]} if isolate else {}
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
-        for table, chain, spec in self.rules(ap_iface, subnet):
+    def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
+        for table, chain, spec in self.rules(ap_iface, subnet, ap_iface in data.get(ISOLATED, [])):
             shell.run(["iptables", "-w", "-t", table, "-D", chain, *spec])
 
 
@@ -97,36 +109,72 @@ class NftablesBackend:
     TABLE = "twinfi"
 
     @classmethod
-    def ruleset(cls, ap_iface: str, subnet: str) -> str:
-        return f"""table ip {cls.TABLE} {{
+    def ruleset(cls, ap_iface: str, subnet: str, isolate: bool = False) -> str:
+        hairpin = f'iifname "{ap_iface}" oifname "{ap_iface}" drop\n        ' if isolate else ""
+        # Declare, delete, then define the table in one atomic load: a table
+        # left by a crash is replaced instead of getting a second copy of the rules.
+        return f"""table ip {cls.TABLE}
+delete table ip {cls.TABLE}
+table ip {cls.TABLE} {{
     chain postrouting {{
         type nat hook postrouting priority srcnat; policy accept;
         ip saddr {subnet} ip daddr != {subnet} masquerade
     }}
     chain forward {{
         type filter hook forward priority filter - 1; policy accept;
-        iifname "{ap_iface}" accept
+        {hairpin}iifname "{ap_iface}" accept
         oifname "{ap_iface}" ct state established,related accept
     }}
 }}
 """
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
-        shell.run(["nft", "-f", "-"], input=self.ruleset(ap_iface, subnet)).check("Loading nftables rules")
-        return {}
+    def apply(self, ap_iface: str, subnet: str, isolate: bool = False) -> UndoData:
+        shell.run(["nft", "-f", "-"], input=self.ruleset(ap_iface, subnet, isolate)).check("Loading nftables rules")
+        return {}  # deleting the table removes everything
 
     @staticmethod
     def caveats(ap_iface: str) -> List[str]:
-        ruleset = shell.out(["nft", "list", "ruleset"])
-        if re.search(r"hook forward[^\n]*\n?[^}]*policy drop", ruleset):
-            return [
-                "Another nftables forward chain has 'policy drop', so clients may get no internet: "
-                f"allow forwarding from {ap_iface} in your nftables config."
-            ]
-        return []
+        return nft_drop_caveats(ap_iface, skip_tables={("ip", NftablesBackend.TABLE)})
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
+    def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])
+
+
+def dropping_hooks(ruleset: str, skip_tables: Set[Tuple[str, str]]) -> Set[str]:
+    """Hooks ("input", "forward") that a base chain of ``nft list ruleset`` output drops by default.
+
+    Tables in ``skip_tables`` (family, name) don't count.
+    """
+    hooks: Set[str] = set()
+    table: Optional[Tuple[str, str]] = None
+    for line in ruleset.splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0] == "table":
+            table = (words[1], words[2])
+            continue
+        hook = re.search(r"\bhook (input|forward)\b", line)
+        if hook and table not in skip_tables and re.search(r"\bpolicy drop\b", line):
+            hooks.add(hook.group(1))
+    return hooks
+
+
+def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]]) -> List[str]:
+    """A drop in any table's base chain is final, so twinfi's own accepts can't override it."""
+    if not shell.have("nft"):
+        return []
+    hooks = dropping_hooks(shell.out(["nft", "list", "ruleset"]), skip_tables)
+    notes = []
+    if "forward" in hooks:
+        notes.append(
+            "Another nftables forward chain has 'policy drop', so clients may get no internet: "
+            f"allow forwarding from {ap_iface} in your nftables config."
+        )
+    if "input" in hooks:
+        notes.append(
+            "Another nftables input chain has 'policy drop', so clients may get no address or DNS: "
+            f"allow UDP 67 and UDP/TCP 53 on {ap_iface} in your nftables config."
+        )
+    return notes
 
 
 class FirewalldBackend:
@@ -145,10 +193,20 @@ class FirewalldBackend:
         text = shell.out(["ip", "-4", "route", "show", "default"])
         return sorted(set(re.findall(r"\bdev\s+(\S+)", text)))
 
-    def apply(self, ap_iface: str, subnet: str) -> Dict:
+    @staticmethod
+    def _hairpin(action: str, ap_iface: str) -> shell.Result:
+        """Add or remove the drop of traffic routed from one device to another (isolate)."""
+        spec = ["-i", ap_iface, "-o", ap_iface, "-j", "DROP"]
+        return FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", "0", *spec)
+
+    def apply(self, ap_iface: str, subnet: str, isolate: bool = False) -> UndoData:
         self._fw("--zone=trusted", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
         added: List[str] = []
+        isolated: List[str] = []
         try:
+            if isolate:
+                self._hairpin("add", ap_iface).check("firewalld: keeping devices apart")
+                isolated.append(ap_iface)
             zones = set()
             for dev in self.uplink_interfaces():
                 zone = shell.out(["firewall-cmd", f"--get-zone-of-interface={dev}"])
@@ -158,12 +216,14 @@ class FirewalldBackend:
                     self._fw(f"--zone={zone}", "--add-masquerade").check(f"firewalld: masquerade on {zone}")
                     added.append(zone)
         except SetupError:
-            self.revert(ap_iface, subnet, {"masquerade_zones": added})
+            self.revert(ap_iface, subnet, {"masquerade_zones": added, ISOLATED: isolated})
             raise
-        return {"masquerade_zones": added}
+        return {"masquerade_zones": added, **({ISOLATED: isolated} if isolated else {})}
 
-    def revert(self, ap_iface: str, subnet: str, data: Dict) -> None:
+    def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
         self._fw("--zone=trusted", f"--remove-interface={ap_iface}")
+        if ap_iface in data.get(ISOLATED, []):
+            self._hairpin("remove", ap_iface)
         for zone in data.get("masquerade_zones", []):
             self._fw(f"--zone={zone}", "--remove-masquerade")
 
@@ -171,7 +231,10 @@ class FirewalldBackend:
 BACKENDS = {b.name: b for b in (FirewalldBackend, IptablesBackend, NftablesBackend)}
 
 
-def detect():
+Backend = Union[FirewalldBackend, IptablesBackend, NftablesBackend]
+
+
+def detect() -> Backend:
     if shell.have("firewall-cmd") and shell.run(["firewall-cmd", "--state"]).ok:
         return FirewalldBackend()
     if shell.have("iptables"):
@@ -184,29 +247,41 @@ def detect():
     )
 
 
-def by_name(name: str):
-    return BACKENDS[name]()
+def by_name(name: str) -> Optional[Backend]:
+    """The backend a record names, or None for a name this version doesn't know."""
+    backend = BACKENDS.get(name)
+    return backend() if backend is not None else None
 
 
-def apply(ap_iface: str, subnet: str) -> Dict:
-    """Enable forwarding + NAT. Returns undo data for :func:`revert`."""
+def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
+    """Enable forwarding + NAT; with ``isolate``, never route between two devices on ``ap_iface``.
+    Returns undo data for :func:`revert`."""
     backend = detect()
     previous = enable_forwarding()
     try:
-        data = backend.apply(ap_iface, subnet)
+        data = backend.apply(ap_iface, subnet, isolate)
     except SetupError:
         restore_forwarding(previous)
         raise
     return {"backend": backend.name, "ip_forward_prev": previous, "data": data}
 
 
-def caveats(ap_iface: str, record: Dict) -> List[str]:
+def caveats(ap_iface: str, record: FirewallRecord) -> List[str]:
     """Problems outside twinfi's rules that may stop clients reaching the internet, in words for the user."""
-    return by_name(record["backend"]).caveats(ap_iface)
+    backend = by_name(record.get("backend", ""))
+    return backend.caveats(ap_iface) if backend is not None else []
 
 
-def revert(ap_iface: str, subnet: str, record: Dict) -> None:
+def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
+    """Undo :func:`apply`. Never fails on a damaged record: stop must always finish."""
     if not record:
         return
-    by_name(record["backend"]).revert(ap_iface, subnet, record.get("data", {}))
+    backend = by_name(record.get("backend", ""))
+    if backend is None:
+        logger.warning(
+            "The hotspot's firewall record names no known backend (%r); its NAT rules may remain until a reboot.",
+            record.get("backend"),
+        )
+    else:
+        backend.revert(ap_iface, subnet, record.get("data", {}))
     restore_forwarding(record.get("ip_forward_prev", ""))

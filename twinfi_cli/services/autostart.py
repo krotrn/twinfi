@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..core import shell
+from ..schema import AutostartJson
 
 UNIT = "twinfi.service"
 
@@ -20,7 +21,7 @@ def detect_init() -> str:
     return "unknown"
 
 
-def info(init: Optional[str] = None) -> dict:
+def info(init: Optional[str] = None) -> AutostartJson:
     """Autostart state for status displays; ``enabled`` is None when unknown."""
     init = init or detect_init()
     if init == "systemd" and shell.have("systemctl"):

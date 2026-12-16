@@ -65,9 +65,12 @@ Verdict
   only if you allow it (`--allow-disconnect`).
 - **All-or-nothing setup**: every step registers its own undo, so a failure
   part-way leaves nothing behind, and `stop` removes exactly what `start` added.
+- **WPA3**: in hostapd mode, WPA3 devices connect with WPA3 and the rest
+  with WPA2.
 - **Stays up**: a watcher restarts the hotspot after suspend/resume or a
   driver reset, moves it when your WiFi changes channel, and steps aside when
-  it would keep your WiFi from reconnecting.
+  it would keep your WiFi from reconnecting. With `idle_stop` set, it stops
+  a hotspot nobody has used for a while.
 - **Works with your firewall**: firewalld, iptables (including ufw/docker
   setups) and nftables. Picks a hotspot subnet that doesn't clash with your
   networks. DNS goes through your normal resolver, so captive portals and VPN
@@ -75,8 +78,9 @@ Verdict
 - **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 if your card supports
   them: automatic for Wi-Fi Direct on Intel cards, `width=wide` elsewhere. It
   steps down when the driver refuses.
-- **Client management** (hostapd mode): list, kick, block, and rate-limit
-  clients, or let only the devices you list join.
+- **Client management**: list, disconnect and speed-limit devices in any
+  mode; in hostapd mode also block them, or let only the devices you list
+  join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
   default), passwords never on a command line, a scoped polkit action for the
@@ -189,29 +193,57 @@ Settings:
 | `band` | `auto` (default), `bg` (2.4 GHz), `a` (5 GHz) | Used whenever the hotspot has a channel of its own. `auto` picks 5 GHz if the card may host there, else 2.4 GHz. Choose `bg` for devices without 5 GHz |
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
 | `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
+| `security` | `auto` (default), `wpa2` | `auto` offers WPA3 next to WPA2 in hostapd mode, so each device uses the best it supports; it falls back to WPA2 only if the card can't. `wpa2`: WPA2 only, for devices that won't join a mixed network |
+| `metered` | `auto` (default), `yes`, `no` | `yes` tells Android devices the hotspot is metered, so they hold back updates, backups and large downloads. `auto` does so when this computer's own connection is metered (a phone's hotspot, a mobile modem), as NetworkManager judges it. If that changes while the hotspot runs, the watcher restarts it, since devices learn it only when they join |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
+| `isolate` | `no` (default), `yes` | Keep devices apart: they reach the internet but not each other (good for guests). Needs hostapd mode, or NetworkManager 1.28 or later; twinfi won't start a hotspot that can't do it |
+| `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot, and `twinfi status` and the app say when it will stop |
+| `data_cap` | `off` (default) or a size per device, such as `500MB` or `2GB` | Once a device has used this much since the hotspot started (download and upload, counted across reconnects), it is slowed to 256 Kbps until the hotspot stops: enough for messages, not for video. The watcher counts, so like `idle_stop` it needs the service or systemd. Raising the cap or turning it off lets slowed devices go |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
+| `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
+| `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
 
 On most laptop cards a normal hotspot has to share your WiFi's channel, so
 `band` and `channel` can't always be followed. twinfi never ignores them
 silently: `twinfi start`, `twinfi status` and the app's *Why it runs this way*
 section say what it chose and why, and so does `/var/log/twinfi.log`.
 
+In hostapd mode the hotspot is a WPA2/WPA3 network (transition mode): WPA3
+devices join with WPA3 and its protected management frames, older ones with
+WPA2. `twinfi status` says which the hotspot offers. The NetworkManager and
+Wi-Fi Direct methods offer WPA2 only, and so does a 64-digit hex key in place
+of a password.
+
 Configuration lives in `/etc/twinfi/` and passwords in the root-only
 `/etc/twinfi/secrets.json`.
 
-### Clients (hostapd mode)
+### Clients
 
 ```bash
-twinfi clients                               # connected stations with IP/hostname
-sudo twinfi clients disconnect phone         # by hostname, IP or MAC
-sudo twinfi clients disconnect phone --block # and keep it out
+twinfi clients                               # connected devices: IP, name, data used, signal, time
+sudo twinfi clients name aa:bb:cc:dd:ee:ff "Mia's phone"   # name a device
+sudo twinfi clients disconnect phone         # by your name for it, hostname, IP or MAC
+sudo twinfi clients disconnect phone --block # and keep it out, also after a restart
 sudo twinfi clients unblock aa:bb:cc:dd:ee:ff
 sudo twinfi clients limit 192.168.42.17 8000 # Kbps, upload and download
 sudo twinfi clients unlimit 192.168.42.17
 ```
+
+For each device, `twinfi clients` and the app's *Devices* tab show what it
+downloaded and uploaded during this connection, its signal strength and how
+long it has been connected, as the WiFi driver reports them.
+
+Devices often call themselves things like `android-3f2a…`. Give one a name
+with `twinfi clients name` (or *Name* in its menu in the app): it shows in
+every list and notification and works wherever twinfi asks for a device, in
+every profile. A device that isn't connected is named by its MAC address;
+`twinfi clients name MAC` with no name forgets the name, and `twinfi clients
+name` alone lists the names.
+
+Listing, disconnecting and speed limits work in every mode. Blocking and the
+allowlist below need hostapd mode.
 
 To let only your own devices join, list their MAC addresses. Anyone else is
 refused even with the password. This needs hostapd mode; twinfi won't start a
@@ -221,6 +253,29 @@ hotspot it can't restrict.
 sudo twinfi config --set allowed_macs="aa:bb:cc:dd:ee:ff, 11:22:33:44:55:66"
 sudo twinfi config --set allowed_macs=      # anyone with the password again
 ```
+
+Blocked devices are saved in the profile's `blocked_macs`, so they stay out
+after a stop, a restart or a reboot. You can also edit the list directly; a
+running hotspot applies it at once (devices added to it are disconnected).
+Like the allowlist, it needs hostapd mode.
+
+```bash
+sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
+sudo twinfi config --set blocked_macs=      # unblock everyone
+```
+
+Speed limits are saved the same way, in `client_limits`, and apply from the
+moment a device joins, also after a restart. `twinfi clients limit` and
+`unlimit` take a MAC address while the hotspot is off.
+
+```bash
+sudo twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000, 11:22:33:44:55:66=2000"
+sudo twinfi config --set client_limits=     # no limits
+```
+
+A data cap is the same for every device: `sudo twinfi config --set
+data_cap=2GB`. A device past it shows `(data cap)` in `twinfi clients`, and a
+speed limit of its own applies again only once the cap is raised or off.
 
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
@@ -252,10 +307,16 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   your WiFi, connection details, a profile switcher, and **Share**: a QR code
   phones can scan, plus the password.
 - **Devices**: everything connected, with a menu per device to limit its
-  speed, disconnect it, or block it. Blocked devices can be unblocked here.
-- **Settings**: network name, password, band, interface, profiles, *Start
-  automatically* (boot + recovery after sleep), *Show in the tray at login*,
-  and what your WiFi card supports.
+  speed, disconnect it, or block it. Blocked devices can be unblocked here,
+  and saved speed limits of devices that aren't connected removed. When a
+  device joins, the app says which one, with a desktop notification while
+  it's in the tray (turn it off under *Settings*, *Notifications*).
+- **Settings**: network name, password (or a new random one), band,
+  channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
+  interface, *Stop when unused*, the devices allowed to join, profiles
+  (create and delete), notifications, *Start automatically* (boot +
+  recovery after sleep), *Show in the tray at login*, and what your WiFi
+  card supports.
 
 The window adapts to its size (tabs move to the bottom on narrow windows),
 and follows your light/dark preference. Shortcuts: <kbd>Ctrl</kbd>+<kbd>R</kbd>

@@ -7,11 +7,12 @@ from ..core import lock, output
 from ..core.errors import UsageError
 from ..core.output import C
 from ..services import hotspot
+from .args import Args, required
 from .config import show_profile
 
 
-def cmd_profile(args) -> int:
-    action = getattr(args, "action", None) or "list"
+def cmd_profile(args: Args) -> int:
+    action = args.action or "list"
 
     if action == "list":
         config = store.load()
@@ -34,17 +35,19 @@ def cmd_profile(args) -> int:
         return 0
 
     hotspot.require_root("Changing profiles")
+    name = required(args.name, "the profile name")
     with lock.command_lock("profile"):
         config = store.load()
         if action == "use":
-            model.use_profile(config, args.name)
-            message = f"Active profile: {args.name}"
+            model.use_profile(config, name)
+            message = f"Active profile: {name}"
         elif action == "create":
-            model.create_profile(config, args.name, args.from_profile)
-            message = f"Created profile: {args.name.strip()}"
+            model.create_profile(config, name, args.from_profile)
+            message = f"Created profile: {name.strip()}"
         elif action == "delete":
-            model.delete_profile(config, args.name)
-            message = f"Deleted profile: {args.name}"
+            running = hotspot.current()
+            model.delete_profile(config, name, running.profile if running else None)
+            message = f"Deleted profile: {name}"
         else:
             raise UsageError(f"Unknown profile action: {action}")
         store.save(config)

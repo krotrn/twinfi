@@ -12,7 +12,8 @@ reverse order. A failing undo step is reported and doesn't stop the others.
 from __future__ import annotations
 
 import logging
-from typing import Callable, List, Tuple
+from types import TracebackType
+from typing import Callable, List, Optional, Tuple, Type
 
 from ..core import output
 
@@ -43,6 +44,8 @@ class Transaction:
     def __enter__(self) -> Transaction:
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException], _tb: Optional[TracebackType]
+    ) -> None:
         if exc_type is not None or not self._committed:
             self.rollback()

@@ -21,7 +21,7 @@ time.sleep(30)
 
 
 class PidfileSupervisorTests(unittest.TestCase):
-    def test_start_running_stop(self):
+    def test_start_running_stop(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / "fakedaemon"
             exe.write_text(DAEMON.format(python=sys.executable))
@@ -40,7 +40,7 @@ class PidfileSupervisorTests(unittest.TestCase):
             self.assertFalse(sup.running(d))
             self.assertFalse(pidfile.exists())
 
-    def test_pidfile_pointing_at_other_process_is_ignored(self):
+    def test_pidfile_pointing_at_other_process_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             pidfile = Path(td) / "d.pid"
             pidfile.write_text("1")  # init: never ours
@@ -50,7 +50,7 @@ class PidfileSupervisorTests(unittest.TestCase):
                 supervisor.PidfileSupervisor().stop(d)
             kill.assert_not_called()
 
-    def test_start_failure(self):
+    def test_start_failure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             d = supervisor.Daemon("x", [], [sys.executable, "-c", "raise SystemExit(1)"], Path(td) / "p")
             with self.assertRaises(SetupError):
@@ -58,7 +58,7 @@ class PidfileSupervisorTests(unittest.TestCase):
 
 
 class SystemdSupervisorTests(unittest.TestCase):
-    def test_commands(self):
+    def test_commands(self) -> None:
         sh = FakeShell().install(self)
         sh.on("systemctl", "is-active", rc=3)
         sh.on("journalctl", stdout="line1\nline2")
@@ -73,7 +73,7 @@ class SystemdSupervisorTests(unittest.TestCase):
         sup.stop(d)
         self.assertTrue(sh.called("systemctl", "stop", "twinfi-hostapd.service"))
 
-    def test_get(self):
+    def test_get(self) -> None:
         self.assertIsInstance(supervisor.get("systemd"), supervisor.SystemdSupervisor)
         self.assertIsInstance(supervisor.get("pidfile"), supervisor.PidfileSupervisor)
         FakeShell([]).install(self)

@@ -1,0 +1,137 @@
+"""What every strategy shares: the start context and the :class:`Strategy` interface."""
+
+from __future__ import annotations
+
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from ...core.errors import HardwareError, SetupError
+from ...hw.capability import HardwareCapability
+from ...hw.interfaces import WifiInterface
+from ...state import HotspotState
+from .. import iface, radio
+from ..channels import Channel
+from ..radio import RadioMode
+from ..transaction import Transaction
+
+# No new attempt with faster settings later than this into a start: each can
+# take seconds to fail, and the other methods still have to get their turn.
+FAST_ATTEMPTS_SECONDS = 15.0
+
+
+@dataclass
+class StartContext:
+    base: WifiInterface
+    capability: HardwareCapability
+    ssid: str
+    password: str
+    channel: Channel
+    country: Optional[str]
+    sta_ssid: Optional[str]
+    allow_disconnect: bool
+    sta_channel_usable: bool = True  # False: the AP can't share the WiFi's channel
+    hidden: bool = False
+    allowed_macs: List[str] = field(default_factory=list)
+    blocked: List[str] = field(default_factory=list)  # the profile's blocked_macs
+    channel_problem: Optional[HardwareError] = None  # why the WiFi's channel can't host, if it can't
+    notes: List[str] = field(default_factory=list)  # decisions explained for the user, see HotspotState.notes
+    sta_channel: Optional[Channel] = None  # the WiFi connection's channel, if connected
+    width: str = "auto"  # the profile's width setting
+    security: str = "auto"  # the profile's security setting
+    metered: bool = False  # tell Android devices the connection is metered
+    isolate: bool = False  # keep devices from reaching each other
+    fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
+
+    def radio_modes(self, method: str) -> List[RadioMode]:
+        """Channel widths and Wi-Fi generations to try with ``method``, best first."""
+        if not radio.go_fast(self.width, method, self.capability.driver):
+            return [radio.BASIC]
+        return self._supported_modes()
+
+    def speed_held_back(self, method: str) -> bool:
+        """Could the card go faster, if "auto" didn't wait for proof that it works?"""
+        return (
+            self.width == "auto"
+            and not radio.go_fast(self.width, method, self.capability.driver)
+            and len(self._supported_modes()) > 1
+        )
+
+    def _supported_modes(self) -> List[RadioMode]:
+        cap = self.capability
+        return radio.modes(self.channel, cap.bands.get(self.channel.band), cap.ap_frequencies)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def require_wifis_channel(ctx: StartContext, ap: str, mode: RadioMode) -> None:
+    """Refuse a wide hotspot that left the WiFi's channel, if it was meant to share it.
+
+    wpa_supplicant and hostapd may swap the halves of a 40 MHz or wider channel
+    when a neighbour uses the other one.
+    """
+    if mode.width > 20 and ctx.sta_channel == ctx.channel:
+        number, _ = iface.current_channel(ap)
+        if number not in (None, ctx.channel.number):
+            raise SetupError(f"The hotspot was moved off the WiFi's channel, to {number}.")
+
+
+class Strategy(ABC):
+    name: str = ""
+    description: str = ""
+    keeps_wifi: bool = True
+
+    @abstractmethod
+    def unavailable(self, ctx: StartContext) -> Optional[str]:
+        """Why this strategy can't be used here, or None if it can."""
+
+    @abstractmethod
+    def start(self, ctx: StartContext, tx: Transaction) -> HotspotState:
+        """Bring the hotspot up, registering an undo step on ``tx`` after every change."""
+
+    @abstractmethod
+    def stop(self, state: HotspotState) -> None:
+        """Best-effort teardown; must tolerate partially-gone resources."""
+
+    def daemons_running(self, state: HotspotState) -> bool:
+        """Whether the programs twinfi started for ``state`` still run.
+
+        True unless a strategy starts programs of its own: NetworkManager's
+        hotspots are NetworkManager's to keep up.
+        """
+        return True
+
+    def _base_state(self, ctx: StartContext, ap_iface: str, mode: RadioMode, wifi6: bool = False) -> HotspotState:
+        number, width = iface.current_channel(ap_iface)
+        speed = ([f"{width} MHz wide channel"] if width else []) + (["Wi-Fi 6"] if wifi6 else [])
+        notes = [f"Speed: {', '.join(speed)}."] if speed else []
+        if number is not None and number != ctx.channel.number:
+            notes.insert(
+                0, f"The hotspot was moved from channel {ctx.channel.number} to {number} to avoid a neighbour."
+            )
+        if ctx.speed_held_back(self.name):
+            notes.append(
+                "Your card may support a faster hotspot, but that isn't tested on this setup yet. "
+                "To try it, set width to wide."
+            )
+        return HotspotState(
+            method=self.name,
+            base_interface=ctx.base.name,
+            ap_interface=ap_iface,
+            ssid=ctx.ssid,
+            channel=number or ctx.channel.number,
+            band=ctx.channel.band,
+            same_channel_required=ctx.capability.same_channel_required,
+            # Only a hotspot that keeps WiFi up has a connection for the watcher to follow.
+            sta_ssid_at_start=ctx.sta_ssid if self.keeps_wifi else None,
+            started_at=_now(),
+            width=width,
+            fast=mode != radio.BASIC,
+            metered=ctx.metered,
+            isolated=ctx.isolate,
+            notes=notes,
+        )

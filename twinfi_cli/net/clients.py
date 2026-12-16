@@ -3,16 +3,47 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Mapping, Optional
 
 from ..core import paths, shell
 from ..core.errors import SetupError, UsageError
+from ..schema import ClientJson, LimitRecord
 from ..state import HotspotState
 from . import dnsmasq, hostapd
 
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 PREF_BASE = 49152  # tc filter priorities owned by twinfi start here
+CAPPED_KBPS = 256  # a device past the data_cap: enough for messages, not for video
+
+
+@dataclass(frozen=True)
+class StationStats:
+    """What the radio knows about a connected device, from the device's side: what it
+    downloaded is what the hotspot sent. None where the driver doesn't say."""
+
+    download_bytes: Optional[int] = None
+    upload_bytes: Optional[int] = None
+    signal_dbm: Optional[int] = None
+    connected_seconds: Optional[int] = None
+
+    def both_ways(self) -> Optional[int]:
+        """Bytes this connection carried, download and upload; None if the driver doesn't say."""
+        if self.download_bytes is None or self.upload_bytes is None:
+            return None
+        return self.download_bytes + self.upload_bytes
+
+
+# `iw station dump` field -> StationStats field. "tx" is the hotspot sending, so the
+# device's download.
+_STATION_FIELDS = {
+    "tx bytes": "download_bytes",
+    "rx bytes": "upload_bytes",
+    "signal": "signal_dbm",
+    "connected time": "connected_seconds",
+}
+_STATION_RE = re.compile(r"^Station\s+([0-9a-fA-F:]{17})", re.MULTILINE)
+_NUMBER_RE = re.compile(r"-?\d+")
 
 
 @dataclass
@@ -20,15 +51,48 @@ class Client:
     mac: str
     ip: str = ""
     hostname: str = ""
+    name: str = ""  # the name you gave it
     limit_kbps: Optional[int] = None
     blocked: bool = False
+    # The radio's numbers (see StationStats), one field per key of ClientJson.
+    download_bytes: Optional[int] = None
+    upload_bytes: Optional[int] = None
+    signal_dbm: Optional[int] = None
+    connected_seconds: Optional[int] = None
+    used_bytes: Optional[int] = None  # since the hotspot started (see ClientJson)
+    capped: bool = False  # slowed for passing the data_cap
 
-    def to_dict(self) -> dict:
-        return asdict(self)
+    def to_dict(self) -> ClientJson:
+        return {
+            "mac": self.mac,
+            "ip": self.ip,
+            "hostname": self.hostname,
+            "name": self.name,
+            "limit_kbps": self.limit_kbps,
+            "blocked": self.blocked,
+            "download_bytes": self.download_bytes,
+            "upload_bytes": self.upload_bytes,
+            "signal_dbm": self.signal_dbm,
+            "connected_seconds": self.connected_seconds,
+            "used_bytes": self.used_bytes,
+            "capped": self.capped,
+        }
 
 
-def parse_station_dump(text: str) -> List[str]:
-    return [m.lower() for m in re.findall(r"^Station\s+([0-9a-fA-F:]{17})", text, re.MULTILINE)]
+def parse_station_dump(text: str) -> Dict[str, StationStats]:
+    """mac -> its statistics, in the order ``iw dev <ap> station dump`` lists the devices."""
+    stations: Dict[str, StationStats] = {}
+    blocks = _STATION_RE.split(text)[1:]  # [mac, body, mac, body, ...]
+    for mac, body in zip(blocks[::2], blocks[1::2], strict=True):
+        values: Dict[str, int] = {}
+        for line in body.splitlines():
+            key, sep, value = line.strip().partition(":")
+            field = _STATION_FIELDS.get(key.strip())
+            number = _NUMBER_RE.search(value) if sep and field else None
+            if field and number:
+                values[field] = int(number.group())
+        stations[mac.lower()] = StationStats(**values)
+    return stations
 
 
 def parse_neigh(text: str) -> Dict[str, str]:
@@ -41,12 +105,18 @@ def parse_neigh(text: str) -> Dict[str, str]:
     return table
 
 
-def _stations(state: HotspotState) -> List[str]:
+def stations(state: HotspotState) -> Dict[str, StationStats]:
+    """The connected devices and their statistics.
+
+    With hostapd, hostapd says who is connected (the radio also lists devices
+    still authenticating); the radio gives the statistics either way.
+    """
+    radio = parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
     if state.method == "hostapd":
         macs = hostapd.stations(state.ap_interface)
         if macs is not None:
-            return macs
-    return parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
+            return {mac: radio.get(mac, StationStats()) for mac in macs}
+    return radio
 
 
 def _leases() -> Dict[str, Dict[str, str]]:
@@ -57,8 +127,23 @@ def _leases() -> Dict[str, Dict[str, str]]:
     return {lease["mac"]: lease for lease in dnsmasq.parse_leases(text)}
 
 
-def list_clients(state: HotspotState) -> List[Client]:
-    """Currently associated stations, enriched with DHCP lease / neighbour info.
+def anyone_connected(state: HotspotState) -> bool:
+    """Is any device connected to the hotspot? Cheaper than :func:`list_clients`: no names or leases."""
+    return bool(stations(state))
+
+
+def _used(stats: StationStats, counted: Optional[int]) -> Optional[int]:
+    """Bytes since the start: what the watcher counted, but never less than this connection's."""
+    this = stats.both_ways()
+    return this if counted is None else max(counted, this or 0)
+
+
+def list_clients(
+    state: HotspotState, names: Optional[Mapping[str, str]] = None, used: Optional[Mapping[str, int]] = None
+) -> List[Client]:
+    """Currently associated stations, enriched with DHCP lease / neighbour info, ``names``
+    (MAC -> the name you gave the device) and ``used`` (MAC -> bytes since the start, as the
+    watcher counted them; without it, the current connection's).
 
     Leases alone aren't used for this: they outlive disconnects by hours and
     miss clients with static IPs.
@@ -66,22 +151,45 @@ def list_clients(state: HotspotState) -> List[Client]:
     leases = _leases()
     neigh = parse_neigh(shell.out(["ip", "-4", "neigh", "show", "dev", state.ap_interface]))
     clients = []
-    for mac in _stations(state):
+    for mac, stats in stations(state).items():
         lease = leases.get(mac, {})
         clients.append(
             Client(
                 mac=mac,
                 ip=lease.get("ip") or neigh.get(mac, ""),
                 hostname=lease.get("hostname", ""),
-                limit_kbps=state.client_limits.get(mac, {}).get("kbps"),
+                name=(names or {}).get(mac, ""),
+                limit_kbps=saved_kbps(state.client_limits, mac),
                 blocked=mac in state.blocked,
+                download_bytes=stats.download_bytes,
+                upload_bytes=stats.upload_bytes,
+                signal_dbm=stats.signal_dbm,
+                connected_seconds=stats.connected_seconds,
+                used_bytes=_used(stats, (used or {}).get(mac)),
+                capped=mac in state.capped,
             )
         )
     return clients
 
 
+def _given_name(client: Client) -> str:
+    return client.name
+
+
+def _hostname(client: Client) -> str:
+    return client.hostname
+
+
+def _named(clients: List[Client], needle: str, name_of: Callable[[Client], str]) -> Optional[Client]:
+    """The one client ``name_of`` calls ``needle`` (any case); UsageError if several are."""
+    named = [c for c in clients if name_of(c).lower() == needle]
+    if len(named) > 1:
+        raise UsageError(f"Several clients are named '{needle}'; use the MAC address instead.")
+    return named[0] if named else None
+
+
 def resolve(clients: List[Client], identifier: str) -> Client:
-    """Find a client by exact MAC, then exact IP, then a *unique* hostname.
+    """Find a client by exact MAC, then exact IP, then a *unique* name you gave it, then hostname.
 
     Hostnames are client-chosen, so they're matched last and only when they
     identify exactly one client.
@@ -89,15 +197,16 @@ def resolve(clients: List[Client], identifier: str) -> Client:
     needle = identifier.strip().lower()
     if not needle:
         raise UsageError("Client identifier cannot be empty.")
-    for attr in ("mac", "ip"):
-        for client in clients:
-            if getattr(client, attr).lower() == needle:
-                return client
-    named = [c for c in clients if c.hostname and c.hostname.lower() == needle]
-    if len(named) == 1:
-        return named[0]
-    if len(named) > 1:
-        raise UsageError(f"Several clients are named '{identifier}'; use the MAC address instead.")
+    for client in clients:
+        if client.mac.lower() == needle:
+            return client
+    for client in clients:  # an IP only after every MAC
+        if client.ip.lower() == needle:
+            return client
+    # The names you gave devices before the names they give themselves.
+    named = _named(clients, needle, _given_name) or _named(clients, needle, _hostname)
+    if named is not None:
+        return named
     if _MAC_RE.match(needle):
         return Client(mac=needle)  # e.g. unblocking a client that is no longer connected
     raise UsageError(f"No connected client matches '{identifier}'.", hints=["List clients with: twinfi clients"])
@@ -110,6 +219,7 @@ def disconnect(state: HotspotState, mac: str, block: bool) -> None:
                 raise SetupError(f"hostapd refused to block {mac}.")
             if mac not in state.blocked:
                 state.blocked.append(mac)
+            hostapd.write_acl_files(state.allowed_macs, state.blocked)
         if hostapd.deauthenticate(state.ap_interface, mac) or block:
             return
     elif block:
@@ -125,9 +235,15 @@ def unblock(state: HotspotState, mac: str) -> None:
     hostapd.allow(state.ap_interface, mac, allowlisted=mac in state.allowed_macs)
     if mac in state.blocked:
         state.blocked.remove(mac)
+    hostapd.write_acl_files(state.allowed_macs, state.blocked)
 
 
-def allocate_pref(limits: Dict[str, Dict[str, int]], mac: str) -> int:
+def saved_kbps(limits: Dict[str, LimitRecord], mac: str) -> Optional[int]:
+    record = limits.get(mac)
+    return record["kbps"] if record is not None else None
+
+
+def allocate_pref(limits: Dict[str, LimitRecord], mac: str) -> int:
     """A tc filter priority unique to this MAC for the hotspot's lifetime.
 
     (apsta <= 0.6 derived it from a hash of the MAC, so two clients could
@@ -142,7 +258,7 @@ def allocate_pref(limits: Dict[str, Dict[str, int]], mac: str) -> int:
     return pref
 
 
-def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int):
+def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int) -> List[List[str]]:
     police = ["action", "police", "rate", f"{kbps}kbit", "burst", "64k", "conform-exceed", "drop"]
     # ingress on the AP = client upload; egress = client download.
     return [
@@ -186,6 +302,23 @@ def _delete_filters(ap_iface: str, pref: int) -> None:
         shell.run(["tc", "filter", "del", "dev", ap_iface, direction, "pref", str(pref)])
 
 
+def clear_limits(state: HotspotState) -> None:
+    """Remove every speed limit from the hotspot's interface, on stop.
+
+    A virtual interface takes its filters with it, but a hotspot on the WiFi
+    interface itself (nmcli-single) would leave them on it after the stop.
+    """
+    for mac in list(state.client_limits):
+        clear_limit(state, mac)
+    if state.ap_interface == state.base_interface:
+        leftover = "".join(
+            shell.out(["tc", "filter", "show", "dev", state.ap_interface, direction])
+            for direction in ("ingress", "egress")
+        )
+        if not leftover.strip():  # nothing else uses the clsact qdisc twinfi added
+            shell.run(["tc", "qdisc", "del", "dev", state.ap_interface, "clsact"])
+
+
 def set_limit(state: HotspotState, mac: str, kbps: int) -> None:
     if kbps <= 0:
         raise UsageError("The limit must be a positive number of Kbps.")
@@ -203,6 +336,24 @@ def set_limit(state: HotspotState, mac: str, kbps: int) -> None:
                 hints=["Needs tc flower + police support in the kernel (cls_flower, act_police)."],
             )
     state.client_limits[mac] = {"pref": pref, "kbps": kbps}
+
+
+def effective_kbps(state: HotspotState, mac: str, kbps: Optional[int]) -> Optional[int]:
+    """The speed ``mac`` runs at with ``kbps`` its own limit (None: none): never above
+    CAPPED_KBPS while it is over the data_cap."""
+    if mac in state.capped:
+        return min(kbps, CAPPED_KBPS) if kbps else CAPPED_KBPS
+    return kbps
+
+
+def apply_kbps(state: HotspotState, mac: str, kbps: Optional[int]) -> Optional[int]:
+    """Run ``mac`` at its limit ``kbps`` (None: none) within its data cap; returns the speed it runs at."""
+    speed = effective_kbps(state, mac, kbps)
+    if speed is None:
+        clear_limit(state, mac)
+    elif saved_kbps(state.client_limits, mac) != speed:
+        set_limit(state, mac, speed)
+    return speed
 
 
 def clear_limit(state: HotspotState, mac: str) -> bool:

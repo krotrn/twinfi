@@ -12,7 +12,7 @@ import contextvars
 import logging
 import os
 import sys
-from typing import Iterator
+from typing import Iterator, Optional, TextIO
 
 from . import log
 
@@ -29,7 +29,7 @@ def machine_output(enabled: bool = True) -> Iterator[None]:
         _messages_to_stderr.reset(token)
 
 
-def _stream():
+def _stream() -> TextIO:
     return sys.stderr if _messages_to_stderr.get() else sys.stdout
 
 
@@ -91,13 +91,34 @@ def detail(msg: str) -> None:
     print(f"     {msg}", file=_stream())
 
 
-def reveal_secret(label: str, value: str, stream=None) -> None:
-    """Show a secret the user explicitly asked to see. The only place twinfi prints one.
+# ── secrets ───────────────────────────────────────────────────────────────────
+# Every secret twinfi shows (a password, a QR payload, a document holding one)
+# leaves through _disclose and nothing else. The functions below only format.
+# Rules for callers: show a secret only when the user asked for it (an
+# interactive terminal, or --show-password run by root), and never log one.
+# Code scanning reports _disclose as clear-text output of a password; that is
+# its job, and the one alert there is dismissed with this reason. A secret
+# printed anywhere else is a new alert, and a bug.
 
-    Never logged; callers only use it for an interactive terminal or for
-    ``--show-password`` output requested by an authenticated (root) user.
-    """
-    print(f"  {C.CYAN}→{C.RESET}  {label}: {value}", file=stream or _stream())
+
+def _disclose(text: str, stream: Optional[TextIO] = None) -> None:
+    """Write ``text``, which holds a secret, to the terminal. Never to the log."""
+    print(text, file=stream or _stream())
+
+
+def reveal_secret(label: str, value: str, stream: Optional[TextIO] = None) -> None:
+    """Show a secret as a message line: ``→  label: value``."""
+    _disclose(f"  {C.CYAN}→{C.RESET}  {label}: {value}", stream)
+
+
+def reveal_field(text: str) -> None:
+    """Show a line holding a secret in the layout of :func:`detail`."""
+    _disclose(f"     {text}")
+
+
+def reveal_document(document: str) -> None:
+    """Show a block that holds a secret as it is: a ``--json --show-password`` document, a QR code."""
+    _disclose(document, sys.stdout)
 
 
 def hint(msg: str) -> None:
@@ -109,7 +130,7 @@ def blank() -> None:
     print(file=_stream())
 
 
-def dbg(msg: str, **fields) -> None:
+def dbg(msg: str, **fields: object) -> None:
     log.event("DEBUG", "debug", message=msg, **fields)
     if log.debug_enabled():
         print(f"  {C.DIM}· {msg}{C.RESET}", file=sys.stderr)

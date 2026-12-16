@@ -1,65 +1,142 @@
+import argparse
 import io
 import unittest
 import unittest.mock as mock
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
+from typing import List, Optional, Tuple
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import cli
-from twinfi_cli.cmd import completion, detect, service, usb
-from twinfi_cli.core import paths
+from twinfi_cli.cmd import completion, detect, registry, service, usb
+from twinfi_cli.cmd.args import Args, from_namespace
+from twinfi_cli.core import paths, shell
 from twinfi_cli.core.shell import Result as shell_result
-from twinfi_cli.hw import capability
+from twinfi_cli.hw import capability, interfaces
+from twinfi_cli.hw import usb as hw_usb
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.hw.usb import USB_CHIPSET_DB, UsbWifiDevice
+from twinfi_cli.services import autostart, guard
 from twinfi_cli.services import detect as detect_service
+from twinfi_cli.services import hotspot as hotspot_service
 
 
-def run_cli(*argv):
+def run_cli(*argv: str) -> Tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
 
 
+class CommandRegistryTests(unittest.TestCase):
+    def test_each_command_runs_its_function(self) -> None:
+        for command in registry.COMMANDS:
+            module, _, function = command.handler.partition(":")
+            target = f"twinfi_cli.cmd.{module}.{function}"
+            with self.subTest(command.name), mock.patch(target, return_value=None) as run:
+                self.assertEqual(registry.load_handler(command)(Args(command=command.name)), 0)
+            run.assert_called_once()
+
+    def test_names_are_unique_and_parsed(self) -> None:
+        names = [name for c in registry.COMMANDS for name in (c.name, *c.aliases)]
+        self.assertEqual(len(names), len(set(names)))
+        parser = registry.build_parser()
+        for name in names:
+            self.assertEqual(
+                parser.parse_args([name] + (["list"] if name in ("clients", "profile") else [])).command, name
+            )
+
+    def test_every_shell_offered_has_a_script(self) -> None:
+        from twinfi_cli.cmd.completion import GENERATORS
+        from twinfi_cli.config import validate
+
+        self.assertEqual(tuple(GENERATORS), validate.SHELLS)
+
+    def test_a_wrong_entry_fails(self) -> None:
+        with self.assertRaises(AttributeError):
+            registry.load_handler(registry.Command("x", "", "status:nope"))
+        with self.assertRaises(TypeError):
+            registry.load_handler(registry.Command("x", "", "status:output"))  # a module
+
+
+class ArgsTests(unittest.TestCase):
+    """Every option the parser has is a typed field of Args, with the parser's type."""
+
+    def test_each_command_line_converts(self) -> None:
+        parser = registry.build_parser()
+        for argv in (
+            ["detect", "--json"],
+            ["start", "--method", "p2p", "--allow-disconnect", "--wait-sta", "5", "--interface", "wlo1", "--ssid", "S"],
+            ["start", "--password-stdin", "--json", "--resume"],
+            ["stop", "--for-resume"],
+            ["run", "--wait-sta", "30"],
+            ["status", "--json", "--clients", "--check", "--disconnect", "a", "--limit-client", "b"],
+            ["status", "--limit-kbps", "5", "--use-profile", "p"],
+            ["clients", "--json", "disconnect", "aa", "--block"],
+            ["clients", "limit", "aa", "500"],
+            ["config", "--set", "a=1", "--set", "b=2", "--generate-password", "--show-password", "--json"],
+            ["qr"],
+            ["profile", "create", "x", "--from", "default"],
+            ["profile", "show"],
+            ["enable"],
+            ["update"],
+            ["uninstall", "--keep-config", "-y"],
+            ["completion", "bash", "--profile-names"],
+        ):
+            with self.subTest(argv=argv):
+                args = from_namespace(parser.parse_args(argv))
+                self.assertEqual(args.command, argv[0])
+        start = from_namespace(parser.parse_args(["start", "--wait-sta", "5", "--method", "p2p"]))
+        self.assertEqual((start.wait_sta, start.method), (5.0, "p2p"))
+        config = from_namespace(parser.parse_args(["config", "--set", "a=1", "--set", "b=2"]))
+        self.assertEqual(config.assignments, ["a=1", "b=2"])
+        limit = from_namespace(parser.parse_args(["clients", "limit", "aa", "500"]))
+        self.assertEqual((limit.action, limit.client, limit.kbps), ("limit", "aa", 500))
+
+    def test_parser_and_args_must_agree(self) -> None:
+        with self.assertRaises(TypeError):
+            from_namespace(argparse.Namespace(command="x", unknown_option=True))
+        with self.assertRaises(TypeError):
+            from_namespace(argparse.Namespace(command="x", kbps="500"))
+
+
 class CliTests(unittest.TestCase):
-    def test_no_command_prints_help(self):
+    def test_no_command_prints_help(self) -> None:
         code, out, _ = run_cli()
         self.assertEqual(code, 0)
         self.assertIn("usage: twinfi", out)
 
-    def test_missing_tools(self):
+    def test_missing_tools(self) -> None:
         FakeShell([]).install(self)
         code, _, err = run_cli("detect")
         self.assertEqual(code, 1)
         self.assertIn("Missing required tools: iw", err)
 
-    def test_keyboard_interrupt(self):
-        with mock.patch.object(cli, "_handler", return_value=mock.Mock(side_effect=KeyboardInterrupt)):
+    def test_keyboard_interrupt(self) -> None:
+        with mock.patch.object(cli, "load_handler", return_value=mock.Mock(side_effect=KeyboardInterrupt)):
             self.assertEqual(run_cli("stop")[0], 130)
 
-    def test_run_entry_exits(self):
+    def test_run_entry_exits(self) -> None:
         with mock.patch.object(cli, "main", return_value=3), self.assertRaises(SystemExit) as ctx:
             cli.run()
         self.assertEqual(ctx.exception.code, 3)
 
-    def test_force_is_alias_for_allow_disconnect(self):
-        args = cli.build_parser().parse_args(["start", "--force"])
+    def test_force_is_alias_for_allow_disconnect(self) -> None:
+        args = registry.build_parser().parse_args(["start", "--force"])
         self.assertTrue(args.allow_disconnect)
 
 
 class CompletionTests(unittest.TestCase):
-    def test_spec_covers_every_command_and_nested_action(self):
-        spec = completion.spec(cli.build_parser())
+    def test_spec_covers_every_command_and_nested_action(self) -> None:
+        spec = completion.spec(registry.build_parser())
         self.assertIn("clients", spec)
         self.assertEqual(spec["profile"][2], ["list", "show", "use", "create", "delete"])
         self.assertEqual(spec["completion"][2], ["bash", "zsh", "fish"])
         self.assertIn("--allow-disconnect", spec["start"][1])
         self.assertNotIn("--disconnect", spec["status"][1])  # hidden deprecated flag
 
-    def test_generators(self):
+    def test_generators(self) -> None:
         for shell_name in ("bash", "zsh", "fish"):
             code, out, _ = run_cli("completion", shell_name)
             self.assertEqual(code, 0)
@@ -67,7 +144,7 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("complete -F _twinfi twinfi", run_cli("completion", "bash")[1])
         self.assertIn("#compdef twinfi", run_cli("completion", "zsh")[1])
 
-    def test_profile_names_for_the_scripts(self):
+    def test_profile_names_for_the_scripts(self) -> None:
         isolate_paths(self)
         paths.CONFIG_DIR.mkdir(parents=True)
         paths.CONFIG_PATH.write_text('{"active_profile": "home", "profiles": {"work": {}, "home": {}}}')
@@ -75,23 +152,23 @@ class CompletionTests(unittest.TestCase):
         for shell_name in ("bash", "zsh", "fish"):
             self.assertIn("twinfi completion --profile-names", run_cli("completion", shell_name)[1])
 
-    def test_profile_actions_exist(self):
-        spec = completion.spec(cli.build_parser())
+    def test_profile_actions_exist(self) -> None:
+        spec = completion.spec(registry.build_parser())
         self.assertLessEqual(set(completion.PROFILE_ACTIONS), set(spec["profile"][2]))
 
-    def test_shell_required(self):
+    def test_shell_required(self) -> None:
         code, _, err = run_cli("completion")
         self.assertEqual(code, 2)
         self.assertIn("Choose a shell", err)
 
 
 class DetectVerdictTests(unittest.TestCase):
-    def cap(self, ap, ap_sta):
+    def cap(self, ap: bool, ap_sta: bool) -> HardwareCapability:
         return HardwareCapability(
             "wlo1", "phy0", ap, True, ap_sta, True, 1, ["managed"], ["#{ managed } <= 1"], "iwlwifi", "Intel"
         )
 
-    def test_verdict_warns_when_wifi_channel_cannot_host(self):
+    def test_verdict_warns_when_wifi_channel_cannot_host(self) -> None:
         cap = self.cap(True, True)
         cap.ap_frequencies = [2437, 5745]
         result = detect_service.verdict(cap, sta_freq=5220)
@@ -99,49 +176,62 @@ class DetectVerdictTests(unittest.TestCase):
         self.assertIn("channel 44", " ".join(result["warnings"]))
         self.assertEqual(detect_service.verdict(cap, sta_freq=2437)["level"], "ok")
 
-    def test_verdicts(self):
+    def test_verdict_agrees_with_start_on_6ghz_and_radar_channels(self) -> None:
+        cap = self.cap(True, True)
+        cap.ap_frequencies = [2437, 5745, 5955]  # the driver doesn't mark 6 GHz as off limits
+        six = detect_service.verdict(cap, sta_freq=5955)
+        self.assertEqual(six["level"], "warn")
+        self.assertIn("6 GHz", " ".join(six["warnings"]))
+        cap.ap_frequencies = []  # no frequency list: radar channels still can't host
+        dfs = detect_service.verdict(cap, sta_freq=5500)
+        self.assertEqual(dfs["level"], "warn")
+        self.assertIn("radar", " ".join(dfs["warnings"]))
+        self.assertEqual(detect_service.verdict(cap, sta_freq=5180)["level"], "ok")
+
+    def test_verdicts(self) -> None:
         self.assertEqual(detect_service.verdict(self.cap(True, True))["mode"], "ap+sta")
         self.assertEqual(detect_service.verdict(self.cap(True, False))["mode"], "single")
         self.assertEqual(detect_service.verdict(self.cap(False, False))["mode"], "unsupported")
 
-    def test_text_output_for_single_radio_with_usb_adapter(self):
+    def test_text_output_for_single_radio_with_usb_adapter(self) -> None:
         iface = WifiInterface("wlo1", "aa", "phy0", "managed", "UP", None)
         dongle = UsbWifiDevice("0e8d", "7961", "MediaTek", "wlx1", "mt7921u", USB_CHIPSET_DB[0])
         FakeShell([]).install(self)
         with (
-            mock.patch.object(detect_service.interfaces, "client_interfaces", return_value=[iface]),
-            mock.patch.object(detect_service.capability, "probe", return_value=self.cap(True, False)),
-            mock.patch.object(detect_service.usb, "scan_usb_wifi", return_value=[dongle]),
-            mock.patch.object(detect_service.shell, "have", return_value=False),
+            mock.patch.object(interfaces, "client_interfaces", return_value=[iface]),
+            mock.patch.object(capability, "probe", return_value=self.cap(True, False)),
+            mock.patch.object(hw_usb, "scan_usb_wifi", return_value=[dongle]),
+            mock.patch.object(shell, "have", return_value=False),
         ):
             with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-                code = detect.cmd_detect(SimpleNamespace(json=False))
+                code = detect.cmd_detect(Args(json=False))
         self.assertIn("compatible USB adapter", out.getvalue())
         self.assertEqual(code, 0)
 
-    def test_text_output_variants(self):
+    def test_text_output_variants(self) -> None:
         iface = WifiInterface("wlo1", "aa", "phy0", "managed", "UP", "Home")
-        for cap, scan in ((self.cap(True, False), []), (self.cap(False, False), [])):
+        no_dongles: List[UsbWifiDevice] = []
+        for cap, scan in ((self.cap(True, False), no_dongles), (self.cap(False, False), no_dongles)):
             with (
-                mock.patch.object(detect_service.interfaces, "client_interfaces", return_value=[iface]),
-                mock.patch.object(detect_service.capability, "probe", return_value=cap),
-                mock.patch.object(detect_service.usb, "scan_usb_wifi", return_value=scan),
+                mock.patch.object(interfaces, "client_interfaces", return_value=[iface]),
+                mock.patch.object(capability, "probe", return_value=cap),
+                mock.patch.object(hw_usb, "scan_usb_wifi", return_value=scan),
                 redirect_stdout(io.StringIO()) as out,
                 redirect_stderr(io.StringIO()),
             ):
-                detect.cmd_detect(SimpleNamespace(json=False))
+                detect.cmd_detect(Args(json=False))
             self.assertIn("Verdict", out.getvalue())
 
-    def test_no_interfaces(self):
-        with mock.patch.object(detect_service.interfaces, "client_interfaces", return_value=[]):
+    def test_no_interfaces(self) -> None:
+        with mock.patch.object(interfaces, "client_interfaces", return_value=[]):
             from twinfi_cli.core.errors import HardwareError
 
             with self.assertRaises(HardwareError):
-                detect.cmd_detect(SimpleNamespace(json=False))
+                detect.cmd_detect(Args(json=False))
 
 
 class CapabilitySysfsTests(unittest.TestCase):
-    def test_driver_and_pci_chipset(self):
+    def test_driver_and_pci_chipset(self) -> None:
         root = isolate_paths(self)
         pci = root / "devices" / "0000:02:00.0"
         (pci / "driver_target" / "iwlwifi").mkdir(parents=True)
@@ -157,7 +247,7 @@ class CapabilitySysfsTests(unittest.TestCase):
         self.assertEqual(capability._driver("wlo1"), "iwlwifi")
         self.assertEqual(capability._chipset("wlo1"), "Intel Wi-Fi 6 AX200")
 
-    def test_usb_chipset(self):
+    def test_usb_chipset(self) -> None:
         root = isolate_paths(self)
         dev = root / "devices" / "1-2"
         (dev / "1-2:1.0").mkdir(parents=True)
@@ -173,13 +263,13 @@ class CapabilitySysfsTests(unittest.TestCase):
 
 
 class UsbCommandTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.out = io.StringIO()
         for p in (redirect_stdout(self.out), redirect_stderr(io.StringIO())):
             p.__enter__()
             self.addCleanup(p.__exit__, None, None, None)
 
-    def test_scan_variants(self):
+    def test_scan_variants(self) -> None:
         known = UsbWifiDevice("0e8d", "7961", "MediaTek", "wlx1", "mt7921u", USB_CHIPSET_DB[0])
         no_iface = UsbWifiDevice("0e8d", "7961", "MediaTek", None, None, USB_CHIPSET_DB[0])
         unknown = UsbWifiDevice("abcd", "0001", "Some WLAN", None, None, None)
@@ -187,40 +277,49 @@ class UsbCommandTests(unittest.TestCase):
             mock.patch.object(usb, "scan_usb_wifi", return_value=[known, no_iface, unknown]),
             mock.patch.object(usb, "_kernel_version", return_value="5.4"),
         ):
-            usb.cmd_scan_usb(SimpleNamespace())
+            usb.cmd_scan_usb(Args())
         text = self.out.getvalue()
         self.assertIn("mt7921au", text)
         self.assertIn("Unknown chipset", text)
         self.assertIn("upgrade your kernel", text)
 
-    def test_scan_none(self):
+    def test_scan_explains_an_adapter_in_driver_cd_mode(self) -> None:
+        cd = UsbWifiDevice("0bda", "1a2b", "Realtek DISK", None, None, None, driver_cd=True)
+        with mock.patch.object(usb, "scan_usb_wifi", return_value=[cd]):
+            usb.cmd_scan_usb(Args())
+        text = self.out.getvalue()
+        self.assertIn("driver-CD mode", text)
+        self.assertIn("usb_modeswitch", text)
+        self.assertNotIn("Unknown chipset", text)
+
+    def test_scan_none(self) -> None:
         with mock.patch.object(usb, "scan_usb_wifi", return_value=[]):
-            usb.cmd_scan_usb(SimpleNamespace())
+            usb.cmd_scan_usb(Args())
         self.assertIn("No USB WiFi adapters", self.out.getvalue())
 
-    def test_recommend_variants(self):
+    def test_recommend_variants(self) -> None:
         iface = WifiInterface("wlo1", "aa", "phy0", "managed", "UP", None)
         good = mock.Mock(ap_sta=True)
         bad = mock.Mock(ap_sta=False)
-        with mock.patch.object(detect_service.interfaces, "client_interfaces", return_value=[iface]):
-            with mock.patch.object(detect_service.capability, "probe", return_value=good):
-                usb.cmd_recommend(SimpleNamespace())
+        with mock.patch.object(interfaces, "client_interfaces", return_value=[iface]):
+            with mock.patch.object(capability, "probe", return_value=good):
+                usb.cmd_recommend(Args())
             self.assertIn("already supports", self.out.getvalue())
             known = UsbWifiDevice("0e8d", "7961", "MediaTek", None, None, USB_CHIPSET_DB[0])
             with (
-                mock.patch.object(detect_service.capability, "probe", return_value=bad),
-                mock.patch.object(detect_service.usb, "scan_usb_wifi", return_value=[known]),
+                mock.patch.object(capability, "probe", return_value=bad),
+                mock.patch.object(hw_usb, "scan_usb_wifi", return_value=[known]),
             ):
-                usb.cmd_recommend(SimpleNamespace())
+                usb.cmd_recommend(Args())
             self.assertIn("already have a compatible", self.out.getvalue())
             with (
-                mock.patch.object(detect_service.capability, "probe", return_value=bad),
-                mock.patch.object(detect_service.usb, "scan_usb_wifi", return_value=[]),
+                mock.patch.object(capability, "probe", return_value=bad),
+                mock.patch.object(hw_usb, "scan_usb_wifi", return_value=[]),
             ):
-                usb.cmd_recommend(SimpleNamespace())
+                usb.cmd_recommend(Args())
             self.assertIn("Recommended USB Adapters", self.out.getvalue())
 
-    def test_scan_sysfs(self):
+    def test_scan_sysfs(self) -> None:
         root = isolate_paths(self)
         from twinfi_cli.hw import usb as hwusb
 
@@ -230,23 +329,42 @@ class UsbCommandTests(unittest.TestCase):
         (dev / "1-2:1.0" / "driver").symlink_to(dev / "1-2:1.0" / "driver_t")
         for name, value in (("idVendor", "0e8d"), ("idProduct", "7961"), ("busnum", "1"), ("devnum", "4")):
             (dev / name).write_text(value)
-        other = root / "usb" / "1-3"
-        other.mkdir()
-        for name, value in (("idVendor", "046d"), ("idProduct", "c52b"), ("busnum", "1"), ("devnum", "5")):
-            (other / name).write_text(value)
+
+        def device(port: str, vid_pid: str, devnum: str, interface_class: str, net: Optional[str] = None) -> None:
+            path = root / "usb" / port
+            (path / f"{port}:1.0").mkdir(parents=True)
+            (path / f"{port}:1.0" / "bInterfaceClass").write_text(interface_class + "\n")
+            if net:
+                (path / f"{port}:1.0" / "net" / net).mkdir(parents=True)
+                (paths.SYSFS_NET / net / "phy80211").mkdir(parents=True)
+            vid, pid = vid_pid.split(":")
+            for name, value in (("idVendor", vid), ("idProduct", pid), ("busnum", "1"), ("devnum", devnum)):
+                (path / name).write_text(value)
+
+        device("1-3", "046d:c52b", "5", "03")  # a "Wireless" mouse receiver: HID
+        device("1-4", "0bda:b85b", "6", "e0")  # a Bluetooth dongle
+        device("1-5", "1234:5678", "7", "ff")  # unknown chipset, Wi-Fi by name
+        device("1-6", "abcd:ef01", "8", "ff", net="wlx01")  # unknown name, but the kernel made it a Wi-Fi card
         FakeShell().on(
             "lsusb",
-            stdout="Bus 001 Device 004: ID 0e8d:7961 MediaTek Wireless\nBus 001 Device 005: ID 046d:c52b Logitech Receiver",
+            stdout="Bus 001 Device 004: ID 0e8d:7961 MediaTek Wireless\n"
+            "Bus 001 Device 005: ID 046d:c52b Logitech, Inc. Wireless Receiver\n"
+            "Bus 001 Device 006: ID 0bda:b85b Realtek Wireless Bluetooth Adapter\n"
+            "Bus 001 Device 007: ID 1234:5678 Acme 802.11ac WLAN Adapter\n"
+            "Bus 001 Device 008: ID abcd:ef01 Acme Gadget\n",
         ).install(self)
         with mock.patch.object(
             hwusb, "Path", side_effect=lambda p: root / "usb" if p == "/sys/bus/usb/devices" else Path(p)
         ):
             devices = hwusb.scan_usb_wifi()
-        self.assertEqual([(d.vid, d.interface, d.driver) for d in devices], [("0e8d", "wlx00", "driver_t")])
+        self.assertEqual(
+            [(d.vid, d.interface) for d in devices], [("0e8d", "wlx00"), ("1234", None), ("abcd", "wlx01")]
+        )
+        self.assertEqual(devices[0].driver, "driver_t")
 
 
 class ServiceCommandTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         root = isolate_paths(self)
         as_root(self)
         self.root = root
@@ -261,26 +379,27 @@ class ServiceCommandTests(unittest.TestCase):
             p = mock.patch.object(service, name, root / "svc" / name.lower())
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(service, "RUNIT_SERVICE_DIRS", (root / "runsvdir",))
-        p.start()
-        self.addCleanup(p.stop)
-        for p in (redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
-            p.__enter__()
-            self.addCleanup(p.__exit__, None, None, None)
+        dirs = mock.patch.object(service, "RUNIT_SERVICE_DIRS", (root / "runsvdir",))
+        dirs.start()
+        self.addCleanup(dirs.stop)
+        quiet = ExitStack()
+        quiet.enter_context(redirect_stdout(io.StringIO()))
+        quiet.enter_context(redirect_stderr(io.StringIO()))
+        self.addCleanup(quiet.close)
         self.sh = FakeShell().install(self)
 
-    def enable(self, init):
+    def enable(self, init: str) -> int:
         with (
             mock.patch.object(service, "detect_init", return_value=init),
             mock.patch.object(service, "twinfi_binary", return_value="/opt/twinfi/bin/twinfi"),
         ):
-            return service.cmd_enable(SimpleNamespace())
+            return service.cmd_enable(Args())
 
-    def disable(self, init):
+    def disable(self, init: str) -> int:
         with mock.patch.object(service, "detect_init", return_value=init):
-            return service.cmd_disable(SimpleNamespace())
+            return service.cmd_disable(Args())
 
-    def test_systemd_local_install(self):
+    def test_systemd_local_install(self) -> None:
         self.assertEqual(self.enable("systemd"), 0)
         unit = service.SYSTEMD_LOCAL_UNIT.read_text()
         self.assertIn("ExecStart=/opt/twinfi/bin/twinfi run --wait-sta 30", unit)
@@ -289,49 +408,54 @@ class ServiceCommandTests(unittest.TestCase):
         self.disable("systemd")
         self.assertFalse(service.SYSTEMD_LOCAL_UNIT.exists())
 
-    def keeping(self, init, running=True):
+    def keeping(self, init: str, running: bool = True) -> Tuple[List[bool], mock.MagicMock]:
         """Disable with a hotspot up; returns whether the marker was there while the service stopped."""
-        seen = []
+        seen: List[bool] = []
         stop = {"systemd": ("systemctl", "disable"), "openrc": ("rc-service",), "runit": ("sv",)}[init]
-        self.sh.on(*stop, fn=lambda argv: (seen.append(paths.KEEP_MARKER.exists()), shell_result(argv, 0, "", ""))[1])
+
+        def stopping(argv: List[str]) -> shell_result:
+            seen.append(paths.KEEP_MARKER.exists())
+            return shell_result(argv, 0, "", "")
+
+        self.sh.on(*stop, fn=stopping)
         with (
             mock.patch.object(paths, "KEEP_MARKER", self.root / "run" / "keep-hotspot"),
-            mock.patch.object(service.hotspot, "current", return_value=object() if running else None),
-            mock.patch.object(service.guard, "active", return_value=False),
-            mock.patch.object(service.guard, "launch", return_value=True) as launch,
+            mock.patch.object(hotspot_service, "current", return_value=object() if running else None),
+            mock.patch.object(guard, "active", return_value=False),
+            mock.patch.object(guard, "launch", return_value=True) as launch,
             mock.patch.object(service, "twinfi_binary", return_value="/usr/bin/twinfi"),
         ):
             self.disable(init)
             self.assertFalse(paths.KEEP_MARKER.exists())
         return seen, launch
 
-    def test_disable_keeps_the_running_hotspot(self):
+    def test_disable_keeps_the_running_hotspot(self) -> None:
         seen, launch = self.keeping("systemd")
         self.assertEqual(seen, [True])
         launch.assert_called_once()  # the watcher `twinfi start` uses takes over
 
-    def test_disable_without_a_hotspot_just_stops_the_service(self):
+    def test_disable_without_a_hotspot_just_stops_the_service(self) -> None:
         seen, launch = self.keeping("systemd", running=False)
         self.assertEqual(seen, [False])
         launch.assert_not_called()
 
-    def test_disable_keeps_the_hotspot_on_openrc_and_runit(self):
+    def test_disable_keeps_the_hotspot_on_openrc_and_runit(self) -> None:
         self.assertEqual(self.keeping("openrc")[0], [True])
         (self.root / "runsvdir").mkdir()
         self.enable("runit")
         self.assertEqual(self.keeping("runit")[0], [True])
 
-    def test_systemd_packaged_unit_is_not_shadowed(self):
+    def test_systemd_packaged_unit_is_not_shadowed(self) -> None:
         service.SYSTEMD_PACKAGED_UNIT.parent.mkdir(parents=True, exist_ok=True)
         service.SYSTEMD_PACKAGED_UNIT.write_text("x")
         with (
             mock.patch.object(service, "detect_init", return_value="systemd"),
             mock.patch.object(service, "twinfi_binary", return_value=service.PACKAGED_BINARY),
         ):
-            service.cmd_enable(SimpleNamespace())
+            service.cmd_enable(Args())
         self.assertFalse(service.SYSTEMD_LOCAL_UNIT.exists())
 
-    def test_openrc(self):
+    def test_openrc(self) -> None:
         service.PM_SLEEP_HOOK.parent.mkdir(parents=True, exist_ok=True)
         self.enable("openrc")
         self.assertIn('command="/opt/twinfi/bin/twinfi"', service.OPENRC_SCRIPT.read_text())
@@ -341,28 +465,28 @@ class ServiceCommandTests(unittest.TestCase):
         self.assertFalse(service.OPENRC_SCRIPT.exists())
         self.assertFalse(service.PM_SLEEP_HOOK.exists())
 
-    def test_runit(self):
+    def test_runit(self) -> None:
         (self.root / "runsvdir").mkdir()
         self.enable("runit")
         self.assertTrue((self.root / "runsvdir" / "twinfi").is_symlink())
         self.disable("runit")
         self.assertFalse((self.root / "runsvdir" / "twinfi").exists())
 
-    def test_runit_without_service_dir(self):
+    def test_runit_without_service_dir(self) -> None:
         from twinfi_cli.core.errors import TwinfiError
 
         with self.assertRaises(TwinfiError):
             self.enable("runit")
 
-    def test_unknown_init(self):
+    def test_unknown_init(self) -> None:
         from twinfi_cli.core.errors import TwinfiError
 
         with self.assertRaises(TwinfiError):
             self.enable("unknown")
         self.assertEqual(self.disable("unknown"), 0)
 
-    def test_helpers(self):
-        self.assertIn(service.detect_init(), ("systemd", "openrc", "runit", "unknown"))
+    def test_helpers(self) -> None:
+        self.assertIn(autostart.detect_init(), ("systemd", "openrc", "runit", "unknown"))
         self.assertIn("[Service]", service.data_file("twinfi.service"))
         with mock.patch("sys.argv", ["/x/y/twinfi"]), mock.patch("os.access", return_value=True):
             self.assertEqual(service.twinfi_binary(), "/x/y/twinfi")

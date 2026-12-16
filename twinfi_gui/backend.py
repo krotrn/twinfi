@@ -13,8 +13,10 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import List, Mapping, Optional
+
+from twinfi_cli.schema import ConfigJson, Detect, Status, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -23,7 +25,8 @@ TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 class Result:
     ok: bool
     message: str
-    data: dict = field(default_factory=dict)
+    stdout: str = ""
+    config: Optional[ConfigJson] = None  # from secrets()
 
 
 def strip_ansi(text: str) -> str:
@@ -50,7 +53,7 @@ def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
     return None
 
 
-def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> subprocess.CompletedProcess:
+def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
         input=stdin,
@@ -70,18 +73,28 @@ class TwinfiBackend:
 
     # ── unprivileged ──────────────────────────────────────────────────────────
 
-    def _json(self, *args: str) -> dict:
+    def _json(self, *args: str) -> object:
+        """A ``--json`` command's document, or None if it failed."""
         try:
             proc = _run([self.twinfi, *args], timeout=30)
-            return json.loads(proc.stdout) if proc.returncode == 0 else {}
+            if proc.returncode != 0:
+                return None
+            data: object = json.loads(proc.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
-            return {}
+            return None
+        return data
 
-    def status(self) -> dict:
-        return self._json("status", "--json")
+    # The CLI ships in the same package and writes these documents
+    # (twinfi_cli.schema); one that doesn't conform is treated as a failure.
+    # Keys a newer CLI adds are allowed.
 
-    def detect(self) -> dict:
-        return self._json("detect", "--json")
+    def status(self) -> Optional[Status]:
+        data = self._json("status", "--json")
+        return data if conforms(data, Status) else None
+
+    def detect(self) -> Optional[Detect]:
+        data = self._json("detect", "--json")
+        return data if conforms(data, Detect) else None
 
     def text(self, *args: str) -> str:
         try:
@@ -101,13 +114,22 @@ class TwinfiBackend:
             return Result(False, "pkexec not found; install polkit.")
         except subprocess.TimeoutExpired:
             return Result(False, "The operation timed out.")
+        except OSError as exc:
+            # e.g. a timed-out action already running as root, which this user can't kill
+            return Result(False, f"Could not run twinfi: {exc.strerror or exc}")
         if proc.returncode == 0:
-            return Result(True, success, {"stdout": proc.stdout})
+            return Result(True, success, proc.stdout)
         if not proc.stdout:
             reason = pkexec_failure(proc.returncode, proc.stderr)
             if reason:
                 return Result(False, reason)
         return Result(False, first_error(proc.stderr or proc.stdout))
+
+    def _changed(self, result: Result) -> Result:
+        """Say so when the change waits for a restart (the CLI tells, knowing what changed)."""
+        if result.ok and "Restart the hotspot to apply" in result.stdout:
+            result.message = f"{result.message} Restart the hotspot to use them."
+        return result
 
     def start(self, allow_disconnect: bool = False) -> Result:
         args = ["start"] + (["--allow-disconnect"] if allow_disconnect else [])
@@ -121,46 +143,38 @@ class TwinfiBackend:
         result = self.privileged("config", "--json", "--show-password", success="")
         if result.ok:
             try:
-                result.data = json.loads(result.data["stdout"])
-            except (KeyError, ValueError):
+                data: object = json.loads(result.stdout)
+            except ValueError:
+                data = None
+            if not conforms(data, ConfigJson):
                 return Result(False, "Could not read the configuration.")
+            result.config = data
         return result
 
-    def save_config(
-        self,
-        ssid: str,
-        password: str,
-        band: str,
-        interface: str,
-        hidden: bool = False,
-        method: str = "auto",
-        channel: str = "auto",
-        width: str = "auto",
-    ) -> Result:
-        args = ["config", "--set", f"ssid={ssid}", "--set", f"band={band}", "--set", f"interface={interface or 'auto'}"]
-        args += [
-            "--set",
-            f"hidden={'yes' if hidden else 'no'}",
-            "--set",
-            f"method={method}",
-            "--set",
-            f"channel={channel}",
-            "--set",
-            f"width={width}",
-        ]
-        if password:
-            args.append("--password-stdin")
-        return self.privileged(*args, stdin=password + "\n" if password else None, success="Settings saved.")
-
-    def set_config(self, changes: dict, success: str = "Settings saved.") -> Result:
-        """Save some settings of the active profile, e.g. {"band": "a"}."""
+    def set_config(self, changes: Mapping[str, str], password: str = "", success: str = "Settings saved.") -> Result:
+        """Save settings of the active profile, e.g. {"band": "a"}, as ``twinfi config --set`` takes
+        them; a new ``password`` goes over stdin, never on the command line."""
         args = ["config"]
         for key, value in changes.items():
             args += ["--set", f"{key}={value}"]
-        return self.privileged(*args, success=success)
+        if password:
+            args.append("--password-stdin")
+        stdin = password + "\n" if password else None
+        return self._changed(self.privileged(*args, stdin=stdin, success=success))
+
+    def generate_password(self) -> Result:
+        return self.privileged(
+            "config", "--generate-password", success="New password set. A running hotspot uses it after a restart."
+        )
+
+    def delete_profile(self, name: str) -> Result:
+        return self.privileged("profile", "delete", name, success=f"Deleted profile “{name}”.")
 
     def use_profile(self, name: str) -> Result:
-        return self.privileged("profile", "use", name, success=f"Using profile “{name}”.")
+        result = self.privileged("profile", "use", name, success=f"Using profile “{name}”.")
+        if result.ok and "Restart the hotspot to apply" in result.stdout:
+            result.message = f"Using profile “{name}” from the next start."
+        return result
 
     def create_profile(self, name: str) -> Result:
         return self.privileged("profile", "create", name, success=f"Created profile “{name}”.")
@@ -177,6 +191,11 @@ class TwinfiBackend:
 
     def unlimit(self, client: str) -> Result:
         return self.privileged("clients", "unlimit", client, success="Speed limit removed.")
+
+    def rename(self, mac: str, name: str) -> Result:
+        """Name a device; an empty ``name`` forgets its name."""
+        # "--": a name may start with "-" and must not be read as an option.
+        return self.privileged("clients", "name", "--", mac, *([name] if name else []), success="Device renamed.")
 
     def set_autostart(self, enabled: bool) -> Result:
         if enabled:

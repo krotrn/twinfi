@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Mapping, Optional, Sequence
 
 from .errors import SetupError
 
@@ -95,7 +95,7 @@ def run(
     return Result(argv, proc.returncode, proc.stdout, proc.stderr)
 
 
-def run_visible(argv: Sequence[str], *, env: Optional[dict] = None) -> Result:
+def run_visible(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None) -> Result:
     """Run ``argv`` on the terminal, without a timeout: package managers show their own progress."""
     argv = [str(a) for a in argv]
     exe = argv[0] if os.path.isabs(argv[0]) else which(argv[0])
@@ -108,7 +108,7 @@ def run_visible(argv: Sequence[str], *, env: Optional[dict] = None) -> Result:
     return Result(argv, proc.returncode, "", "")
 
 
-def _run_daemonizing(cmd: Sequence[str], argv: Sequence[str], timeout: float, env: dict) -> Result:
+def _run_daemonizing(cmd: Sequence[str], argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> Result:
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
         try:
             proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=timeout, env=env)
@@ -121,7 +121,7 @@ def _run_daemonizing(cmd: Sequence[str], argv: Sequence[str], timeout: float, en
         return Result(argv, proc.returncode, out.read(), err.read())
 
 
-def out(argv: Sequence[str], **kwargs) -> str:
+def out(argv: Sequence[str], *, input: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT) -> str:
     """Stripped stdout on success, '' on any failure."""
-    result = run(argv, **kwargs)
+    result = run(argv, input=input, timeout=timeout)
     return result.stdout.strip() if result.ok else ""

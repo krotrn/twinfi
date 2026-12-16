@@ -14,6 +14,7 @@ from ..hw import capability, interfaces, usb
 from ..hw.capability import HardwareCapability
 from ..hw.interfaces import WifiInterface
 from ..net import channels, wpa
+from ..schema import Detect, Verdict
 
 
 def target_interface(ifaces: List[WifiInterface]) -> WifiInterface:
@@ -22,7 +23,7 @@ def target_interface(ifaces: List[WifiInterface]) -> WifiInterface:
     return connected or next((i for i in ifaces if i.state == "UP"), ifaces[0])
 
 
-def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: bool = False) -> dict:
+def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: bool = False) -> Verdict:
     if cap.ap_sta:
         messages = ["Your card can run a hotspot while staying connected to WiFi."]
         if cap.same_channel_required:
@@ -33,8 +34,9 @@ def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: 
                 )
                 return {"level": "ok", "mode": "ap+sta", "messages": messages, "next": "sudo twinfi start"}
             sta = channels.from_freq(sta_freq) if sta_freq else None
-            allowed = channels.allowed_channels(cap.ap_frequencies)
-            if sta is not None and allowed is not None and sta not in allowed:
+            problem = channels.hosting_problem(sta, channels.allowed_channels(cap.ap_frequencies))
+            if sta is not None and problem is not None:
+                # The same check `twinfi start` makes, so detect never promises what start refuses.
                 return {
                     "level": "warn",
                     "mode": "ap+sta",
@@ -42,7 +44,7 @@ def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: 
                     "warnings": [
                         f"Your WiFi is on {sta.label} channel {sta.number}, where this card can't host.",
                         "Switch that network to 2.4 GHz, or connect to a 2.4 GHz network, then start.",
-                        f"Why: {channels.DOCS_5GHZ}",
+                        _why(sta),
                     ],
                     "next": "sudo twinfi start  (after switching to 2.4 GHz)",
                 }
@@ -63,6 +65,14 @@ def verdict(cap: HardwareCapability, sta_freq: Optional[int] = None, p2p_ready: 
         "messages": ["Your card does not support AP mode.", "A USB WiFi adapter is required."],
         "next": "twinfi recommend",
     }
+
+
+def _why(sta: channels.Channel) -> str:
+    if sta.band == "6g":
+        return "Why: Linux drivers don't allow AP mode on 6 GHz."
+    if sta.is_dfs:
+        return "Why: AP mode needs radar detection on that channel, which client cards don't do."
+    return f"Why: {channels.DOCS_5GHZ}"
 
 
 def methods(cap: Optional[HardwareCapability] = None) -> Dict[str, str]:
@@ -92,9 +102,9 @@ class Report:
     target: WifiInterface
     cap: HardwareCapability
     methods: Dict[str, str]
-    verdict: dict
+    verdict: Verdict
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Detect:
         """The ``detect --json`` document (a public interface, see docs/json-output.md)."""
         return {
             "interfaces": [interfaces.to_json(i) for i in self.ifaces],

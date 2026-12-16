@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 from ..core.errors import UsageError
 
@@ -14,10 +14,26 @@ _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 _TRUE, _FALSE = ("yes", "true", "on", "1"), ("no", "false", "off", "0")
 # "auto": 5 GHz where the card may host a hotspot there, else 2.4 GHz.
 BANDS = ("auto", "bg", "a")
+_BAND_NAMES = {"bg": "2.4 GHz", "a": "5 GHz"}
 # "auto" picks the best method; the rest name a strategy (see net.strategies).
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
 WIDTHS = ("auto", "wide", "20")
+# Shells ``twinfi completion`` writes a script for.
+SHELLS = ("bash", "zsh", "fish")
+# "auto": WPA2 and WPA3 where the hotspot can offer both; "wpa2": WPA2 only.
+SECURITY = ("auto", "wpa2")
+# Whether Android devices are told the connection is metered, so they save data.
+# "auto": when the computer's own connection is metered, as NetworkManager judges it.
+METERED = ("auto", "yes", "no")
+# The longest name you can give a device.
+DEVICE_NAME_MAX = 40
+# The longest idle_stop, in minutes: a day.
+IDLE_STOP_MAX = 24 * 60
+# The largest data_cap, in MB: a terabyte.
+DATA_CAP_MAX = 1_000_000
+_DATA_CAP_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(mb|gb|tb)?$")
+_MB_PER = {None: 1, "mb": 1, "gb": 1000, "tb": 1_000_000}
 
 
 def ssid(value: str) -> str:
@@ -47,10 +63,17 @@ def band(value: str) -> str:
     return value
 
 
+def band_name(value: str) -> str:
+    """A running hotspot's band ("bg" or "a") in words."""
+    return _BAND_NAMES.get(value, "2.4 GHz")
+
+
 def channel(value: str) -> str:
-    if value.strip().lower() == "auto":
+    value = value.strip()
+    if value.lower() == "auto":
         return "auto"
-    if not value.isdigit() or not 1 <= int(value) <= 196:
+    # isascii: str.isdigit() also accepts "²" and other digits int() rejects.
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 196:
         raise UsageError("channel must be 'auto' or a number between 1 and 196.")
     return str(int(value))
 
@@ -68,6 +91,13 @@ def width(value: str) -> str:
     value = value.strip().lower()
     if value not in WIDTHS:
         raise UsageError("width must be 'auto', 'wide' (fastest the card can do) or '20' (MHz, most compatible).")
+    return value
+
+
+def security(value: str) -> str:
+    value = value.strip().lower()
+    if value not in SECURITY:
+        raise UsageError("security must be 'auto' (WPA2 and WPA3 where possible) or 'wpa2' (WPA2 only).")
     return value
 
 
@@ -104,6 +134,39 @@ def mac_list(value: str) -> Optional[List[str]]:
     return macs or None
 
 
+MAX_KBPS = 10_000_000  # 10 Gbps: more than any WiFi link
+
+
+def device_name(value: str) -> str:
+    """A name you give a device ("Mom's phone"): 1–40 characters, one line."""
+    value = value.strip()
+    if not 1 <= len(value) <= DEVICE_NAME_MAX:
+        raise UsageError(f"A device name needs 1–{DEVICE_NAME_MAX} characters.")
+    if any(not ch.isprintable() for ch in value):
+        raise UsageError("A device name can't contain line breaks or control characters.")
+    return value
+
+
+def kbps(value: str) -> int:
+    text = value.strip()
+    if not (text.isascii() and text.isdigit()) or not 0 < int(text) <= MAX_KBPS:
+        raise UsageError(f"A speed limit must be a whole number of Kbps from 1 to {MAX_KBPS}, not {value!r}.")
+    return int(text)
+
+
+def limit_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=KBPS`` pairs separated by commas or spaces; empty means no limits."""
+    limits: Dict[str, int] = {}
+    for item in re.split(r"[,\s]+", value.strip()):
+        if not item:
+            continue
+        address, sep, speed = item.rpartition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=KBPS, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=8000"])
+        limits[mac(address)] = kbps(speed)
+    return limits or None
+
+
 def profile_name(value: str) -> str:
     value = value.strip()
     if not _PROFILE_RE.match(value):
@@ -111,24 +174,77 @@ def profile_name(value: str) -> str:
     return value
 
 
-VALIDATORS = {
+def metered(value: str) -> str:
+    value = value.strip().lower()
+    if value not in METERED:
+        raise UsageError("metered must be 'auto' (like your own connection), 'yes' or 'no'.")
+    return value
+
+
+def idle_stop(value: str) -> Optional[int]:
+    """Minutes with no device connected before the hotspot stops itself; None ("off"): never."""
+    value = value.strip().lower()
+    if value in _FALSE:
+        return None
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= IDLE_STOP_MAX:
+        raise UsageError(f"idle_stop must be 'off' or a number of minutes from 1 to {IDLE_STOP_MAX}.")
+    return int(value)
+
+
+def data_cap(value: str) -> Optional[int]:
+    """How much each device may use before it is slowed, in MB ("500MB", "2GB", "1.5 GB"; a bare
+    number is MB); None ("off"): no cap."""
+    value = value.strip().lower()
+    if value in _FALSE:
+        return None
+    match = _DATA_CAP_RE.match(value) if value.isascii() else None
+    mb = round(float(match.group(1)) * _MB_PER[match.group(2)]) if match else 0
+    if not 1 <= mb <= DATA_CAP_MAX:
+        raise UsageError("data_cap must be 'off' or a size per device from 1MB to 1TB, such as 500MB or 2GB.")
+    return mb
+
+
+# A profile setting's value, as the validators return it.
+Value = Union[str, bool, int, List[str], Dict[str, int], None]
+
+VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "ssid": ssid,
     "password": password,
     "band": band,
     "channel": channel,
     "method": method,
     "width": width,
+    "security": security,
+    "metered": metered,
     "interface": interface,
     "hidden": flag,
+    "isolate": flag,
+    "idle_stop": idle_stop,
+    "data_cap": data_cap,
     "allowed_macs": mac_list,
+    "blocked_macs": mac_list,
+    "client_limits": limit_map,
 }
 
 
-def profile_value(key: str, value: Optional[str]):
+# What clearing a setting sets it to; the rest become None.
+_UNSET: Dict[str, Value] = {
+    "hidden": False,
+    "isolate": False,
+    "band": "auto",
+    "channel": "auto",
+    "method": "auto",
+    "width": "auto",
+    "security": "auto",
+    "metered": "auto",
+}
+
+
+def profile_value(key: str, value: Optional[str]) -> Value:
     if key not in VALIDATORS:
         raise UsageError(f"Unknown profile key: {key}")
     if value is None or (key != "interface" and value.lower() in ("none", "null", "")):
         if key == "ssid":
             raise UsageError("ssid cannot be empty.")
-        return {"hidden": False, "band": "auto", "channel": "auto", "method": "auto", "width": "auto"}.get(key)
+        return _UNSET.get(key)
     return VALIDATORS[key](value)

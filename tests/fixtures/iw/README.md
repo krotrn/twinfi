@@ -13,3 +13,4 @@ Contributions welcome: if `twinfi detect` gets your card wrong, add its
 | `no_combinations.txt` | single-interface radio | AP only, no AP+STA |
 | `no_ap.txt` | client-only radio | no AP |
 | `reg_self_managed.txt` | `iw reg get` on an Intel AX201 (global 00, card self-managed IN) | country IN for phy0 |
+| `station_dump.txt` | `iw dev <ap> station dump` in iw 6.x's format (representative), two devices | per-device data, signal and connected time |

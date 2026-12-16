@@ -1,30 +1,32 @@
 import unittest
+from typing import List
 
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import firewall
+from twinfi_cli.schema import FirewallRecord
 
 AP, NET = "wlo1_ap", "192.168.42.0/24"
 
 
 class ForwardingTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_enable_and_restore(self):
+    def test_enable_and_restore(self) -> None:
         self.assertEqual(firewall.enable_forwarding(), "0")
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
         firewall.restore_forwarding("0")
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
-    def test_restore_noop_when_previously_on(self):
+    def test_restore_noop_when_previously_on(self) -> None:
         paths.IP_FORWARD.write_text("1\n")
         firewall.enable_forwarding()
         firewall.restore_forwarding("1")
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
 
-    def test_enable_failure(self):
+    def test_enable_failure(self) -> None:
         paths.IP_FORWARD.unlink()
         paths.IP_FORWARD.mkdir()
         with self.assertRaises(SetupError):
@@ -32,16 +34,16 @@ class ForwardingTests(unittest.TestCase):
 
 
 class IptablesTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_rules_masquerade_any_uplink(self):
+    def test_rules_masquerade_any_uplink(self) -> None:
         nat = firewall.IptablesBackend.rules(AP, NET)[0]
         self.assertEqual(nat[:2], ("nat", "POSTROUTING"))
         self.assertNotIn("-o", nat[2])
         self.assertIn("twinfi", nat[2])
 
-    def test_apply_inserts_at_top_and_revert_deletes(self):
+    def test_apply_inserts_at_top_and_revert_deletes(self) -> None:
         sh = FakeShell(["iptables"]).install(self)
         record = firewall.apply(AP, NET)
         self.assertEqual(record["backend"], "iptables")
@@ -52,7 +54,49 @@ class IptablesTests(unittest.TestCase):
         self.assertEqual(len(sh.matching("iptables")), 2 * len(firewall.IptablesBackend.rules(AP, NET)))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
-    def test_partial_failure_rolls_back_rules_and_forwarding(self):
+    def test_isolate_drops_routing_between_devices_first(self) -> None:
+        sh = FakeShell(["iptables"]).install(self)
+        record = firewall.apply(AP, NET, isolate=True)
+        forward = [c[c.index("FORWARD") + 2 :] for c in sh.matching("iptables", "-w", "-t", "filter", "-I", "FORWARD")]
+        # Each rule goes in first, so the one inserted last is checked first.
+        self.assertEqual(forward[-1][:4], ["-i", AP, "-o", AP])
+        self.assertEqual(forward[-1][-2:], ["-j", "DROP"])
+        firewall.revert(AP, NET, record)
+        deleted = sh.matching("iptables", "-w", "-t", "filter", "-D", "FORWARD")
+        self.assertIn(["-i", AP, "-o", AP], [c[6:10] for c in deleted])
+
+    def test_notes_a_native_nftables_drop_policy(self) -> None:
+        # Arch with nftables.service: iptables-nft is "iptables", and /etc/nftables.conf drops.
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout=(
+                "table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n"
+                "\t}\n}\n"
+                "table inet filter {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n"
+                "\t}\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n"
+            ),
+        )
+        record = firewall.apply(AP, NET)
+        self.assertEqual(record["backend"], "iptables")
+        notes = firewall.caveats(AP, record)
+        self.assertEqual(len(notes), 2)
+        self.assertIn(f"allow forwarding from {AP}", notes[0])
+
+    def test_no_note_for_iptables_own_drop_policy(self) -> None:
+        # Docker and ufw set iptables' FORWARD policy to DROP; twinfi's rules come first there.
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout="table ip filter {\n\tchain FORWARD {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n",
+        )
+        self.assertEqual(firewall.caveats(AP, firewall.apply(AP, NET)), [])
+
+    def test_partial_failure_rolls_back_rules_and_forwarding(self) -> None:
         sh = FakeShell(["iptables"]).install(self)
         sh.on("iptables", "-w", "-t", "filter", "-I", "INPUT", rc=1, stderr="no xt_comment")
         with self.assertRaises(SetupError):
@@ -60,15 +104,27 @@ class IptablesTests(unittest.TestCase):
         self.assertEqual(len(sh.matching("iptables", "-w", "-t", "nat", "-D")), 1)
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
-    def test_revert_empty_record(self):
+    def test_revert_empty_record(self) -> None:
         firewall.revert(AP, NET, {})
+
+    def test_revert_a_damaged_record_still_restores_forwarding(self) -> None:
+        """A state file that names no known backend must not stop `twinfi stop` from finishing."""
+        sh = FakeShell(["iptables", "nft"]).install(self)
+        records: List[FirewallRecord] = [{"ip_forward_prev": "0"}, {"backend": "ufw", "ip_forward_prev": "0"}]
+        for record in records:
+            paths.IP_FORWARD.write_text("1\n")
+            with self.subTest(record), self.assertLogs("twinfi_cli.net.firewall", "WARNING"):
+                firewall.revert(AP, NET, record)
+            self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+            self.assertEqual(firewall.caveats(AP, record), [])
+        self.assertEqual(sh.calls, [])
 
 
 class FirewalldTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_selected_when_running_and_only_adds_missing_masquerade(self):
+    def test_selected_when_running_and_only_adds_missing_masquerade(self) -> None:
         sh = FakeShell(["firewall-cmd", "iptables"]).install(self)
         sh.on(
             "ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1\ndefault via 2.2.2.2 dev tun0"
@@ -81,12 +137,13 @@ class FirewalldTests(unittest.TestCase):
         record = firewall.apply(AP, NET)
         self.assertEqual(record["backend"], "firewalld")
         self.assertEqual(record["data"], {"masquerade_zones": ["public"]})
+        self.assertFalse(sh.called("firewall-cmd", "--direct"))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("firewall-cmd", "--zone=public", "--remove-masquerade"))
         self.assertFalse(sh.called("firewall-cmd", "--zone=home", "--remove-masquerade"))
         self.assertTrue(sh.called("firewall-cmd", "--zone=trusted", f"--remove-interface={AP}"))
 
-    def test_failure_reverts(self):
+    def test_failure_reverts(self) -> None:
         sh = FakeShell(["firewall-cmd"]).install(self)
         sh.on("ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1")
         sh.on("firewall-cmd", "--get-zone-of-interface=wlo1", stdout="public")
@@ -96,12 +153,20 @@ class FirewalldTests(unittest.TestCase):
             firewall.apply(AP, NET)
         self.assertTrue(sh.called("firewall-cmd", "--zone=trusted", f"--remove-interface={AP}"))
 
+    def test_isolate(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        record = firewall.apply(AP, NET, isolate=True)
+        rule = ["ipv4", "filter", "FORWARD", "0", "-i", AP, "-o", AP, "-j", "DROP"]
+        self.assertTrue(sh.called("firewall-cmd", "--direct", "--add-rule", *rule))
+        firewall.revert(AP, NET, record)
+        self.assertTrue(sh.called("firewall-cmd", "--direct", "--remove-rule", *rule))
+
 
 class NftablesTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         isolate_paths(self)
 
-    def test_used_without_iptables_and_notes_drop_policy(self):
+    def test_used_without_iptables_and_notes_drop_policy(self) -> None:
         sh = FakeShell(["nft"]).install(self)
         sh.on(
             "nft",
@@ -114,15 +179,33 @@ class NftablesTests(unittest.TestCase):
         [caveat] = firewall.caveats(AP, record)
         self.assertIn(f"allow forwarding from {AP}", caveat)
         loaded = sh.inputs[sh.calls.index(["nft", "-f", "-"])]
+        assert loaded is not None
         self.assertIn(f"ip saddr {NET}", loaded)
+        # A table left by a crash is replaced, not added to.
+        self.assertLess(loaded.index("delete table ip twinfi"), loaded.index("chain postrouting"))
+        self.assertNotIn(" drop", loaded)
+        isolated = firewall.NftablesBackend.ruleset(AP, NET, isolate=True)
+        hairpin = f'iifname "{AP}" oifname "{AP}" drop'
+        self.assertLess(isolated.index(hairpin), isolated.index(f'iifname "{AP}" accept'))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("nft", "delete", "table", "ip", "twinfi"))
 
-    def test_no_note_when_forwarding_is_allowed(self):
+    def test_notes_input_drop_policy(self) -> None:
+        sh = FakeShell(["nft"]).install(self)
+        sh.on(
+            "nft",
+            "list",
+            "ruleset",
+            stdout="table inet filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n }\n}",
+        )
+        [caveat] = firewall.caveats(AP, firewall.apply(AP, NET))
+        self.assertIn(f"UDP 67 and UDP/TCP 53 on {AP}", caveat)
+
+    def test_no_note_when_forwarding_is_allowed(self) -> None:
         FakeShell(["nft"]).install(self).on("nft", "list", "ruleset", stdout="table ip twinfi {\n}")
         self.assertEqual(firewall.caveats(AP, firewall.apply(AP, NET)), [])
 
-    def test_no_backend(self):
+    def test_no_backend(self) -> None:
         FakeShell([]).install(self)
         with self.assertRaises(SetupError):
             firewall.detect()

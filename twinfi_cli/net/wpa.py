@@ -39,11 +39,14 @@ import os
 import socket
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from ..core import fsutil, output, paths
 from ..core.errors import SetupError
 from .radio import BASIC, RadioMode
+
+if TYPE_CHECKING:  # jeepney is optional: imported where it is used
+    from jeepney.io.blocking import DBusConnection
 
 _counter = itertools.count()
 
@@ -233,7 +236,7 @@ P2P_INTERFACE = "fi.w1.wpa_supplicant1.Interface.P2PDevice"
 
 # A D-Bus call, before it's turned into a message: (object path, interface,
 # method, signature, body). Built by pure functions so tests don't need a bus.
-Call = Tuple[str, str, str, str, tuple]
+Call = Tuple[str, str, str, str, Tuple[object, ...]]
 
 
 def get_interface_call(ifname: str) -> Call:
@@ -295,7 +298,7 @@ def jeepney_installed() -> bool:
     return True
 
 
-def _connect():
+def _connect() -> DBusConnection:
     from jeepney.io.blocking import open_dbus_connection
 
     return open_dbus_connection(bus="SYSTEM")
@@ -324,7 +327,7 @@ class DBus(Supplicant):
     kind = "dbus"
     takes_radio_mode = False  # GroupAdd has no width or Wi-Fi 6 options
 
-    def call(self, call: Call, what: str) -> tuple:
+    def call(self, call: Call, what: str) -> Tuple[object, ...]:
         from jeepney import DBusAddress, new_method_call
         from jeepney.wrappers import DBusErrorResponse, unwrap_msg
 
@@ -343,14 +346,14 @@ class DBus(Supplicant):
         finally:
             conn.close()
         output.dbg("wpa_supplicant (D-Bus)", method=method)
-        return reply
+        return tuple(reply)
 
     def _iface_path(self, ifname: str) -> str:
-        return self.call(get_interface_call(ifname), f"to look up {ifname}")[0]
+        return str(self.call(get_interface_call(ifname), f"to look up {ifname}")[0])
 
     def add_group_network(self, ssid: str, password: str, hidden: bool = False) -> str:
         iface = self._iface_path(self.base)
-        return self.call(add_persistent_group_call(iface, ssid, password, hidden), "the Wi-Fi Direct network")[0]
+        return str(self.call(add_persistent_group_call(iface, ssid, password, hidden), "the Wi-Fi Direct network")[0])
 
     def start_group(self, network: str, freq: int, mode: RadioMode = BASIC) -> None:
         self.call(group_add_call(self._iface_path(self.base), network, freq), "to start the Wi-Fi Direct group")
@@ -370,18 +373,29 @@ class DBus(Supplicant):
         return True
 
     def persistent_groups(self, ssid: str) -> List[str]:
-        # Properties.Get returns a variant: (signature, value).
         try:
-            groups = self.call(persistent_groups_call(self._iface_path(self.base)), "the persistent groups")[0][1]
-            found = []
-            for path in groups:
-                props = self.call(group_properties_call(path), "a persistent group")[0][1]
-                value = props.get("ssid", ("s", ""))[1]
+            groups = _variant_value(
+                self.call(persistent_groups_call(self._iface_path(self.base)), "the persistent groups")
+            )
+            found: List[str] = []
+            for path in groups if isinstance(groups, list) else []:
+                props = _variant_value(self.call(group_properties_call(str(path)), "a persistent group"))
+                value = _unvariant(props.get("ssid")) if isinstance(props, dict) else None
                 if isinstance(value, str) and ssid_matches(value, ssid):
-                    found.append(path)
+                    found.append(str(path))
             return found
-        except (SetupError, IndexError, TypeError, AttributeError):
+        except SetupError:
             return []
+
+
+def _unvariant(variant: object) -> object:
+    """The value of a D-Bus variant as jeepney gives it, (signature, value); None if it isn't one."""
+    return variant[1] if isinstance(variant, tuple) and len(variant) == 2 else None
+
+
+def _variant_value(reply: Tuple[object, ...]) -> object:
+    """The value a Properties.Get reply carries (a variant)."""
+    return _unvariant(reply[0]) if reply else None
 
 
 # ── choosing a backend ────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Iterable, List
+from typing import Iterable, List, Tuple
 
 from ..core import shell
 from ..core.errors import SetupError
@@ -47,7 +47,7 @@ def networks_in_use() -> List[ipaddress.IPv4Network]:
     return parse_networks(addrs + "\n" + routes)
 
 
-def addresses(net: ipaddress.IPv4Network):
+def addresses(net: ipaddress.IPv4Network) -> Tuple[str, str, str]:
     """(gateway, dhcp_start, dhcp_end) for a /24-or-larger network."""
     hosts = list(net.hosts())
     return str(hosts[0]), str(hosts[9]), str(hosts[min(199, len(hosts) - 1)])

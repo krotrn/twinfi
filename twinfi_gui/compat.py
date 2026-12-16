@@ -23,6 +23,7 @@ Outside this module the GUI uses only widgets present in libadwaita 1.1;
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable, Optional, Tuple, Union
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
@@ -64,7 +65,7 @@ def ensure_font_dpi() -> None:
         settings.set_property("gtk-xft-dpi", 96 * 1024)
 
 
-def esc(text) -> str:
+def esc(text: object) -> str:
     """Escape user data for row titles/subtitles and toasts, which are Pango markup."""
     return GLib.markup_escape_text(str(text if text is not None else ""))
 
@@ -72,7 +73,7 @@ def esc(text) -> str:
 # ── layout ────────────────────────────────────────────────────────────────────
 
 
-def toolbar(top: Gtk.Widget, content: Gtk.Widget, bottom: Gtk.Widget = None) -> Gtk.Widget:
+def toolbar(top: Gtk.Widget, content: Gtk.Widget, bottom: Optional[Gtk.Widget] = None) -> Gtk.Widget:
     """Header + content (+ bottom bar), with ToolbarView's flat/raised styling when available."""
     if HAS_TOOLBAR_VIEW:
         view = Adw.ToolbarView()
@@ -90,7 +91,7 @@ def toolbar(top: Gtk.Widget, content: Gtk.Widget, bottom: Gtk.Widget = None) -> 
     return box
 
 
-def adaptive_tabs(window: Adw.ApplicationWindow, header: Adw.HeaderBar, stack: Adw.ViewStack):
+def adaptive_tabs(window: Adw.ApplicationWindow, header: Adw.HeaderBar, stack: Adw.ViewStack) -> Optional[Gtk.Widget]:
     """Tabs in the header on wide windows and in a bottom bar on narrow ones.
 
     Returns the bottom bar widget (or None) for ``toolbar``.
@@ -113,17 +114,21 @@ def adaptive_tabs(window: Adw.ApplicationWindow, header: Adw.HeaderBar, stack: A
 class EntryField:
     """A labelled text entry row with a uniform API across libadwaita versions."""
 
+    widget: Adw.PreferencesRow
+    _entry: Union[Adw.EntryRow, Gtk.Entry, Gtk.PasswordEntry]
+
     def __init__(self, title: str, password: bool = False):
         if HAS_ENTRY_ROW:
-            self.widget = Adw.PasswordEntryRow(title=title) if password else Adw.EntryRow(title=title)
-            self._entry = self.widget
+            row = Adw.PasswordEntryRow(title=title) if password else Adw.EntryRow(title=title)
+            self.widget = self._entry = row
         else:
-            self.widget = Adw.ActionRow(title=title)
-            self._entry = Gtk.PasswordEntry(show_peek_icon=True) if password else Gtk.Entry()
-            self._entry.set_valign(Gtk.Align.CENTER)
-            self._entry.set_hexpand(True)
-            self.widget.add_suffix(self._entry)
-            self.widget.set_activatable_widget(self._entry)
+            fallback = Adw.ActionRow(title=title)
+            entry = Gtk.PasswordEntry(show_peek_icon=True) if password else Gtk.Entry()
+            entry.set_valign(Gtk.Align.CENTER)
+            entry.set_hexpand(True)
+            fallback.add_suffix(entry)
+            fallback.set_activatable_widget(entry)
+            self.widget, self._entry = fallback, entry
 
     def get_text(self) -> str:
         return self._entry.get_text()
@@ -131,15 +136,16 @@ class EntryField:
     def set_text(self, text: str) -> None:
         self._entry.set_text(text)
 
-    def connect_changed(self, callback) -> None:
-        self._entry.connect("changed", lambda *_: callback())
+
+# Quoted: evaluated at import, and libadwaita < 1.4 has no SwitchRow.
+Toggle = Union["Adw.SwitchRow", Gtk.Switch]
 
 
-def switch_row(title: str, subtitle: str = ""):
+def switch_row(title: str, subtitle: str = "") -> Tuple[Adw.ActionRow, Toggle]:
     """Returns ``(row, toggle)``; ``toggle`` has ``active`` / ``get_active`` / ``notify::active``."""
     if HAS_SWITCH_ROW:
-        row = Adw.SwitchRow(title=title, subtitle=subtitle)
-        return row, row
+        modern = Adw.SwitchRow(title=title, subtitle=subtitle)
+        return modern, modern
     row = Adw.ActionRow(title=title, subtitle=subtitle)
     switch = Gtk.Switch(valign=Gtk.Align.CENTER)
     row.add_suffix(switch)
@@ -147,14 +153,16 @@ def switch_row(title: str, subtitle: str = ""):
     return row, switch
 
 
-def button_row(title: str, on_activate, style: str = "", subtitle: str = ""):
+def button_row(
+    title: str, on_activate: Callable[[], object], style: str = "", subtitle: str = ""
+) -> Tuple[Adw.PreferencesRow, Gtk.Widget]:
     """A row that performs an action. Returns ``(row, sensitive_target)``."""
     if HAS_BUTTON_ROW:
-        row = Adw.ButtonRow(title=title)
+        modern = Adw.ButtonRow(title=title)
         if style:
-            row.add_css_class(style)
-        row.connect("activated", lambda *_: on_activate())
-        return row, row
+            modern.add_css_class(style)
+        modern.connect("activated", lambda *_: on_activate())
+        return modern, modern
     row = Adw.ActionRow(title=subtitle)
     button = Gtk.Button(label=title, valign=Gtk.Align.CENTER)
     if style:
@@ -170,13 +178,15 @@ def button_row(title: str, on_activate, style: str = "", subtitle: str = ""):
 class Spinner:
     """Busy indicator: Adw.Spinner where available, else Gtk.Spinner."""
 
-    def __init__(self):
+    widget: Union[Adw.Spinner, Gtk.Spinner]
+
+    def __init__(self) -> None:
         self.widget = Adw.Spinner() if HAS_SPINNER else Gtk.Spinner()
         self.widget.set_visible(False)
 
     def set_busy(self, busy: bool) -> None:
         self.widget.set_visible(busy)
-        if not HAS_SPINNER:
+        if isinstance(self.widget, Gtk.Spinner):
             self.widget.set_spinning(busy)
 
 
@@ -186,49 +196,65 @@ class Dialog:
     def __init__(self, parent: Gtk.Window, title: str, child: Gtk.Widget, width: int = 360):
         self.parent = parent
         content = toolbar(Adw.HeaderBar(), child)
+        self.widget: Union[Adw.Dialog, Adw.Window]
         if HAS_DIALOG:
-            self.widget = Adw.Dialog(title=title, content_width=width)
-            self.widget.set_child(content)
+            dialog = Adw.Dialog(title=title, content_width=width)
+            dialog.set_child(content)
+            self.widget = dialog
         else:
-            self.widget = Adw.Window(
-                transient_for=parent, modal=True, title=title, default_width=width, resizable=False
-            )
-            self.widget.set_content(content)
+            window = Adw.Window(transient_for=parent, modal=True, title=title, default_width=width, resizable=False)
+            window.set_content(content)
+            self.widget = window
 
     def present(self) -> None:
-        if HAS_DIALOG:
-            self.widget.present(self.parent)
-        else:
+        if isinstance(self.widget, Adw.Window):
             self.widget.present()
+        else:
+            self.widget.present(self.parent)
 
 
 def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:
-    widget.get_clipboard().set_text(text)
+    # PyGObject has no Gdk.Clipboard.set_text (it isn't introspectable); set()
+    # wraps the string in a GValue.
+    widget.get_clipboard().set(text)
 
 
-def show_about(parent: Gtk.Window, version: str, app_id: str) -> None:
-    info = dict(
-        application_name="twinfi",
-        version=version,
-        comments="Run a Wi-Fi hotspot while staying connected to Wi-Fi.",
-        website="https://github.com/krotrn/twinfi",
-        license_type=Gtk.License.MIT_X11,
-        developers=["krotrn and contributors"],
-    )
+def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
+    name, comments = "twinfi", "Run a Wi-Fi hotspot while staying connected to Wi-Fi."
+    website, issues = "https://github.com/krotrn/twinfi", "https://github.com/krotrn/twinfi/issues"
+    developers, license_type = ["krotrn and contributors"], Gtk.License.MIT_X11
     if HAS_ABOUT_DIALOG:
-        Adw.AboutDialog(application_icon=app_id, issue_url="https://github.com/krotrn/twinfi/issues", **info).present(
-            parent
-        )
+        Adw.AboutDialog(
+            application_name=name,
+            application_icon=app_id,
+            version=version,
+            comments=comments,
+            website=website,
+            issue_url=issues,
+            developers=developers,
+            license_type=license_type,
+        ).present(parent)
     elif HAS_ABOUT_WINDOW:
         Adw.AboutWindow(
-            transient_for=parent, application_icon=app_id, issue_url="https://github.com/krotrn/twinfi/issues", **info
+            transient_for=parent,
+            application_name=name,
+            application_icon=app_id,
+            version=version,
+            comments=comments,
+            website=website,
+            issue_url=issues,
+            developers=developers,
+            license_type=license_type,
         ).present()
     else:
         Gtk.AboutDialog(
             transient_for=parent,
             modal=True,
+            program_name=name,
             logo_icon_name=app_id,
-            program_name=info.pop("application_name"),
-            authors=info.pop("developers"),
-            **info,
+            version=version,
+            comments=comments,
+            website=website,
+            authors=developers,
+            license_type=license_type,
         ).present()

@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
-from ..core import paths, shell
+from ..core import fsutil, paths, shell
 from .channels import Channel
 from .radio import BASIC, RadioMode
 
@@ -21,7 +21,15 @@ class HostapdConfig:
     ctrl_dir: str
     hidden: bool = False
     accept_file: Optional[str] = None  # set: only the MACs listed there may join
+    deny_file: Optional[str] = None  # set: the MACs listed there may not join
     mode: RadioMode = BASIC
+    wpa3: bool = False  # also offer WPA3 (SAE) next to WPA2, for devices that support it
+    isolate: bool = False  # don't pass frames between devices
+
+
+def can_offer_wpa3(password: str) -> bool:
+    """WPA3 (SAE) works from the passphrase; a raw 64-hex-digit WPA2 key can't be used for it."""
+    return len(password) != 64
 
 
 def _speed_lines(mode: RadioMode) -> List[str]:
@@ -69,16 +77,21 @@ def render(cfg: HostapdConfig) -> str:
         # 1: beacons carry an empty SSID; clients must know the name to join.
         f"ignore_broadcast_ssid={1 if cfg.hidden else 0}",
     ]
+    if cfg.isolate:
+        lines.append("ap_isolate=1")  # devices reach the gateway, not each other
     if cfg.accept_file:
         lines += ["macaddr_acl=1", f"accept_mac_file={cfg.accept_file}"]
     else:
         lines.append("macaddr_acl=0")
-    lines += [
-        "wpa=2",
-        "wpa_key_mgmt=WPA-PSK",
-        "rsn_pairwise=CCMP",
-        psk_line,
-    ]
+    if cfg.deny_file:
+        lines.append(f"deny_mac_file={cfg.deny_file}")
+    lines += ["wpa=2", "rsn_pairwise=CCMP", psk_line]
+    if cfg.wpa3 and can_offer_wpa3(cfg.password):
+        # WPA2/WPA3 transition mode: WPA3 devices use SAE with protected management
+        # frames, which it requires; older devices keep using WPA2 and may skip them.
+        lines += ["wpa_key_mgmt=WPA-PSK SAE", "ieee80211w=1", "sae_require_mfp=1"]
+    else:
+        lines.append("wpa_key_mgmt=WPA-PSK")
     return "\n".join(lines) + "\n"
 
 
@@ -140,6 +153,18 @@ def stations(ap_iface: str) -> Optional[List[str]]:
 
 def deauthenticate(ap_iface: str, mac: str) -> bool:
     return _ok(_cli(ap_iface, "deauthenticate", mac))
+
+
+def write_acl_files(allowed: List[str], blocked: List[str]) -> None:
+    """The MAC lists hostapd reads at start, and again if systemd restarts it after a crash.
+
+    hostapd checks the accept list before the deny list, so a blocked device
+    must be off the accept list too. Kept in step with every block and unblock
+    made while the hotspot runs, which otherwise live only in the running hostapd.
+    """
+    fsutil.atomic_write(paths.HOSTAPD_DENY, render_accept(blocked), mode=0o600)
+    if allowed:
+        fsutil.atomic_write(paths.HOSTAPD_ACCEPT, render_accept([m for m in allowed if m not in blocked]), mode=0o600)
 
 
 def render_accept(macs: List[str]) -> str:

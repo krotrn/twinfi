@@ -10,7 +10,16 @@ Every few seconds the watcher checks that:
   the AP may be what blocks NetworkManager from reconnecting elsewhere.
 
 * the WiFi connection survives the first minutes of a hotspot with faster
-  radio settings, on every radio.
+  radio settings, on every radio;
+* with the profile's ``idle_stop`` set, a device has been connected within
+  that many minutes. If not, it stops the hotspot as ``twinfi stop`` would;
+* with ``metered`` set to ``auto``, this computer's connection is still as
+  metered as at the start. Devices learn it only when they join, so a change
+  restarts the hotspot.
+
+It also counts the data each device uses (:mod:`twinfi_cli.net.usage`), for
+``twinfi status``, and with the profile's ``data_cap`` set slows the devices
+that pass it.
 
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
@@ -25,16 +34,17 @@ import dataclasses
 import signal
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Set
 
 from .. import state as state_store
-from ..config import store
-from ..core import fsutil, output, paths
+from ..config import model, store
+from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
-from ..net import channels
+from ..net import channels, clients, nm, usage
 from ..state import HotspotState
 from . import hotspot
 
@@ -42,6 +52,9 @@ POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
 TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the speed settings
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
+IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
+METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
+USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
 
 
 @dataclass
@@ -55,6 +68,15 @@ class Observation:
 @dataclass
 class Memory:
     sta_lost_since: Optional[float] = None
+    idle_since: Optional[float] = None  # when the hotspot was last seen with no device, if it has none
+    idle_checked: float = float("-inf")  # when idle_stop last looked
+    idle_recorded: bool = False  # idle_since is in paths.IDLE_SINCE, for `twinfi status`
+    metered_checked: float = float("-inf")  # when metered=auto last looked
+    metered_seen: Optional[bool] = None  # a metered state unlike the hotspot's, seen once
+    usage_checked: float = float("-inf")  # when the data devices used was last counted
+    # What each device used (paths.USAGE). Kept across the watcher's restarts of the
+    # hotspot, so a restart doesn't reset anyone's data_cap.
+    usage: Optional[usage.Usage] = None
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -96,11 +118,72 @@ def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory
     return None
 
 
+def idle_expired(minutes: Optional[int], anyone: bool, now: float, mem: Memory) -> bool:
+    """Has the hotspot had no device for ``minutes``? ``anyone``: whether a device is connected now."""
+    if not minutes or anyone:
+        mem.idle_since = None
+        return False
+    if mem.idle_since is None:
+        mem.idle_since = now
+    return now - mem.idle_since >= minutes * 60
+
+
+def metered_changed(announced: bool, metered: bool, mem: Memory) -> bool:
+    """Has this computer's connection become ``metered`` while devices are told ``announced``?
+
+    Only once seen on two checks in a row: a passing state isn't worth a restart.
+    """
+    if metered == announced:
+        mem.metered_seen = None
+        return False
+    if mem.metered_seen == metered:
+        mem.metered_seen = None
+        return True
+    mem.metered_seen = metered
+    return False
+
+
+def idle_minutes(st: HotspotState) -> Optional[int]:
+    """The idle_stop setting of the profile ``st`` runs, read now: a change applies without a restart."""
+    return model.profile_or_active(store.load(), st.profile)["idle_stop"]
+
+
+def data_cap(st: HotspotState) -> Optional[int]:
+    """The data_cap (MB) of the profile ``st`` runs, read now, like :func:`idle_minutes`."""
+    return model.profile_or_active(store.load(), st.profile)["data_cap"]
+
+
+def _slow(over: Set[str]) -> None:
+    """Bring the devices slowed for the data_cap in line with ``over``, saying who changed."""
+    with lock.command_lock("data_cap"):
+        slowed, released = hotspot.apply_data_cap(over)
+    for mac in slowed:
+        output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps until the hotspot stops.")
+    for mac in released:
+        output.info(f"{mac} is under the data_cap now; no longer slowed.")
+
+
 def observe(st: Optional[HotspotState]) -> Observation:
     if st is None:
         return Observation(False, False, None)
     link = interfaces.sta_link(st.base_interface)
     return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None, age(st))
+
+
+def _report_unexpected(doing: str, exc: Exception) -> None:
+    """Log an error that isn't twinfi's own, with its traceback (it goes to the journal)."""
+    output.err(f"Unexpected error while {doing}: {exc}")
+    traceback.print_exc()
+
+
+def _record_idle(mem: Memory) -> None:
+    """Keep paths.IDLE_SINCE in step with ``mem``, so `twinfi status` can say when the hotspot stops."""
+    if mem.idle_since is None:
+        fsutil.remove(paths.IDLE_SINCE)  # also one an earlier watcher left
+        mem.idle_recorded = False
+    elif not mem.idle_recorded:
+        state_store.save_idle_since(datetime.now(timezone.utc))
+        mem.idle_recorded = True
 
 
 class Watcher:
@@ -121,10 +204,12 @@ class Watcher:
         """
         deadline = time.monotonic() + self.opts.wait_sta
         try:
-            name = hotspot.select_interface(store.load(), self.opts.interface).name
+            name = hotspot.select_interface(hotspot.load_settings(self.opts)["interface"], self.opts.interface).name
         except TwinfiError:
             return
         while time.monotonic() < deadline and interfaces.sta_link(name) is None:
+            if paths.STOP_REQUEST.exists():
+                return  # `twinfi stop` ran: the start refuses at once
             if self.stop_event.wait(1.0):
                 return
 
@@ -138,10 +223,18 @@ class Watcher:
         except AlreadyRunning:
             output.info("Adopting the hotspot that is already running.")
             return True
+        except hotspot.StopRequested as exc:
+            output.info(exc.message)
+            self.stop_event.set()  # done watching, as when the hotspot is stopped while up
+            return False
         except TwinfiError as exc:
             output.err(exc.message)
             for hint in exc.hints:
                 output.hint(hint)
+            return False
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            # The start rolled back; a crash here would leave the hotspot down for good.
+            _report_unexpected("starting the hotspot", exc)
             return False
         output.ok(f"Hotspot '{result.state.ssid}' up on {result.state.ap_interface} (channel {result.state.channel})")
         return True
@@ -157,6 +250,8 @@ class Watcher:
             if self.stop_event.wait(delay):
                 return False
             delay = min(delay * 2, RETRY_MAX)
+            # Retries are the watcher's own doing: `twinfi stop` ends them.
+            self.opts = dataclasses.replace(self.opts, automatic=True)
         return False
 
     def run(self) -> int:
@@ -170,18 +265,107 @@ class Watcher:
             if action == "exit":
                 output.info("Hotspot was stopped; exiting.")
                 return 0
-            if action:
-                output.warn(f"Restarting the hotspot: {action}.")
-                if blames_speed(st, obs):
-                    output.info("Using the most compatible speed settings from now on.")
-                    self.opts = dataclasses.replace(self.opts, basic_radio=True)
-                hotspot.stop()
-                if not self._start_with_retry():
-                    break
+            if not action and st is not None:
+                action = self._metered_change(st, mem)
+            if action and not self._restart(action, st, obs):
+                break
+            if not action and st is not None:
+                self._count_usage(st, mem)
+            idle = self._idle(st, mem) if not action and st is not None else None
+            if idle and self._stop_idle(idle):
+                return 0
+        self._finish()
+        return 0
+
+    def _restart(self, why: str, st: Optional[HotspotState], obs: Observation) -> bool:
+        """Stop the hotspot and start it again; False if it can't come back (stop watching)."""
+        output.warn(f"Restarting the hotspot: {why}.")
+        # From here on, starts are restarts: they give way to `twinfi stop`.
+        self.opts = dataclasses.replace(self.opts, automatic=True)
+        if st is not None and st.profile:
+            # Come back as the same network, even after `twinfi profile use`.
+            self.opts = dataclasses.replace(self.opts, profile=st.profile)
+        if blames_speed(st, obs):
+            output.info("Using the most compatible speed settings from now on.")
+            self.opts = dataclasses.replace(self.opts, basic_radio=True)
+        try:
+            hotspot.stop()
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
+            output.warn(f"Could not stop the hotspot: {exc.message}")
+            return True
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("stopping the hotspot", exc)
+            return True
+        return self._start_with_retry()
+
+    def _metered_change(self, st: HotspotState, mem: Memory) -> Optional[str]:
+        """Why to restart, if metered=auto no longer matches what devices were told."""
+        now = time.monotonic()
+        if now - mem.metered_checked < METERED_CHECK_SECONDS:
+            return None
+        mem.metered_checked = now
+        try:
+            if model.profile_or_active(store.load(), st.profile)["metered"] != "auto":
+                mem.metered_seen = None
+                return None
+            if not metered_changed(st.metered, nm.computer_metered(), mem):
+                return None
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("checking whether the connection is metered", exc)
+            return None
+        state = "no longer metered" if st.metered else "metered"
+        return f"this computer's connection is {state} now, and devices learn it when they join"
+
+    def _count_usage(self, st: HotspotState, mem: Memory) -> None:
+        """Count what each device used, and slow those past the data_cap. Every USAGE_CHECK_SECONDS."""
+        now = time.monotonic()
+        if now - mem.usage_checked < USAGE_CHECK_SECONDS:
+            return
+        mem.usage_checked = now
+        try:
+            if mem.usage is None:
+                mem.usage = state_store.load_usage()  # an earlier watcher's count
+            changed = usage.tally(mem.usage, clients.stations(st))
+            if changed or (mem.usage and not paths.USAGE.exists()):  # also after a restart removed it
+                state_store.save_usage(mem.usage)
+            over = usage.over_cap(mem.usage, data_cap(st))
+            if over != set(st.capped):
+                _slow(over)
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not apply the data_cap: {exc.message}")
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("counting the data devices used", exc)
+
+    def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
+        """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""
+        now = time.monotonic()
+        if now - mem.idle_checked < IDLE_CHECK_SECONDS:
+            return None
+        mem.idle_checked = now
+        try:
+            minutes = idle_minutes(st)
+            expired = idle_expired(minutes, bool(minutes) and clients.anyone_connected(st), now, mem)
+            _record_idle(mem)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("checking for connected devices", exc)
+            return None
+        return minutes if expired else None
+
+    def _stop_idle(self, minutes: int) -> bool:
+        """Stop the hotspot as `twinfi stop` would, so nothing restarts it; False if it couldn't."""
+        output.info(f"No device has been connected for {minutes} min (idle_stop); stopping the hotspot.")
+        hotspot.request_stop()
+        try:
+            hotspot.stop()
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not stop the hotspot: {exc.message}")
+            return False
+        return True
+
+    def _finish(self) -> None:
         if paths.KEEP_MARKER.exists():
             # `twinfi disable` is stopping the service, not the hotspot.
             fsutil.remove(paths.KEEP_MARKER)
             output.info("No longer watching; the hotspot keeps running.")
         else:
             hotspot.stop()
-        return 0

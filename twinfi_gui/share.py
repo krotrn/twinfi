@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from twinfi_cli.share import wifi_share_string
+
 from .compat import Dialog, copy_to_clipboard
-from .helpers import qr_pixels, wifi_share_string
+from .helpers import qr_pixels
 
 
-def qr_texture(payload: str):
+def qr_texture(payload: str) -> Optional[Gdk.Texture]:
     """A Gdk.Texture of the QR code, or None if the qrcode module is missing."""
     drawn = qr_pixels(payload)
     if drawn is None:
@@ -18,7 +22,9 @@ def qr_texture(payload: str):
 
 
 class ShareDialog:
-    def __init__(self, parent: Gtk.Window, ssid: str, password: str, hidden: bool = False):
+    def __init__(
+        self, parent: Gtk.Window, ssid: str, password: str, hidden: bool = False, restart_needed: bool = False
+    ):
         self.window = Adw.Window(
             transient_for=parent, modal=True, title="Share hotspot", default_width=360, resizable=False
         )
@@ -46,6 +52,13 @@ class ShareDialog:
             hint = Gtk.Label(label="Install python3-qrcode to show a QR code.", wrap=True)
         hint.add_css_class("dim-label")
         body.append(hint)
+        if restart_needed:
+            note = Gtk.Label(
+                label="This is the running network. Your saved changes apply when you next start the hotspot.",
+                wrap=True,
+            )
+            note.add_css_class("warning")
+            body.append(note)
 
         group = Adw.PreferencesGroup()
         for title, value in (("Network name", ssid), ("Password", password)):

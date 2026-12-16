@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from ..core import paths, shell
+from ..schema import CapabilityJson
 from . import bands as band_info
 from . import combinations as combos
 from .interfaces import phy_of
@@ -29,8 +30,23 @@ class HardwareCapability:
     p2p_go_own_channel: bool = False  # a Wi-Fi Direct group can use another channel than the STA
     bands: Dict[str, band_info.BandCapability] = field(default_factory=dict)  # by band: "bg", "a"
 
-    def to_dict(self) -> dict:
-        return asdict(self)
+    def to_dict(self) -> CapabilityJson:
+        return {
+            "interface": self.interface,
+            "phy": self.phy,
+            "supports_ap": self.supports_ap,
+            "supports_sta": self.supports_sta,
+            "ap_sta": self.ap_sta,
+            "same_channel_required": self.same_channel_required,
+            "max_channels": self.max_channels,
+            "supported_modes": list(self.supported_modes),
+            "combinations": list(self.combinations),
+            "driver": self.driver,
+            "chipset": self.chipset,
+            "ap_frequencies": list(self.ap_frequencies),
+            "p2p_go_own_channel": self.p2p_go_own_channel,
+            "bands": {name: band.to_dict() for name, band in self.bands.items()},
+        }
 
 
 def from_iw_text(iface: str, phy: Optional[str], iw_text: str) -> HardwareCapability:

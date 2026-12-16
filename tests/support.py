@@ -3,20 +3,42 @@
 from __future__ import annotations
 
 import tempfile
+import unittest
 import unittest.mock as mock
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, Union
 
 from twinfi_cli.core import paths, shell
+from twinfi_cli.schema import problems
+from twinfi_cli.state import HotspotState
+
+if TYPE_CHECKING:
+    from jeepney import Message
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+class Patcher(Protocol):
+    """What :func:`start_patch` needs of a ``mock.patch(...)``."""
+
+    def start(self) -> object:
+        """Apply the patch."""
+
+    def stop(self) -> object:
+        """Undo it."""
+
+
+def start_patch(testcase: unittest.TestCase, patcher: Patcher) -> None:
+    """Start ``patcher`` (``mock.patch(...)``) for the rest of the test."""
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
 
 
 def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
+def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> Path:
     """Point every twinfi path into a fresh temp dir for the duration of the test."""
     if root is None:
         tmp = tempfile.TemporaryDirectory()
@@ -29,10 +51,16 @@ def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
         "SECRETS_PATH": etc / "secrets.json",
         "RUN_DIR": run,
         "STATE_PATH": run / "state.json",
+        "JOIN_PATH": run / "join.json",
+        "KEEP_MARKER": run / "keep-hotspot",
+        "IDLE_SINCE": run / "idle-since",
+        "USAGE": run / "usage.json",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
+        "STOP_REQUEST": run / "stop-requested",
         "HOSTAPD_CONF": run / "hostapd.conf",
         "HOSTAPD_ACCEPT": run / "hostapd.accept",
+        "HOSTAPD_DENY": run / "hostapd.deny",
         "HOSTAPD_CTRL_DIR": run / "hostapd",
         "HOSTAPD_PID": run / "hostapd.pid",
         "DNSMASQ_CONF": run / "dnsmasq.conf",
@@ -46,35 +74,28 @@ def isolate_paths(testcase, root: Optional[Path] = None) -> Path:
         "LEGACY_RUN_DIR": root / "run-apsta",
         "SYSFS_NET": root / "sys" / "class" / "net",
         "IP_FORWARD": root / "ip_forward",
+        "RESOLV_CONF": etc / "resolv.conf",
     }
     values["SYSFS_NET"].mkdir(parents=True, exist_ok=True)
     values["IP_FORWARD"].write_text("0\n")
     for name, value in values.items():
-        patcher = mock.patch.object(paths, name, value)
-        patcher.start()
-        testcase.addCleanup(patcher.stop)
+        start_patch(testcase, mock.patch.object(paths, name, value))
     # The apsta migration runs before every root command; keep it off the real system.
     from twinfi_cli import legacy
-    from twinfi_cli.services import installation
 
     old = root / "legacy"
-    for name, value in {
+    legacy_paths: Dict[str, object] = {
         "SYSTEMD_LOCAL_UNIT": old / "apsta.service",
         "SYSTEMD_WANTS_LINK": old / "wants" / "apsta.service",
         "OPENRC_SCRIPT": old / "init.d" / "apsta",
         "RUNIT_DIR": old / "sv" / "apsta",
         "STRAY_FILES": (old / "apsta-sleep",),
-    }.items():
-        patcher = mock.patch.object(legacy, name, value)
-        patcher.start()
-        testcase.addCleanup(patcher.stop)
-    patcher = mock.patch.object(installation, "PACMAN_CONF", old / "pacman.conf")
-    patcher.start()
-    testcase.addCleanup(patcher.stop)
+    }
+    for name, legacy_path in legacy_paths.items():
+        start_patch(testcase, mock.patch.object(legacy, name, legacy_path))
+    start_patch(testcase, mock.patch.object(paths, "PACMAN_CONF", old / "pacman.conf"))
     # Never reach the real system bus (a developer's wpa_supplicant) from tests.
-    patcher = mock.patch("twinfi_cli.net.wpa.dbus_available", return_value=False)
-    patcher.start()
-    testcase.addCleanup(patcher.stop)
+    start_patch(testcase, mock.patch("twinfi_cli.net.wpa.dbus_available", return_value=False))
     return root
 
 
@@ -87,32 +108,43 @@ class FakeShell:
     def __init__(self, tools: Sequence[str] = ()):
         self.calls: List[List[str]] = []
         self.inputs: List[Optional[str]] = []
-        self._rules: List[tuple] = []
+        self._rules: List[Tuple[List[str], Optional[Callable[[List[str]], shell.Result]], int, str, str]] = []
         self.tools = set(tools)
 
-    def on(self, *prefix: str, stdout: str = "", rc: int = 0, stderr: str = "", fn: Optional[Callable] = None):
+    def on(
+        self,
+        *prefix: str,
+        stdout: str = "",
+        rc: int = 0,
+        stderr: str = "",
+        fn: Optional[Callable[[List[str]], shell.Result]] = None,
+    ) -> FakeShell:
         self._rules.append((list(prefix), fn, rc, stdout, stderr))
         return self
 
-    def __call__(self, argv, input=None, timeout=None, daemonizes=False):
-        argv = [str(a) for a in argv]
-        self.calls.append(argv)
+    def __call__(
+        self,
+        argv: Sequence[object],
+        input: Optional[str] = None,
+        timeout: Optional[float] = None,
+        daemonizes: bool = False,
+    ) -> shell.Result:
+        args = [str(a) for a in argv]
+        self.calls.append(args)
         self.inputs.append(input)
         for prefix, fn, rc, stdout, stderr in reversed(self._rules):
-            if argv[: len(prefix)] == prefix:
+            if args[: len(prefix)] == prefix:
                 if fn is not None:
-                    return fn(argv)
-                return shell.Result(argv, rc, stdout, stderr)
-        return shell.Result(argv, 0, "", "")
+                    return fn(args)
+                return shell.Result(args, rc, stdout, stderr)
+        return shell.Result(args, 0, "", "")
 
-    def install(self, testcase) -> FakeShell:
+    def install(self, testcase: unittest.TestCase) -> FakeShell:
         for target, value in (
             ("twinfi_cli.core.shell.run", self),
             ("twinfi_cli.core.shell.which", lambda name: f"/usr/bin/{name}" if name in self.tools else None),
         ):
-            patcher = mock.patch(target, value)
-            patcher.start()
-            testcase.addCleanup(patcher.stop)
+            start_patch(testcase, mock.patch(target, value))
         return self
 
     def called(self, *prefix: str) -> bool:
@@ -122,10 +154,8 @@ class FakeShell:
         return [c for c in self.calls if c[: len(prefix)] == list(prefix)]
 
 
-def as_root(testcase) -> None:
-    patcher = mock.patch("os.geteuid", return_value=0)
-    patcher.start()
-    testcase.addCleanup(patcher.stop)
+def as_root(testcase: unittest.TestCase) -> None:
+    start_patch(testcase, mock.patch("os.geteuid", return_value=0))
 
 
 class FakeWpaSupplicant:
@@ -136,14 +166,14 @@ class FakeWpaSupplicant:
     persistent group when the group starts. ``networks`` maps id -> settings.
     """
 
-    def __init__(self, path: Path, handler: Optional[Callable[[str], str]] = None):
+    def __init__(self, path: Path, handler: Optional[Callable[[str], Optional[str]]] = None):
         import socket
         import threading
 
         self.path = path
         self.commands: List[str] = []
         self.handler = handler or self.default
-        self.networks: dict = {}
+        self.networks: Dict[int, Dict[str, Union[str, bool]]] = {}
         path.parent.mkdir(parents=True, exist_ok=True)
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         self.sock.bind(str(path))
@@ -166,7 +196,7 @@ class FakeWpaSupplicant:
             self.networks[int(args[0])][args[1]] = args[2] if len(args) > 2 else ""
         if verb == "P2P_GROUP_ADD":
             # wpa_supplicant records the running group: one copy per name, reused.
-            ssid = self.networks[int(args[0].split("=")[1])].get("ssid")
+            ssid = str(self.networks[int(args[0].split("=")[1])].get("ssid", ""))
             copies = [i for i, n in self.networks.items() if n.get("copy") and n.get("ssid") == ssid]
             if not copies:
                 self.networks[self._new_id()] = {"ssid": ssid, "disabled": "2", "copy": True}
@@ -174,10 +204,10 @@ class FakeWpaSupplicant:
             lines = ["network id / ssid / bssid / flags"]
             for net_id, n in self.networks.items():
                 flags = "[DISABLED][P2P-PERSISTENT]" if n.get("disabled") == "2" else ""
-                lines.append(f"{net_id}\t{bytes.fromhex(n.get('ssid', '')).decode()}\tany\t{flags}")
+                lines.append(f"{net_id}\t{bytes.fromhex(str(n.get('ssid', ''))).decode()}\tany\t{flags}")
             return "\n".join(lines) + "\n"
         if verb == "GET_NETWORK":
-            return f'"{bytes.fromhex(self.networks[int(args[0])].get("ssid", "")).decode()}"\n'
+            return f'"{bytes.fromhex(str(self.networks[int(args[0])].get("ssid", ""))).decode()}"\n'
         if verb == "REMOVE_NETWORK":
             return "OK\n" if self.networks.pop(int(args[0]), None) is not None else "FAIL\n"
         return "OK\n"
@@ -202,9 +232,24 @@ class FakeWpaSupplicant:
         self._thread.join()
         self.sock.close()
 
-    def install(self, testcase) -> FakeWpaSupplicant:
+    def install(self, testcase: unittest.TestCase) -> FakeWpaSupplicant:
         testcase.addCleanup(self.close)
         return self
+
+
+# A D-Bus method call's arguments, and FakeBus's answer: (signature, reply
+# arguments), or ("error", error name).
+Body = Tuple[object, ...]
+BusReply = Tuple[str, Union[Body, str]]
+BusHandler = Callable[[str, str, Body], BusReply]
+
+
+def variant(props: object, key: str) -> object:
+    """The value of ``props[key]``, a D-Bus variant (signature, value) in a dict of properties."""
+    assert isinstance(props, dict)
+    entry = props[key]
+    assert isinstance(entry, tuple) and len(entry) == 2
+    return entry[1]
 
 
 class FakeBus:
@@ -217,11 +262,11 @@ class FakeBus:
 
     ROOT = "/fi/w1/wpa_supplicant1"
 
-    def __init__(self, handler: Optional[Callable] = None):
-        self.calls: List[tuple] = []
-        self.handler = handler or self.default
-        self.interfaces: dict = {}
-        self.groups: dict = {}  # persistent group path -> ssid as wpa_supplicant reports it ('"name"')
+    def __init__(self, handler: Optional[BusHandler] = None):
+        self.calls: List[Tuple[str, str, Body]] = []
+        self.handler: BusHandler = handler or self.default
+        self.interfaces: Dict[str, int] = {}
+        self.groups: Dict[str, str] = {}  # persistent group path -> ssid as wpa_supplicant reports it ('"name"')
         self._next_group = 0
 
     def iface_path(self, name: str) -> str:
@@ -233,17 +278,19 @@ class FakeBus:
         self.groups[group] = ssid
         return group
 
-    def default(self, path, member, body):
+    def default(self, path: str, member: str, body: Body) -> BusReply:
         if member == "GetInterface":
-            return "o", (self.iface_path(body[0]),)
+            return "o", (self.iface_path(str(body[0])),)
         if member == "AddPersistentGroup":
-            return "o", (self._add_group(path, f'"{body[0]["ssid"][1].decode()}"'),)
+            ssid = variant(body[0], "ssid")
+            assert isinstance(ssid, bytes)
+            return "o", (self._add_group(path, f'"{ssid.decode()}"'),)
         if member == "GroupAdd":
             # Like wpa_supplicant: store a copy of the running group, one per name.
-            ssid = self.groups[body[0]["persistent_group_object"][1]]
+            ssid = self.groups[str(variant(body[0], "persistent_group_object"))]
             if list(self.groups.values()).count(ssid) < 2:
                 self._add_group(path, ssid)
-        if member == "RemovePersistentGroup" and self.groups.pop(body[0], None) is None:
+        if member == "RemovePersistentGroup" and self.groups.pop(str(body[0]), None) is None:
             return "error", "fi.w1.wpa_supplicant1.PersistentGroupUnknown"
         if member == "Get" and body[1] == "PersistentGroups":
             return "v", (("ao", list(self.groups)),)
@@ -251,16 +298,18 @@ class FakeBus:
             return "v", (("a{sv}", {"ssid": ("s", self.groups[path]), "mode": ("s", "3")}),)
         return "", ()
 
-    def send_and_get_reply(self, msg, timeout=None):
+    def send_and_get_reply(self, msg: Message, timeout: Optional[float] = None) -> Message:
         from jeepney import new_error, new_method_return
         from jeepney.low_level import HeaderFields
 
-        path, member = msg.header.fields[HeaderFields.path], msg.header.fields[HeaderFields.member]
-        self.calls.append((path, member, msg.body))
-        signature, body = self.handler(path, member, msg.body)
+        path, member = str(msg.header.fields[HeaderFields.path]), str(msg.header.fields[HeaderFields.member])
+        body = tuple(msg.body)
+        self.calls.append((path, member, body))
+        signature, reply = self.handler(path, member, body)
         if signature == "error":
-            return new_error(msg, body, "s", ("refused",))
-        return new_method_return(msg, signature or None, body)
+            return new_error(msg, str(reply), "s", ("refused",))
+        assert isinstance(reply, tuple)
+        return new_method_return(msg, signature or None, reply)
 
     def close(self) -> None:
         pass
@@ -268,12 +317,31 @@ class FakeBus:
     def members(self) -> List[str]:
         return [member for _, member, _ in self.calls]
 
-    def install(self, testcase) -> FakeBus:
+    def install(self, testcase: unittest.TestCase) -> FakeBus:
         for target, value in (
             ("twinfi_cli.net.wpa._connect", lambda: self),
             ("twinfi_cli.net.wpa.dbus_available", lambda: True),
         ):
-            patcher = mock.patch(target, value)
-            patcher.start()
-            testcase.addCleanup(patcher.stop)
+            start_patch(testcase, mock.patch(target, value))
         return self
+
+
+def schema_errors(value: object, expected: object) -> List[str]:
+    """Where ``value`` doesn't match ``expected``, missing and undeclared keys included."""
+    return problems(value, expected, strict=True)
+
+
+def make_state(**changes: object) -> HotspotState:
+    """A hostapd-style hotspot state on wlo1, channel 6, with ``changes``, checked like the state file."""
+    base: Dict[str, object] = {
+        "method": "hostapd",
+        "base_interface": "wlo1",
+        "ap_interface": "wlo1_ap",
+        "ssid": "S",
+        "channel": 6,
+        "band": "bg",
+        "same_channel_required": True,
+    }
+    unknown = set(changes) - set(HotspotState.__dataclass_fields__)
+    assert not unknown, f"not HotspotState fields: {sorted(unknown)}"
+    return HotspotState.from_dict({**base, **changes})

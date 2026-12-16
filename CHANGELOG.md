@@ -6,6 +6,243 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- How much data the hotspot carried. `twinfi status` says how much all
+  devices used since the start ("1.2 GB used since the start"), devices that
+  left included when the watcher counted them, and so do the app's Hotspot
+  tab and the tray icon's tooltip. `status --json` reports it as
+  `data_used_bytes`.
+- A data cap per device. With `sudo twinfi config --set data_cap=2GB` (or
+  *Data cap per device* in the app's Settings), a device that has used that
+  much since the hotspot started, counted across reconnects, is slowed to
+  256 Kbps until the hotspot stops. The watcher counts, as for `idle_stop`.
+  `twinfi clients` marks such devices `(data cap)`, the app says so in their
+  row, and `status --json` gives each device's `used_bytes` and `capped`.
+  A device that reconnected shows its total since the start in the app's
+  *Devices* tab ("1.9 GB since start"). Where nothing watches a hotspot the
+  app starts (no systemd), saving *Stop when unused* or a data cap in the app
+  says that it won't apply, as the CLI does.
+- Keep devices apart. The new `isolate` setting (`sudo twinfi config --set
+  isolate=yes`, or *Keep devices apart* in the app's Settings) lets devices
+  reach the internet but not each other, for guests. hostapd mode isolates
+  them on the radio and in the firewall; NetworkManager does it from version
+  1.28. Methods that can't (Wi-Fi Direct, older NetworkManager) are skipped,
+  so a hotspot never starts unprotected. `status --json` reports
+  `hotspot.isolated`.
+- Name your devices. `sudo twinfi clients name MAC "Mia's phone"` (or
+  *Name* in a device's menu in the app) gives a device a name that
+  `twinfi clients`, the app's lists and its join notifications show instead
+  of what the device calls itself, and that `disconnect`, `limit` and the
+  rest accept. Names are kept for every profile; `--json` has them as
+  `name` on each client and `config.device_names` in `status`.
+- The app tells you when a device joins the hotspot: a message in the
+  window, or a desktop notification while it's in the tray. Devices that
+  were already connected, or rejoin within five minutes (after a restart,
+  say), aren't announced. Clicking the notification opens the *Devices*
+  tab. *Settings*, *Notifications* turns it off.
+- The hotspot can stop itself when nobody uses it. With the new `idle_stop`
+  setting (minutes, off by default), the watcher stops the hotspot once no
+  device has been connected for that long, as `twinfi stop` would, so it
+  doesn't restart after suspend. `sudo twinfi config --set idle_stop=30`;
+  in the app, *Stop when unused* in *Settings*. A change applies to a
+  running hotspot. `twinfi status` (`idle_stop_at` in `--json`) and the
+  app's *Hotspot* tab say when it will stop. Without systemd only the service and `twinfi run` watch
+  the hotspot; `config` and `start` say when nothing will stop it.
+- Phones save data on a metered connection. The new `metered` setting
+  (`auto`, `yes` or `no`) tells Android devices the hotspot is metered, so
+  they hold back updates, backups and large downloads. `auto`, the default,
+  does so when this computer's own connection is metered (tethered to a
+  phone, a mobile modem), as NetworkManager judges it, in every method. If
+  that changes while the hotspot runs (seen twice, a minute apart), the
+  watcher restarts it, since devices learn it only when they join;
+  `status --json` reports it as `hotspot.metered`. The app has it as
+  *Metered connection* in *Settings*.
+- Data used, signal and connection time for each device. `twinfi clients`
+  and the app's *Devices* tab show what each device downloaded and uploaded
+  during this connection, how strong its signal is and how long it has been
+  connected; `--json` has them as `download_bytes`, `upload_bytes`,
+  `signal_dbm` and `connected_seconds`.
+- Blocked devices stay blocked. `twinfi clients disconnect --block` (and
+  *Block* in the app) now saves the device in the profile's new
+  `blocked_macs` setting, and `unblock` removes it, so a block holds after a
+  stop, a restart, suspend or a reboot. Set the list directly with
+  `sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"`. Like
+  `allowed_macs`, it needs hostapd: with devices blocked, twinfi won't fall
+  back to a method that would let them in. `twinfi clients unblock MAC` also
+  works while the hotspot is off, and the app's *Devices* tab lists saved
+  blocked devices, with *Unblock*, while the hotspot is off. Changing
+  `blocked_macs` with `twinfi config` applies to a running hotspot at once.
+- WPA3. In hostapd mode the hotspot is now a WPA2/WPA3 network
+  (transition mode): devices that support WPA3 join with it, with protected
+  management frames, and older ones keep using WPA2. If hostapd exits with
+  WPA3 offered (some drivers and hostapd builds can't do it), twinfi starts
+  it with WPA2 only and says so. The app's *Security* row says when the
+  chosen method can only do WPA2. The new `security` setting (`auto`,
+  `wpa2`) turns WPA3 off for devices that won't join a mixed network.
+- Speed limits stay set. `twinfi clients limit` (and *Limit speed* in the
+  app) now saves the limit in the profile's new `client_limits` setting, so
+  it holds after a stop, a restart or a reboot, and `unlimit` removes it.
+  Both take a MAC address while the hotspot is off, and
+  `twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000"` applies to a
+  running hotspot at once. The app's *Devices* tab lists saved limits of
+  devices that aren't connected, with *Remove limit*.
+- The app's Settings tab can now set everything a profile holds: it adds
+  *Security*, *Only these devices may join* (`allowed_macs`), *New Random
+  Password* and deleting a profile (with a second click to confirm).
+- In hostapd and Wi-Fi Direct mode, devices get this computer's DNS search
+  domains over DHCP, so single-word names such as `intranet` resolve for
+  them as they do here.
+- With nftables, `twinfi start` and `twinfi status` warn when another
+  table's input chain drops traffic by default, which keeps devices from
+  getting an address or DNS.
+
+### Changed
+
+- The watcher's own loop is tested end to end against the simulated system,
+  on a fake clock: an unused hotspot stops itself after `idle_stop`, and a
+  connected device keeps it up until it leaves.
+- The code is type-checked with mypy in strict mode, with no `Any` written
+  anywhere: the CLI, the desktop app's GTK code (against the pygobject-stubs
+  type stubs, which `make dev` installs), the tests and the scripts. The
+  `--json` documents are typed in `twinfi_cli/schema.py`, which the CLI
+  builds them from and the app reads them as, and the tests check every
+  command's `--json` output against its type.
+- A state file (`/run/twinfi/state.json`) with a value of the wrong type is
+  treated as unreadable, like a corrupt one, instead of being used.
+- The app checks each document it reads from the CLI (`status`, `detect`,
+  `config --json`) against its type and treats one that doesn't match as a
+  failed read, instead of failing later on a missing or mistyped value. Keys
+  a newer CLI adds are allowed.
+- The command-line options are a typed `Args` class, checked against the
+  parser by the tests, so a misspelled option fails the type check instead
+  of a run.
+- The code is organised so each fact lives in one place: commands are
+  declared once in `cmd/registry.py` (help, arguments, handler, required tools); the
+  method, band, width and security values once in `config/validate.py`, the
+  CLI's choices and the app's lists following them (a test ties the methods
+  to the hotspot strategies); the Wi-Fi share text and QR code in
+  `twinfi_cli/share.py` for both the CLI and the app, whose two copies had
+  drifted. The hotspot service is split into lifecycle, starting, live
+  changes and overview modules behind the same interface, and long
+  functions into small steps; ruff now rejects functions over complexity
+  10. No behaviour changes: help text and completion scripts are
+  identical.
+- Secrets leave through one door. Every password, QR code and
+  `--show-password` document twinfi shows goes through one function in
+  `core/output.py`, which never logs, and `config --json` without
+  `--show-password` is built without reading the password at all. A test
+  lists the modules allowed to read a password, so a new one is a
+  deliberate change.
+- The layers are checked, not just documented: a test fails when an import
+  points up the layers or the app imports CLI code that does I/O. The
+  command table moved to `cmd/registry.py`, the four hotspot methods to a
+  module each in `net/strategies/`, and the tray to one module per D-Bus
+  protocol in `twinfi_gui/tray/`, its menu now unit-tested. ruff also
+  requires a reason on catch-all `except Exception` and rejects `global`.
+- pyright now checks the CLI, the app and the scripts next to mypy. It
+  catches what mypy can't, such as reading a key a document's type marks
+  optional.
+- jeepney and qrcode, which ship no type information, are checked against
+  small stubs in `typings/`, and most modules may not use `Any` even where a
+  library returns it (mypy's `disallow_any_expr`).
+
+### Fixed
+
+- `twinfi stop` failed, leaving the hotspot recorded as running, when the
+  saved state's firewall record was damaged or named an unknown backend.
+  It now warns that NAT rules may remain and finishes the stop.
+- Every command run as root loaded the update and boot-service code to
+  check for an old apsta install; it now loads it only when there is one
+  (a root `twinfi status` is about 12 % faster).
+- The app's *Copy* buttons (the network name on the *Hotspot* tab, and the
+  name and password in the *Share* dialog) copied nothing: they called a
+  clipboard function PyGObject doesn't have.
+- `twinfi qr` and the app's *Share* dialog showed the saved name and
+  password even when they had changed since the hotspot started, so phones
+  couldn't join with them. They now show the running network's, and say
+  when the saved settings apply only after a restart.
+- With `twinfi.service` (or the OpenRC service) watching, `twinfi stop` and
+  the app's *Stop* could be undone: if the watcher looked while the stop was
+  taking the hotspot down, or while it waited for the WiFi before a
+  restart, it started the hotspot again. A stop now holds off the
+  watcher's restarts until the next start.
+- `twinfi uninstall` could have the hotspot restarted by `twinfi.service`'s
+  watcher while it removed twinfi.
+- The app said only "Settings saved." (or "Using profile …") while the
+  hotspot ran, though the changes apply at the next start; it now says so.
+  The CLI's restart hint now appears only when a setting's value changed,
+  not whenever one is named.
+- A failed first start of the service (no WiFi at boot) kept retrying
+  after `twinfi stop`; the retries now end there too.
+- Arch with `nftables.service`: the default `/etc/nftables.conf` drops
+  forwarded and incoming traffic, so clients got no address or internet,
+  and because twinfi used iptables (iptables-nft) it didn't say why. The
+  warning about another table's drop policy now appears with iptables too.
+- The watcher `twinfi start` launches could exit on an unexpected error
+  (a full disk, a bug) while restarting the hotspot, leaving it down for
+  good. It now logs the error and tries again, and systemd runs a watcher
+  that crashed again (up to 5 times in 10 minutes).
+- After `twinfi profile use`, an automatic restart (the WiFi changed
+  channel, resume, a driver reset) brought the hotspot back with the newly
+  chosen profile's name and password, so every connected device dropped off.
+  Automatic restarts now keep the running hotspot's profile; the active
+  profile applies at the next `twinfi start`.
+- After `twinfi profile use` switched profiles while a hotspot ran,
+  changing `blocked_macs` or `client_limits` changed the running hotspot,
+  which belongs to the other profile. The change now waits for that
+  profile to start, and blocks and limits set with `twinfi clients` are
+  saved in the running hotspot's own profile. The running hotspot's profile
+  can no longer be deleted (in the app it isn't offered) until it stops.
+- A device blocked while the hotspot runs is now also written to hostapd's
+  deny file, so the block holds when hostapd itself restarts.
+- `twinfi clients unblock MAC` failed while a NetworkManager or Wi-Fi
+  Direct hotspot ran; it now removes the saved block.
+- A hotspot on the WiFi interface itself (`nmcli-single`) left its speed
+  limit filters on that interface after `twinfi stop`.
+- `twinfi start --wait-sta` held twinfi's lock while it waited, so
+  `twinfi status`, `stop` and the app had to wait too.
+- `twinfi scan-usb` didn't list adapters still in their driver-CD (USB
+  storage) mode; it now names them and says to install `usb_modeswitch`.
+- The app no longer stays busy (every button greyed out) when a background
+  task fails unexpectedly, and checks the status less often while it is
+  hidden in the tray.
+- Blocked devices could join again when twinfi restarted the hotspot by
+  itself (the WiFi changed channel, the hotspot went down after resume or a
+  driver reset). Speed limits now also stay in force across those restarts.
+- A start that fails after the DHCP server was up no longer leaves its
+  lease file behind.
+- After suspend, a hotspot started with `--method`, `--allow-disconnect` or
+  `--interface` came back without them, and with `--allow-disconnect` could
+  fail to come back at all: the sleep hook stopped it, together with the
+  watcher that remembered those options, and started it again with plain
+  `twinfi start`. When that watcher runs, the hook now leaves the restart to
+  it, as it already did for `twinfi.service`. Without systemd, where there is
+  no such watcher, the hook now saves those options before sleep and starts
+  the hotspot with them after resume.
+- Choosing the least crowded channel: networks on overlapping 2.4 GHz
+  channels (e.g. 3 or 9) now count against 1, 6 and 11 instead of being
+  ignored, and 6 GHz networks no longer count as neighbours on the 2.4 or
+  5 GHz channel with the same number.
+- nftables: starting after a crash replaces the `twinfi` table left behind
+  instead of adding a second copy of its rules.
+- `twinfi config --set channel=…` rejects non-ASCII digits (such as `²`)
+  with a clear message instead of crashing, and accepts surrounding spaces.
+- `twinfi detect` no longer says "ready" when the WiFi is connected on
+  6 GHz, or on a radar (DFS) channel the driver doesn't flag, on cards whose
+  hotspot must share the WiFi's channel: `twinfi start` refuses those, and
+  detect now makes the same check.
+- *Hotspot on 5 GHz* in `twinfi detect` and the app counted 6 GHz channels,
+  where twinfi can't host.
+- `twinfi scan-usb` no longer lists wireless mouse and keyboard receivers or
+  Bluetooth dongles as Wi-Fi adapters.
+- *Start at login* in the app wrote a launcher that didn't start when the
+  app's path has spaces or a `%`.
+- The watcher (`twinfi run`, the service) no longer exits when it can't stop
+  a failing hotspot because another twinfi action holds the lock; it tries
+  again at the next check.
+- The `get.sh` tests pass when run as root.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 from ..core import paths, shell
+from ..schema import InterfaceJson
 
 
 @dataclass
@@ -20,7 +21,7 @@ class WifiInterface:
     connected_ssid: Optional[str]
 
 
-def to_json(iface: WifiInterface) -> dict:
+def to_json(iface: WifiInterface) -> InterfaceJson:
     """The interface shape used by every ``--json`` output."""
     return {
         "name": iface.name,
@@ -118,11 +119,6 @@ def wait_for_sta(iface: str, timeout: float, poll: float = 1.0) -> Optional[StaL
         if link or time.monotonic() >= deadline:
             return link
         time.sleep(poll)
-
-
-def iface_type(iface: str) -> Optional[str]:
-    match = re.search(r"^\s*type\s+(.+)$", shell.out(["iw", "dev", iface, "info"]), re.MULTILINE)
-    return match.group(1).strip() if match else None
 
 
 def parse_reg_country(text: str, phy: Optional[str] = None) -> Optional[str]:

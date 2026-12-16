@@ -1,5 +1,6 @@
 """Command-layer paths not reached by the integration tests."""
 
+import getpass
 import io
 import subprocess
 import sys
@@ -8,20 +9,23 @@ import time
 import unittest
 import unittest.mock as mock
 from pathlib import Path
-from types import SimpleNamespace
+from typing import List
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
+from twinfi_cli.cmd.args import Args
+from twinfi_cli.core import output, shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import iface, supervisor
+from twinfi_cli.services import watch
 
 
 class RunCommandTests(unittest.TestCase):
-    def test_run_starts_a_watcher_with_signal_handlers(self):
+    def test_run_starts_a_watcher_with_signal_handlers(self) -> None:
         as_root(self)
-        args = SimpleNamespace(method="hostapd", allow_disconnect=True, wait_sta=30, interface="wlo1")
-        with mock.patch.object(hotspot_cmd.watch, "Watcher") as watcher_cls:
+        args = Args(method="hostapd", allow_disconnect=True, wait_sta=30.0, interface="wlo1")
+        with mock.patch.object(watch, "Watcher") as watcher_cls:
             watcher_cls.return_value.run.return_value = 0
             self.assertEqual(hotspot_cmd.cmd_run(args), 0)
         opts = watcher_cls.call_args[0][0]
@@ -32,7 +36,7 @@ class RunCommandTests(unittest.TestCase):
 
 
 class WatcherLifecycleTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         as_root(self)
         mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
@@ -40,50 +44,90 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.guard = mock.patch.object(hotspot_cmd, "guard").start()
         self.hotspot = mock.patch.object(hotspot_cmd, "hotspot").start()
 
-    def test_start_launches_the_watcher_after_the_hotspot(self):
+    def test_start_launches_the_watcher_after_the_hotspot(self) -> None:
         self.hotspot.current.return_value = None
         self.hotspot.start.return_value.state.subnet = None
-        args = SimpleNamespace(method="auto", allow_disconnect=False, wait_sta=0, interface=None, json=True)
+        args = Args(method="auto", allow_disconnect=False, wait_sta=0.0, interface=None, json=True)
         with mock.patch.object(hotspot_cmd, "_apply_overrides"), mock.patch.object(hotspot_cmd, "json"):
             self.assertEqual(hotspot_cmd.cmd_start(args), 0)
         self.guard.stop.assert_called_once()  # a leftover watcher would race the start
         self.guard.launch.assert_called_once()
 
-    def test_stop_stops_the_watcher_first(self):
-        order = []
+    def test_start_warns_when_idle_stop_has_no_watcher(self) -> None:
         self.hotspot.current.return_value = None
-        self.guard.stop.side_effect = lambda: order.append("guard") or True
+        self.guard.launch.return_value = False
+        self.guard.service_watches.return_value = False
+        args = Args(method="auto", allow_disconnect=False, wait_sta=0.0, interface=None, json=True)
+        for minutes, warned in ((15, True), (None, False)):
+            with (
+                self.subTest(minutes=minutes),
+                mock.patch.object(hotspot_cmd, "_apply_overrides"),
+                mock.patch.object(hotspot_cmd, "json"),
+                mock.patch.object(watch, "idle_minutes", return_value=minutes),
+                mock.patch.object(output, "warn") as warn,
+            ):
+                self.assertEqual(hotspot_cmd.cmd_start(args), 0)
+                self.assertEqual(warn.called, warned)
+        self.guard.service_watches.return_value = True  # twinfi.service watches it
+        with (
+            mock.patch.object(hotspot_cmd, "_apply_overrides"),
+            mock.patch.object(hotspot_cmd, "json"),
+            mock.patch.object(watch, "idle_minutes", return_value=15),
+            mock.patch.object(output, "warn") as warn,
+        ):
+            hotspot_cmd.cmd_start(args)
+        warn.assert_not_called()
+
+    def test_stop_stops_the_watcher_first(self) -> None:
+        order: List[str] = []
+
+        def stop_guard() -> bool:
+            order.append("guard")
+            return True
+
+        self.hotspot.current.return_value = None
+        self.guard.stop.side_effect = stop_guard
         self.hotspot.stop.side_effect = lambda: order.append("hotspot")
-        self.assertEqual(hotspot_cmd.cmd_stop(SimpleNamespace()), 0)
+        self.assertEqual(hotspot_cmd.cmd_stop(Args()), 0)
         self.assertEqual(order, ["guard", "hotspot"])
 
 
 class PasswordPromptTests(unittest.TestCase):
-    def test_interactive_prompt_asks_twice(self):
+    def test_interactive_prompt_asks_twice(self) -> None:
         with (
             mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)),
-            mock.patch.object(config_cmd.getpass, "getpass", side_effect=["s3cret-pass", "s3cret-pass"]),
+            mock.patch.object(getpass, "getpass", side_effect=["s3cret-pass", "s3cret-pass"]),
         ):
             self.assertEqual(config_cmd.read_password_stdin(), "s3cret-pass")
 
-    def test_interactive_mismatch(self):
+    def test_interactive_mismatch(self) -> None:
         with (
             mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)),
-            mock.patch.object(config_cmd.getpass, "getpass", side_effect=["one-password", "another-one"]),
+            mock.patch.object(getpass, "getpass", side_effect=["one-password", "another-one"]),
         ):
             with self.assertRaises(UsageError):
                 config_cmd.read_password_stdin()
 
-    def test_piped_input(self):
+    def test_piped_input(self) -> None:
         with mock.patch("sys.stdin", io.StringIO("from-a-pipe\r\n")):
             self.assertEqual(config_cmd.read_password_stdin(), "from-a-pipe")
 
 
 class ApplySettingsTests(unittest.TestCase):
-    def test_empty_active_profile_is_a_usage_error(self):
+    def test_empty_active_profile_is_a_usage_error(self) -> None:
         isolate_paths(self)
         with self.assertRaisesRegex(UsageError, "needs a profile name"):
             config_cmd.apply_settings({"active_profile": None})
+
+
+class DisplayTests(unittest.TestCase):
+    def test_settings_in_words(self) -> None:
+        self.assertEqual(config_cmd.display("idle_stop", 30), "after 30 min with no device")
+        self.assertEqual(config_cmd.display("idle_stop", 90), "after 1 h 30 min with no device")
+        self.assertIsNone(config_cmd.display("idle_stop", None))
+        self.assertIn("off", config_cmd.unset_text("idle_stop"))
+        self.assertIn("like this computer", config_cmd.display("metered", "auto") or "")
+        self.assertEqual(config_cmd.display("metered", "yes"), "yes")
 
 
 STUBBORN = """#!{python}
@@ -110,7 +154,7 @@ def _dead(pid: int) -> bool:
 
 
 class SupervisorEscalationTests(unittest.TestCase):
-    def test_sigkill_after_ignored_sigterm(self):
+    def test_sigkill_after_ignored_sigterm(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / "stubborn"
             exe.write_text(STUBBORN.format(python=sys.executable))
@@ -133,38 +177,38 @@ class SupervisorEscalationTests(unittest.TestCase):
 
 
 class InterfaceTests(unittest.TestCase):
-    def test_type_ap_without_ssid_is_not_broadcasting(self):
+    def test_type_ap_without_ssid_is_not_broadcasting(self) -> None:
         # Real iwlwifi: a vif created with `type __ap` is "type AP" before anything runs on it.
         FakeShell().on("iw", "dev", "wlo1_ap", "info", stdout="Interface wlo1_ap\n\ttype AP\n").install(self)
         self.assertFalse(iface.is_broadcasting("wlo1_ap"))
 
-    def test_broadcasting_needs_ssid_and_ap_type(self):
+    def test_broadcasting_needs_ssid_and_ap_type(self) -> None:
         FakeShell().on(
             "iw", "dev", "wlo1_ap", "info", stdout="Interface wlo1_ap\n\tifindex 9\n\tssid Cafe\n\ttype AP\n"
         ).install(self)
         self.assertTrue(iface.is_broadcasting("wlo1_ap"))
 
-    def test_wait_for_broadcast(self):
+    def test_wait_for_broadcast(self) -> None:
         answers = iter([False, False, True])
         with (
             mock.patch.object(iface, "is_broadcasting", side_effect=lambda _n: next(answers)),
-            mock.patch.object(iface.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertTrue(iface.wait_for_broadcast("wlo1_ap", timeout=5))
         with mock.patch.object(iface, "is_broadcasting", return_value=False):
             self.assertFalse(iface.wait_for_broadcast("wlo1_ap", timeout=0.01))
 
-    def test_nm_wait_until_available(self):
+    def test_nm_wait_until_available(self) -> None:
         from twinfi_cli.net import nm
 
         states = iter(["10 (unmanaged)", "20 (unavailable)", "30 (disconnected)"])
-        FakeShell().on("nmcli", fn=lambda argv: nm.shell.Result(argv, 0, next(states), "")).install(self)
-        with mock.patch.object(nm.time, "sleep"):
+        FakeShell().on("nmcli", fn=lambda argv: shell.Result(argv, 0, next(states), "")).install(self)
+        with mock.patch.object(time, "sleep"):
             self.assertTrue(nm.wait_until_available("wlo1_ap", timeout=5))
         FakeShell().on("nmcli", stdout="").install(self)
         self.assertFalse(nm.wait_until_available("wlo1_ap", timeout=0.01))
 
-    def test_hostapd_wait_enabled(self):
+    def test_hostapd_wait_enabled(self) -> None:
         from twinfi_cli.net import hostapd
 
         self.assertEqual(hostapd.parse_state("phy=phy0\nstate=ENABLED\nfreq=2462"), "ENABLED")
@@ -174,7 +218,7 @@ class InterfaceTests(unittest.TestCase):
         sh.on("hostapd_cli", stdout="state=ENABLED")
         self.assertTrue(hostapd.wait_enabled("wlo1_ap", timeout=0.01))
 
-    def test_create_replaces_leftover_and_warns_on_mac_failure(self):
+    def test_create_replaces_leftover_and_warns_on_mac_failure(self) -> None:
         root = isolate_paths(self)
         (root / "sys/class/net/wlo1_ap").mkdir(parents=True)
         sh = FakeShell().on("ip", "link", "set", "wlo1_ap", "address", rc=2, stderr="busy").install(self)
@@ -189,10 +233,27 @@ class InterfaceTests(unittest.TestCase):
 HOOK = Path(__file__).resolve().parents[2] / "twinfi_cli" / "data" / "twinfi-sleep"
 
 
+class ResumeMarkerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        isolate_paths(self)
+
+    def test_marker_is_read_once(self) -> None:
+        from twinfi_cli.core import paths
+
+        self.assertIsNone(hotspot_cmd._resume_marker())
+        paths.RESUME_MARKER.parent.mkdir(parents=True, exist_ok=True)
+        paths.RESUME_MARKER.write_text('{"method": "nmcli"}\n')
+        self.assertEqual(hotspot_cmd._resume_marker(), {"method": "nmcli"})
+        self.assertFalse(paths.RESUME_MARKER.exists())
+        for old in ("", "[1]"):  # an empty marker from an older hook, or junk: the profile's settings
+            paths.RESUME_MARKER.write_text(old)
+            self.assertEqual(hotspot_cmd._resume_marker(), {})
+
+
 class SleepHookTests(unittest.TestCase):
     """The systemd/pm-utils sleep hook, run with fake twinfi/systemctl/systemd-run."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -207,36 +268,45 @@ class SleepHookTests(unittest.TestCase):
                 f'#!/bin/sh\necho "{name} $*" >> "{self.log}"\n'
                 f'case "{name} $*" in\n'
                 f'  "systemctl is-active --quiet twinfi.service") exit ${{SERVICE_ACTIVE:-1}} ;;\n'
+                f'  "systemctl is-active --quiet twinfi-watch.service") exit ${{WATCHER_ACTIVE:-1}} ;;\n'
                 f'  "twinfi status --check") exit ${{HOTSPOT_UP:-3}} ;;\n'
+                f'  "twinfi stop --for-resume") echo \'{{"method": "p2p"}}\' > "$TWINFI_RUN_DIR/resume-pending" ;;\n'
                 "esac\nexit 0\n"
             )
             tool.chmod(0o755)
 
-    def hook(self, *args, **env):
+    def hook(self, *args: str, **env: str) -> List[str]:
         full_env = {"PATH": f"{self.bin}:/usr/bin:/bin", "TWINFI_RUN_DIR": str(self.run_dir), **env}
         result = subprocess.run(["sh", str(HOOK), *args], env=full_env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def test_does_nothing_when_the_service_manages_the_hotspot(self):
+    def test_does_nothing_when_the_service_manages_the_hotspot(self) -> None:
         calls = self.hook("pre", "suspend", SERVICE_ACTIVE="0", HOTSPOT_UP="0")
         self.assertEqual(calls, ["systemctl is-active --quiet twinfi.service"])
 
-    def test_stops_before_sleep_and_restarts_after(self):
-        calls = self.hook("pre", "suspend", HOTSPOT_UP="0")
-        self.assertIn("twinfi stop", calls)
-        self.assertTrue((self.run_dir / "resume-pending").exists())
-        calls = self.hook("post", "suspend")
-        self.assertIn("systemd-run --no-block --collect --unit=twinfi-resume", calls[-1])
-        self.assertIn("start --wait-sta 30", calls[-1])
+    def test_does_nothing_when_the_watcher_manages_the_hotspot(self) -> None:
+        # The watcher restarts it after resume with the options it was started with.
+        for phase in ("pre", "post"):
+            calls = self.hook(phase, "suspend", WATCHER_ACTIVE="0", HOTSPOT_UP="0")
+            self.assertFalse(any(c.startswith("twinfi") for c in calls), calls)
         self.assertFalse((self.run_dir / "resume-pending").exists())
 
-    def test_nothing_to_do_when_hotspot_was_off(self):
-        self.assertNotIn("twinfi stop", self.hook("pre", "suspend"))
+    def test_stops_before_sleep_and_restarts_after(self) -> None:
+        calls = self.hook("pre", "suspend", HOTSPOT_UP="0")
+        self.assertIn("twinfi stop --for-resume", calls)
+        # The start options travel in the marker; `start --resume` reads and removes it.
+        self.assertIn('"method": "p2p"', (self.run_dir / "resume-pending").read_text())
+        calls = self.hook("post", "suspend")
+        self.assertIn("systemd-run --no-block --collect --unit=twinfi-resume", calls[-1])
+        self.assertIn("start --resume --wait-sta 30", calls[-1])
+
+    def test_nothing_to_do_when_hotspot_was_off(self) -> None:
+        self.assertNotIn("twinfi stop --for-resume", self.hook("pre", "suspend"))
         self.assertFalse(any("start" in c for c in self.hook("post", "suspend")))
 
-    def test_pm_utils_arguments_and_unknown_ones(self):
-        self.assertIn("twinfi stop", self.hook("suspend", HOTSPOT_UP="0"))
+    def test_pm_utils_arguments_and_unknown_ones(self) -> None:
+        self.assertIn("twinfi stop --for-resume", self.hook("suspend", HOTSPOT_UP="0"))
         self.assertTrue(any("start" in c for c in self.hook("resume")))
         self.hook("bogus")  # must exit 0 without breaking the sleep sequence
 

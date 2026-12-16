@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from ..schema import BandJson
+
 _BAND_RE = re.compile(r"^\s*Band (\d+):", re.MULTILINE)
 _HE_RE = re.compile(r"^\s*HE Iftypes:(.*)$", re.MULTILINE)
 _NAMES = {"1": "bg", "2": "a"}  # nl80211's band numbers; no AP mode on the others
@@ -18,6 +20,9 @@ class BandCapability:
     vht: bool = False  # Wi-Fi 5, which always includes 80 MHz
     he: bool = False  # Wi-Fi 6 as an access point (cards often have it only as a client)
     he80: bool = False  # ...also on 40 and 80 MHz channels
+
+    def to_dict(self) -> BandJson:
+        return {"ht40": self.ht40, "short_gi": list(self.short_gi), "vht": self.vht, "he": self.he, "he80": self.he80}
 
 
 def _ap_he_section(band_text: str) -> str:

@@ -1,0 +1,232 @@
+"""Complete, typed JSON documents (docs/json-output.md) for tests of the code that reads them.
+
+Each is built from the CLI's own objects where there is one, so a new field
+in the schema reaches these documents without editing them.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Sequence
+
+from twinfi_cli.hw.capability import HardwareCapability
+from twinfi_cli.schema import (
+    AutostartJson,
+    CapabilityJson,
+    ClientJson,
+    ConfigJson,
+    Detect,
+    HotspotJson,
+    InterfaceJson,
+    Settings,
+    Status,
+    StatusConfig,
+)
+from twinfi_cli.state import HotspotState
+
+
+def hotspot(
+    *,
+    ssid: str = "S",
+    method: str = "hostapd",
+    base_interface: str = "wlo1",
+    channel: int = 6,
+    band: str = "bg",
+    subnet: Optional[str] = None,
+    gateway: Optional[str] = None,
+    blocked: Sequence[str] = (),
+    notes: Sequence[str] = (),
+) -> HotspotJson:
+    """``status.hotspot`` of a hotspot on ``base_interface``."""
+    return HotspotState(
+        method=method,
+        base_interface=base_interface,
+        ap_interface=f"{base_interface}_ap",
+        ssid=ssid,
+        channel=channel,
+        band=band,
+        same_channel_required=True,
+        subnet=subnet,
+        gateway=gateway,
+        blocked=list(blocked),
+        notes=list(notes),
+    ).to_dict()
+
+
+def client(
+    mac: str,
+    *,
+    ip: str = "",
+    hostname: str = "",
+    name: str = "",
+    limit_kbps: Optional[int] = None,
+    blocked: bool = False,
+    download_bytes: Optional[int] = None,
+    upload_bytes: Optional[int] = None,
+    signal_dbm: Optional[int] = None,
+    connected_seconds: Optional[int] = None,
+    used_bytes: Optional[int] = None,
+    capped: bool = False,
+) -> ClientJson:
+    return {
+        "mac": mac,
+        "ip": ip,
+        "hostname": hostname,
+        "name": name,
+        "limit_kbps": limit_kbps,
+        "blocked": blocked,
+        "download_bytes": download_bytes,
+        "upload_bytes": upload_bytes,
+        "signal_dbm": signal_dbm,
+        "connected_seconds": connected_seconds,
+        "used_bytes": used_bytes,
+        "capped": capped,
+    }
+
+
+def interface(name: str = "wlo1", connected_ssid: Optional[str] = None) -> InterfaceJson:
+    return {
+        "name": name,
+        "mac": "00:11:22:33:44:55",
+        "phy": "phy0",
+        "type": "managed",
+        "state": "UP",
+        "connected_ssid": connected_ssid,
+    }
+
+
+def autostart(init: str = "unknown", enabled: Optional[bool] = None, running: Optional[bool] = None) -> AutostartJson:
+    return {"init": init, "enabled": enabled, "running": running}
+
+
+def status_config(
+    *,
+    active_profile: str = "default",
+    profiles: Sequence[str] = ("default",),
+    ssid: str = "twinfi",
+    band: str = "auto",
+    channel: str = "auto",
+    method: str = "auto",
+    security: str = "auto",
+    metered: str = "auto",
+    isolate: bool = False,
+    idle_stop: Optional[int] = None,
+    data_cap: Optional[int] = None,
+    allowed_macs: Optional[List[str]] = None,
+    blocked_macs: Optional[List[str]] = None,
+    client_limits: Optional[Dict[str, int]] = None,
+    device_names: Optional[Dict[str, str]] = None,
+) -> StatusConfig:
+    """``status.config``: the active profile's settings, defaults unless given."""
+    return {
+        "active_profile": active_profile,
+        "profiles": list(profiles),
+        "ssid": ssid,
+        "band": band,
+        "channel": channel,
+        "width": "auto",
+        "security": security,
+        "metered": metered,
+        "method": method,
+        "interface": None,
+        "hidden": False,
+        "isolate": isolate,
+        "idle_stop": idle_stop,
+        "data_cap": data_cap,
+        "allowed_macs": allowed_macs,
+        "blocked_macs": blocked_macs,
+        "client_limits": client_limits,
+        "device_names": dict(device_names or {}),
+    }
+
+
+def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJson:
+    """``twinfi config --json --show-password`` for the profile ``config`` shows."""
+    settings: Settings = {
+        "ssid": config["ssid"],
+        "band": config["band"],
+        "channel": config["channel"],
+        "width": config["width"],
+        "security": config["security"],
+        "metered": config["metered"],
+        "method": config["method"],
+        "interface": config["interface"],
+        "hidden": config["hidden"],
+        "isolate": config["isolate"],
+        "idle_stop": config["idle_stop"],
+        "data_cap": config["data_cap"],
+        "allowed_macs": config["allowed_macs"],
+        "blocked_macs": config["blocked_macs"],
+        "client_limits": config["client_limits"],
+    }
+    return {
+        "active_profile": config["active_profile"],
+        "profiles": config["profiles"],
+        "settings": settings,
+        "password": password,
+    }
+
+
+def status(
+    *,
+    hotspot: Optional[HotspotJson] = None,
+    clients: Sequence[ClientJson] = (),
+    idle_stop_at: Optional[str] = None,
+    data_used_bytes: Optional[int] = None,
+    interfaces: Sequence[InterfaceJson] = (),
+    autostart: Optional[AutostartJson] = None,
+    config: Optional[StatusConfig] = None,
+    stale: bool = False,
+) -> Status:
+    """``twinfi status --json``: on with ``hotspot``, else off."""
+    return {
+        "active": hotspot is not None,
+        "stale": stale,
+        "hotspot": hotspot,
+        "clients": list(clients),
+        "idle_stop_at": idle_stop_at,
+        "data_used_bytes": data_used_bytes,
+        "interfaces": list(interfaces),
+        "autostart": autostart if autostart is not None else _unknown_autostart(),
+        "config": config if config is not None else status_config(),
+    }
+
+
+def _unknown_autostart() -> AutostartJson:
+    return autostart()
+
+
+def capability(
+    *,
+    supports_ap: bool = True,
+    ap_sta: bool = True,
+    same_channel_required: bool = True,
+    ap_frequencies: Sequence[int] = (2437,),
+    driver: str = "iwlwifi",
+    chipset: str = "Intel",
+) -> CapabilityJson:
+    """``detect.capability`` of wlo1."""
+    return HardwareCapability(
+        "wlo1",
+        "phy0",
+        supports_ap,
+        True,
+        ap_sta,
+        same_channel_required,
+        1 if same_channel_required else 2,
+        driver=driver,
+        chipset=chipset,
+        ap_frequencies=list(ap_frequencies),
+    ).to_dict()
+
+
+def detect(cap: Optional[CapabilityJson] = None, methods: Optional[Dict[str, str]] = None) -> Detect:
+    """``twinfi detect --json`` for ``cap``, with each method's readiness."""
+    cap = cap if cap is not None else capability()
+    mode = "unsupported" if not cap["supports_ap"] else "ap+sta" if cap["ap_sta"] else "single"
+    return {
+        "interfaces": [interface()],
+        "target_interface": cap["interface"],
+        "capability": cap,
+        "methods": methods if methods is not None else {"hostapd": "ready", "nmcli": "ready"},
+        "verdict": {"level": "ok", "mode": mode, "messages": [], "next": "sudo twinfi start"},
+    }

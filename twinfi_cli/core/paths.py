@@ -27,11 +27,16 @@ SECRETS_PATH = CONFIG_DIR / "secrets.json"
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")
 STATE_PATH = RUN_DIR / "state.json"
+JOIN_PATH = RUN_DIR / "join.json"  # 0600: name and password of the running network
 LOCK_PATH = RUN_DIR / "lock"
 RESUME_MARKER = RUN_DIR / "resume-pending"
+STOP_REQUEST = RUN_DIR / "stop-requested"  # `twinfi stop` ran: watchers must not restart the hotspot
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
+IDLE_SINCE = RUN_DIR / "idle-since"  # the watcher: when the hotspot last had no device (idle_stop)
+USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the start (data_cap)
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist
+HOSTAPD_DENY = RUN_DIR / "hostapd.deny"  # devices blocked before a restart
 HOSTAPD_CTRL_DIR = RUN_DIR / "hostapd"
 HOSTAPD_PID = RUN_DIR / "hostapd.pid"
 DNSMASQ_CONF = RUN_DIR / "dnsmasq.conf"
@@ -55,6 +60,8 @@ LEGACY_RUN_DIR = _env("TWINFI_LEGACY_RUN_DIR", "/run/apsta")
 # Kernel interfaces (overridable so integration tests can run without hardware).
 SYSFS_NET = _env("TWINFI_SYSFS_NET", "/sys/class/net")
 IP_FORWARD = _env("TWINFI_IP_FORWARD", "/proc/sys/net/ipv4/ip_forward")
+PACMAN_CONF = Path("/etc/pacman.conf")  # where `update` and `uninstall` find twinfi's repository
+RESOLV_CONF = Path("/etc/resolv.conf")  # the host's DNS search domains are passed on to devices
 
 
 def ensure_run_dir() -> Path:

@@ -7,12 +7,12 @@ non-trivial change.
 
 ```mermaid
 flowchart TD
-    CLI["<b>twinfi_cli/cli.py</b><br/>argparse, errors → exit codes"]
+    CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
-    CMD["<b>cmd/*</b> · present<br/>thin: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: start / stop / status, strategy selection<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
-    NET["<b>net/</b><br/>strategies, transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
+    NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
     CORE["<b>core/</b><br/>shell (argv only), paths, fsutil (atomic)<br/>lock, output, log, errors"]
 
@@ -23,7 +23,13 @@ flowchart TD
     CFG & NET & HW --> CORE
 ```
 
-Dependencies only point downwards. `core` imports nothing from twinfi.
+Dependencies only point downwards, and `tests/unit/test_architecture.py`
+checks it: `core`, `schema`, `share` and `units` import nothing above them; `config`,
+`hw` and `state` only those; `net` adds `config`, `hw` and `state`;
+`services` adds `net`; `cmd` adds `services`; `cli` is the entry point. The
+app may import only `schema`, `share`, `units` and `config.validate`, which do no
+I/O; everything else it gets by running twinfi. When that test fails, move
+the code to the layer it belongs in rather than widening the rules.
 Decisions live in `services`; a `cmd` handler only presents results. It may
 still call `config` (settings are edited through `config.model`, which
 validates) and `hw` read-only helpers for display directly.
@@ -53,11 +59,15 @@ both directions. Real driver outputs live in `tests/fixtures/iw/`.
 
 ### Strategies + transactions
 
-`net/strategies.py` holds four implementations of one interface
-(`unavailable`, `start(ctx, tx)`, `stop(state)`): `hostapd`, `nmcli`
-(virtual interface), `p2p` (a Wi-Fi Direct group owner through
-wpa_supplicant, `net/wpa.py`: its control socket, or D-Bus where there is no
-socket; see [wifi-direct.md](wifi-direct.md)) and `nmcli-single`. `services/hotspot.start` tries them
+The `net/strategies/` package holds four implementations of one interface
+(`unavailable`, `start(ctx, tx)`, `stop(state)`, in `base.py`), one module
+each: `hostapd` (`hostapd_ap.py`), `nmcli` (virtual interface) and
+`nmcli-single` (`nm_hotspot.py`), and `p2p` (`p2p_group.py`, a Wi-Fi Direct
+group owner through wpa_supplicant, `net/wpa.py`: its control socket, or
+D-Bus where there is no socket; see [wifi-direct.md](wifi-direct.md)).
+`sharing.py` gives the hostapd and p2p hotspots addresses, DHCP/DNS and NAT.
+The package's `__init__` is the registry and the only interface the rest of
+twinfi uses. `services/starting.start` tries them
 in order. Each `start` registers an undo step with the `Transaction` after
 every side effect, so a failure part-way rolls back to a clean system before
 the next strategy is tried.
@@ -165,6 +175,31 @@ restarts the hotspot when:
 - it shares the WiFi's channel and the WiFi moved to another channel;
 - it shares the WiFi's channel and the WiFi has been gone for 20 s.
   The AP may be what stops NetworkManager reconnecting on another channel.
+- with `metered=auto`, this computer's connection has turned metered or
+  unmetered (`metered_changed()`, on two checks a minute apart). Devices get
+  the DHCP hint only when they join, so they must rejoin.
+
+With the profile's `idle_stop` set, every `watch.IDLE_CHECK_SECONDS` it also
+reads the setting (so a change applies at once) and asks the radio whether
+any device is connected (`clients.anyone_connected`). After that many minutes
+with none (`idle_expired()`, also pure) it stops the hotspot the way
+`twinfi stop` does: it writes the stop request first, so no restart after
+suspend brings it back, and exits. While it counts, it keeps the wall-clock
+start of the idle time in `/run/twinfi/idle-since`, which `status` turns into
+`idle_stop_at`; a stop removes it with the state.
+
+Every `watch.USAGE_CHECK_SECONDS` it also counts the data each device used
+(`net/usage.py`, pure). The radio's counters start again at 0 when a device
+reconnects, so `tally()` adds each finished connection to the device's record
+(a counter that went back, or a shorter connection time, is a new
+connection). The records go to `/run/twinfi/usage.json` for `status`, and stay
+in the watcher's memory across its own restarts of the hotspot, so a restart
+doesn't reset anyone's cap. With `data_cap` set, the devices `over_cap()`
+returns are slowed through `live.apply_data_cap()`, under the command lock:
+it lists them in the state's `capped` and gives them a `clients.CAPPED_KBPS`
+limit. `clients.effective_kbps()` is the one rule for a device's speed, so
+`clients limit`, a profile's new `client_limits` and the cap agree: a capped
+device runs no faster than the cap's speed until the cap is raised or off.
 
 When the watcher is stopped (SIGTERM) it stops the hotspot, unless
 `/run/twinfi/keep-hotspot` exists. `twinfi disable` writes that marker while it
@@ -173,6 +208,19 @@ automatically* leaves a running hotspot up; on systemd it then launches
 `twinfi-watch.service` to keep watching it. The watcher removes the marker as
 it reads it, and `disable` removes it after a synchronous stop, so it never
 outlives that one stop.
+
+### Suspend and resume
+
+When a watcher runs (`twinfi.service`, or `twinfi-watch.service` after a
+one-off start), the sleep hook (`data/twinfi-sleep`) does nothing: after
+resume the watcher finds the hotspot down and restarts it with the options it
+was started with. Otherwise the hook runs `twinfi stop --for-resume` before
+sleep, which saves the options the hotspot was started with beyond the
+profile (`--method`, `--interface`, `--allow-disconnect`, kept in
+`state.json` as `start_options`) in `/run/twinfi/resume-pending`. After
+resume it runs `twinfi start --resume --wait-sta 30`, which reads and removes
+the marker first (a failed start doesn't leave it for the next resume) and
+starts with those options. With no marker, `start --resume` does nothing.
 
 ```mermaid
 flowchart TD
@@ -206,6 +254,13 @@ zones where twinfi enabled it. Its `caveats` name rules outside twinfi's that
 may still block clients (another nftables chain with `policy drop`); they are
 added to the hotspot's notes.
 
+With the profile's `isolate` set, the radio stops passing frames between
+devices (hostapd's `ap_isolate`, NetworkManager's `wifi.ap-isolation`), and
+twinfi's firewall rules also drop traffic routed from the hotspot interface
+back out of it, so devices can't reach each other through this computer
+either. Wi-Fi Direct and NetworkManager before 1.28 can't isolate, so those
+methods report themselves unavailable rather than start without it.
+
 ### No shell, no secrets in argv
 
 `core/shell.run` takes argv lists only (no `shell=True` anywhere). Passwords
@@ -214,17 +269,40 @@ travel through files: hostapd.conf (0600), NetworkManager keyfiles in
 (`--password-stdin`), never command-line arguments that other users can read
 in `ps`.
 
+### Secrets leave through one function
+
+Everything twinfi shows that holds a secret (the password after `start` on
+a terminal, `qr`, `config --show-password`, with or without `--json`) is
+written by `core.output._disclose`, through `reveal_secret`,
+`reveal_field` and `reveal_document`. Those never log, unlike `info` and
+`ok`, which mirror to the structured log. The plain `config --json`
+document is built by `config_json`, which doesn't read the password;
+`with_secrets` copies it and adds the password and join details. So:
+
+- a secret printed anywhere else is a bug, and code scanning reports it as
+  a new alert. Its one alert on `_disclose` is the intended output;
+- `tests/unit/test_secrets.py` lists the modules that may read a password
+  and checks that only `core/output.py` calls `_disclose`. Adding a reader
+  means adding it to that list, on purpose.
+
 ### The CLI's JSON output is an interface
 
 `status`, `detect`, `config`, `clients` and `start` accept `--json`. The GUI is
 built on that output and scripts may be too, so treat its keys as a public
 interface: add keys freely, but don't rename or remove them without a
-changelog entry. The keys are documented in [json-output.md](json-output.md).
+changelog entry. The keys are documented in [json-output.md](json-output.md),
+and typed (as `TypedDict`s) in `twinfi_cli/schema.py`: the CLI builds each
+document as its type, the GUI reads it as that type, and the integration
+tests check every `--json` output against it at runtime
+(`schema.problems`). The state file is read back through the same check, so
+one written with wrong types counts as unreadable, and so does the GUI
+(`schema.conforms`): a document that doesn't match counts as a failed read.
 
 ## The GUI
 
 `twinfi_gui` is a GTK 4 / libadwaita application, and a *client of the CLI*.
-It never imports `twinfi_cli` logic (only its version string). That gives one
+It never imports `twinfi_cli` logic, only its version string and the types of
+the JSON documents it reads (`twinfi_cli/schema.py`). That gives one
 implementation of every operation, one privilege boundary, and a GUI that
 can't put the system into states the CLI can't explain.
 
@@ -235,15 +313,18 @@ app.py        Adw.Application: actions (refresh, about, quit), shortcuts,
 window.py     main window: header, tabs, toasts, busy spinner, 5 s refresh loop,
               run_async / run_privileged helpers used by every page,
               close-to-tray, notifications instead of toasts while hidden
-tray.py       system tray icon: StatusNotifierItem + com.canonical.dbusmenu
-              over Gio D-Bus (no GTK)
+tray/         system tray icon over Gio D-Bus (no GTK): item.py the
+              StatusNotifierItem, menu.py com.canonical.dbusmenu,
+              bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status hero + start/stop, connection details, profile switcher
-  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list
+  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list, saved limits
   settings.py   network settings, profiles, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 compat.py     newest libadwaita widget when available, fallback otherwise
 backend.py    runs `twinfi … --json` and `pkexec twinfi …` (no GTK, unit-tested)
+protocols.py  what the pages need from the window, and the window from the tray,
+              as typing Protocols (keeps the modules free of import cycles)
 helpers.py    pure formatting / text logic (no GTK, unit-tested)
 ```
 
@@ -279,7 +360,8 @@ never argv. The polkit action `com.github.twinfi.manage` (`auth_admin_keep`)
 names twinfi in the prompt and remembers authentication for a few minutes.
 
 **System tray.** `libayatana-appindicator` is built on GTK 3 and can't load
-next to GTK 4, so `tray.py` implements the two D-Bus interfaces itself: it
+next to GTK 4, so `tray/` implements the two D-Bus interfaces itself, one
+module each (`item.py`, `menu.py`, unit-tested without a bus): it
 owns `org.kde.StatusNotifierItem-<pid>-1`, exports the item at
 `/StatusNotifierItem` and the menu at `/MenuBar`, and registers with
 `org.kde.StatusNotifierWatcher` (or `org.freedesktop.StatusNotifierWatcher`)
@@ -346,18 +428,24 @@ CI runs the GUI on the newest releases (Arch, Fedora) to catch problems early.
 
 | Task                     | Where                                                                      |
 | ------------------------ | -------------------------------------------------------------------------- |
-| New hotspot method       | subclass `Strategy` in `net/strategies.py`, add to `STRATEGIES`             |
+| New hotspot method       | subclass `Strategy` in a new module in `net/strategies/`, add it to `STRATEGIES` in that package's `__init__.py` and its name to `METHODS` in `config/validate.py` (a test checks they agree); word it in `METHODS` in `twinfi_gui/helpers.py` (the app won't start without) |
+| New setting value        | add it in `config/validate.py`; the CLI's choices follow, and the app's `Choices` must word it |
 | New firewall             | class with `name/apply/revert` in `net/firewall.py`, register in `detect()` |
 | New init system          | `ENABLE`/`DISABLE` in `cmd/service.py` + a file in `twinfi_cli/data/`        |
 | New USB chipset          | `USB_CHIPSET_DB` in `hw/usb.py`                                             |
 | Card detected wrongly    | add its `iw phy` output to `tests/fixtures/iw/` with a test                 |
-| New command              | parser in `cli.py`, handler in `cmd/`, logic in `services/`                 |
+| New command              | a `Command` in `COMMANDS` in `cmd/registry.py` (name, help, its arguments, `"module:function"` handler in `cmd/`, tools it needs); logic in `services/` |
 | GUI: new tab             | class in `twinfi_gui/pages/` with `widget` + `update(data, detect)`; register in `window.py` |
 | GUI: widget newer than libadwaita 1.1 | add a helper with a fallback to `twinfi_gui/compat.py` |
 | GUI: new action          | a `backend.py` method calling the CLI + `window.run_privileged(...)` |
 
 Shell completion is generated from the argparse tree, so new commands and
 flags are completable without extra work.
+
+Functions stay small: ruff limits complexity (10), branches and statements
+per function, so a long command or page builder is split into steps rather
+than growing. Commands dispatch through tables (`COMMANDS`, the clients
+actions, the tray's D-Bus methods) instead of if/elif chains.
 
 ## Testing
 
@@ -368,7 +456,9 @@ flags are completable without extra work.
   `dnsmasq`, `iptables`, … executables that share state in a JSON file and a
   fake sysfs. These tests cover full start → clients → stop lifecycles,
   fallback with rollback, stale-state recovery, DFS refusal and more, with no
-  root and no hardware.
+  root and no hardware. `test_watcher.py` runs the watcher's real loop there
+  on a fake clock (its stop event moves time on by each poll), so idle_stop is
+  tested from the first poll to the stop in moments.
 
 - `tests/unit/test_gui.py`: the GUI's non-GTK parts (`backend.py`,
   `helpers.py`) and a portability check that GTK code outside `compat.py`
@@ -382,6 +472,11 @@ flags are completable without extra work.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 (`make check` runs lint, type check and coverage, as CI does). CI enforces
-≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy
-(`check_untyped_defs`) over the same code. GTK widget code is covered by the
-smoke test instead.
+≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
+strict mode, with no explicit `Any`, over the CLI, the whole GUI, the tests
+and the scripts; GTK code is checked against the pygobject-stubs type stubs.
+pyright checks the shipped code as well, for what mypy can't see, such as
+reading a TypedDict key the type marks optional.
+GTK widget code is exercised by the smoke test instead of unit tests. Tests
+of code that reads the JSON documents build complete ones with
+`tests/documents.py`, which `test_schema.py` checks against the types.
