@@ -4,6 +4,7 @@ import ipaddress
 import unittest
 from typing import Optional
 
+from tests.support import FakeShell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import dnsmasq, hostapd, nm, subnet
 from twinfi_cli.net.channels import Channel
@@ -146,6 +147,13 @@ class DnsmasqTests(unittest.TestCase):
         self.assertIn("dhcp-range=10.0.0.10,10.0.0.200,255.255.255.0,12h\n", text)
         self.assertNotIn("8.8.8.8", text)
         self.assertNotIn("no-resolv", text)
+        self.assertNotIn("ANDROID_METERED", text)
+
+    def test_render_metered(self) -> None:
+        text = dnsmasq.render(
+            dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l", metered=True)
+        )
+        self.assertIn("dhcp-option-force=43,ANDROID_METERED\n", text)
 
     def test_parse_leases(self) -> None:
         leases = dnsmasq.parse_leases("1 AA:BB:CC:DD:EE:FF 10.0.0.20 phone *\n2 11:22:33:44:55:66 10.0.0.21 * *\nbad\n")
@@ -190,6 +198,40 @@ class KeyfileTests(unittest.TestCase):
     def test_render_hidden(self) -> None:
         text = nm.render_keyfile(interface="wlo1", ssid="a", password="12345678", channel=Channel(1, "bg"), hidden=True)
         self.assertIn("hidden=true\n", text)
+
+    def test_render_metered(self) -> None:
+        def keyfile(metered: bool) -> str:
+            return nm.render_keyfile(
+                interface="wlo1", ssid="a", password="12345678", channel=Channel(1, "bg"), metered=metered
+            )
+
+        self.assertIn("[connection]\n", keyfile(True))
+        self.assertIn("metered=1\n", keyfile(True))
+        self.assertIn("metered=2\n", keyfile(False))
+
+
+class MeteredTests(unittest.TestCase):
+    def test_announce_follows_the_setting(self) -> None:
+        shell = FakeShell().on("nmcli", "-g", "METERED", stdout="no\n").install(self)
+        self.assertTrue(nm.announce_metered("yes"))
+        self.assertFalse(nm.announce_metered("no"))
+        self.assertEqual(shell.calls, [])  # only "auto" asks NetworkManager
+
+    def test_auto_follows_the_computer(self) -> None:
+        for printed, expected in (
+            ("yes", True),
+            ("yes (guessed)", True),
+            ("no", False),
+            ("no (guessed)", False),
+            ("unknown", False),
+        ):
+            with self.subTest(printed=printed):
+                FakeShell().on("nmcli", "-g", "METERED", "general", stdout=printed + "\n").install(self)
+                self.assertEqual(nm.announce_metered("auto"), expected)
+
+    def test_auto_without_networkmanager(self) -> None:
+        FakeShell().on("nmcli", rc=127, stdout="yes").install(self)
+        self.assertFalse(nm.announce_metered("auto"))
 
 
 class UnmanagedConfTests(unittest.TestCase):

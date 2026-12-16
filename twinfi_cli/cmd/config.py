@@ -49,6 +49,8 @@ def display(key: str, value: object) -> Optional[str]:
         return ", ".join(value) or None
     if isinstance(value, dict):  # client_limits
         return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
+    if key == "metered" and value == "auto":
+        return "auto (like this computer's connection)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
     return str(value) if value else None

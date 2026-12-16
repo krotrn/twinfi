@@ -24,6 +24,7 @@ class Settings(TypedDict):
     channel: str  # "auto" or a channel number
     width: str  # "auto", "wide" or "20"
     security: str  # "auto" (WPA2 + WPA3) or "wpa2"
+    metered: str  # "auto" (like the computer's own connection), "yes" or "no"
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
     hidden: bool

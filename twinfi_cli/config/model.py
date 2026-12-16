@@ -5,8 +5,8 @@ Shape on disk (config.json, world-readable)::
     {
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
-                               "security": ..., "method": ..., "interface": ..., "hidden": false, "allowed_macs": null,
-                               "blocked_macs": null, "client_limits": null}}
+                               "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
+                               "allowed_macs": null, "blocked_macs": null, "client_limits": null}}
     }
 
 Passwords are stored separately (see :mod:`.store`). Runtime facts such as the
@@ -31,6 +31,7 @@ PROFILE_KEYS = (
     "channel",
     "width",
     "security",
+    "metered",
     "method",
     "interface",
     "hidden",
@@ -47,6 +48,8 @@ DEFAULT_PROFILE: Profile = {
     "channel": "auto",
     "width": "auto",  # or "wide" (fastest the card can do), "20" (MHz, most compatible)
     "security": "auto",  # WPA2 + WPA3 where the hotspot can offer both; "wpa2": WPA2 only
+    # "auto": tell Android devices the connection is metered when this computer's is; or "yes", "no"
+    "metered": "auto",
     "method": "auto",  # or force one: hostapd, nmcli, p2p, nmcli-single
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
@@ -89,7 +92,7 @@ def _flag(val: object) -> bool:
 
 
 def _choice(key: str, val: object, default: str) -> str:
-    """band, channel, width, security or method."""
+    """band, channel, width, security, metered or method."""
     if val is None or val == "":
         return default
     try:
@@ -141,6 +144,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "channel": _choice("channel", channel, DEFAULT_PROFILE["channel"]),
         "width": _choice("width", raw("width"), DEFAULT_PROFILE["width"]),
         "security": _choice("security", raw("security"), DEFAULT_PROFILE["security"]),
+        "metered": _choice("metered", raw("metered"), DEFAULT_PROFILE["metered"]),
         "method": _choice("method", raw("method"), DEFAULT_PROFILE["method"]),
         "interface": interface,
         "hidden": _flag(raw("hidden")),
@@ -185,6 +189,7 @@ def settings_of(profile: Settings) -> Settings:
         "channel": profile["channel"],
         "width": profile["width"],
         "security": profile["security"],
+        "metered": profile["metered"],
         "method": profile["method"],
         "interface": profile["interface"],
         "hidden": profile["hidden"],

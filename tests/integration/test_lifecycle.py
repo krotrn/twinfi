@@ -317,6 +317,23 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.twinfi("stop")
 
 
+class MeteredTests(FakeWorldTestCase):
+    world_extra = {"metered": "yes (guessed)"}
+
+    def test_a_metered_computer_tells_devices(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("dhcp-option-force=43,ANDROID_METERED\n", paths.DNSMASQ_CONF.read_text())
+        self.assertTrue(any("metered" in n for n in self.running().notes))
+        self.twinfi("stop")
+
+    def test_the_setting_overrides_the_computer(self) -> None:
+        self.assertEqual(self.twinfi("config", "--set", "metered=no")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertNotIn("ANDROID_METERED", paths.DNSMASQ_CONF.read_text())
+        self.assertFalse(any("metered" in n for n in self.running().notes))
+        self.twinfi("stop")
+
+
 class FallbackTests(FakeWorldTestCase):
     world_extra = {"hostapd_fails": True}
 
@@ -331,6 +348,7 @@ class FallbackTests(FakeWorldTestCase):
         self.assertTrue(world["nm"]["twinfi-hotspot"]["active"])
         keyfile = paths.NM_RUNTIME_KEYFILE_DIR / "twinfi-hotspot.nmconnection"
         self.assertEqual(stat.S_IMODE(keyfile.stat().st_mode), 0o600)
+        self.assertIn("metered=2\n", keyfile.read_text())  # an unmetered computer
 
         self.assertEqual(self.twinfi("stop")[0], 0)
         self.assertNotIn("twinfi-hotspot", self.world["nm"])

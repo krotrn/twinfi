@@ -24,6 +24,9 @@ class DnsmasqConfig:
     # The host's DNS search domains, handed to devices so single-word names
     # (e.g. "intranet") resolve for them as they do on this computer.
     search_domains: List[str] = field(default_factory=list)
+    # Tell Android devices the connection is metered (DHCP option 43), so they save
+    # data; NetworkManager's own shared connections do the same.
+    metered: bool = False
 
 
 def search_domains(text: str) -> List[str]:
@@ -76,6 +79,7 @@ def render(cfg: DnsmasqConfig) -> str:
                 if cfg.search_domains
                 else []
             )
+            + (["dhcp-option-force=43,ANDROID_METERED"] if cfg.metered else [])
         )
         + "\n"
     )

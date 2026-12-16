@@ -192,6 +192,9 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
     password = config["password"]
     if not password:  # ensure_password() set one; unreadable only without root
         raise PermissionDenied("Can't read the hotspot password.", hints=["Run with sudo."])
+    metered = nm.announce_metered(config["metered"])
+    if metered:
+        notes.append("Android devices are told this connection is metered, so they save data.")
     return StartContext(
         base=base,
         capability=cap,
@@ -210,6 +213,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         sta_channel=sta_channel,
         width="20" if opts.basic_radio else config["width"],
         security=config["security"],
+        metered=metered,
     )
 
 

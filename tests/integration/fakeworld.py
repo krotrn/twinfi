@@ -78,6 +78,7 @@ class World(_World, total=False):
     denied: List[str]  # hostapd_cli deny_acl
     accepted: List[str]
     tc: List[str]  # tc commands
+    metered: str  # what `nmcli -g METERED general` prints
 
 
 # A tool's output, or ("daemon", pidfile) for one that forks into the background.
@@ -265,6 +266,8 @@ def nmcli(w: World, a: List[str]) -> Output:
         con["active"] = True
         w["ifaces"][con["iface"]].update({"type": "AP", "ssid": con["ssid"]})
         return "Connection successfully activated"
+    if a == ["-g", "METERED", "general"]:
+        return w.get("metered", "unknown")
     if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
         return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
     fail(f"fake nmcli: unsupported {a}")

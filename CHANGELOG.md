@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Phones save data on a metered connection. The new `metered` setting
+  (`auto`, `yes` or `no`) tells Android devices the hotspot is metered, so
+  they hold back updates, backups and large downloads. `auto`, the default,
+  does so when this computer's own connection is metered (tethered to a
+  phone, a mobile modem), as NetworkManager judges it, in every method. The
+  app has it as *Metered connection* in *Settings*.
 - Data used, signal and connection time for each device. `twinfi clients`
   and the app's *Devices* tab show what each device downloaded and uploaded
   during this connection, how strong its signal is and how long it has been

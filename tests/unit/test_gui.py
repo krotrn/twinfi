@@ -359,6 +359,7 @@ class BackendTests(unittest.TestCase):
             channel="157",
             width="20",
             security="wpa2",
+            metered="yes",
             method="p2p",
             interface="",
             hidden=True,
@@ -376,6 +377,7 @@ class BackendTests(unittest.TestCase):
                 "channel": "157",
                 "width": "20",
                 "security": "wpa2",
+                "metered": "yes",
                 "allowed_macs": "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66",
             },
         )
