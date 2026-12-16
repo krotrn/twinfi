@@ -19,6 +19,8 @@ _BAND_NAMES = {"bg": "2.4 GHz", "a": "5 GHz"}
 METHODS = ("auto", "hostapd", "nmcli", "p2p", "nmcli-single")
 # "auto": fast settings where they are proven to work; "wide": always try them; "20": never.
 WIDTHS = ("auto", "wide", "20")
+# Shells ``twinfi completion`` writes a script for.
+SHELLS = ("bash", "zsh", "fish")
 # "auto": WPA2 and WPA3 where the hotspot can offer both; "wpa2": WPA2 only.
 SECURITY = ("auto", "wpa2")
 

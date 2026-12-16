@@ -14,7 +14,6 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 from .cmd.args import Args, from_namespace
-from .cmd.completion import GENERATORS
 from .config import validate
 from .core import output, shell
 from .core.errors import TwinfiError
@@ -37,10 +36,6 @@ examples:
 Handler = Callable[[Args], int]
 
 
-def _no_arguments(parser: argparse.ArgumentParser) -> None:
-    pass
-
-
 @dataclass(frozen=True)
 class Command:
     """One ``twinfi COMMAND``: everything about it is declared here, in :data:`COMMANDS`."""
@@ -50,7 +45,7 @@ class Command:
     # "module:function" in twinfi_cli.cmd, imported only when the command runs,
     # so `twinfi status` (which the app runs every few seconds) loads only its own code.
     handler: str
-    arguments: Callable[[argparse.ArgumentParser], None] = _no_arguments
+    arguments: Optional[Callable[[argparse.ArgumentParser], None]] = None  # adds its options
     tools: Tuple[str, ...] = ()  # needed to work at all, checked up front for a clear message
     aliases: Tuple[str, ...] = ()
 
@@ -147,7 +142,7 @@ def _uninstall_arguments(p: argparse.ArgumentParser) -> None:
 
 
 def _completion_arguments(p: argparse.ArgumentParser) -> None:
-    p.add_argument("shell", nargs="?", choices=tuple(GENERATORS))
+    p.add_argument("shell", nargs="?", choices=validate.SHELLS)
     # Used by the generated scripts to complete profile names.
     p.add_argument("--profile-names", action="store_true", help=argparse.SUPPRESS)
 
@@ -191,7 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     for command in COMMANDS:
-        command.arguments(sub.add_parser(command.name, help=command.help, aliases=list(command.aliases)))
+        subparser = sub.add_parser(command.name, help=command.help, aliases=list(command.aliases))
+        if command.arguments is not None:
+            command.arguments(subparser)
     return parser
 
 

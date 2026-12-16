@@ -178,7 +178,11 @@ def _show(as_json: bool, reveal: bool) -> None:
         hotspot.require_root("Showing the password")
     config = store.load()
     if as_json:
-        print(json.dumps(config_json(config, reveal), indent=2))
+        document = json.dumps(config_json(config, reveal), indent=2)
+        if reveal:
+            output.reveal_document(document)
+        else:
+            print(document)
         return
     output.head("twinfi — Configuration")
     output.blank()
