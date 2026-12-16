@@ -1,9 +1,11 @@
 """Starting and stopping the hotspot, and changing a running one (twinfi_cli.services)."""
 
+import unittest
 import unittest.mock as mock
 from datetime import datetime, timezone
 from typing import List, Optional
 
+from tests import documents
 from tests.support import FakeShell
 from tests.unit.service_helpers import IFACE, FakeStrategy, ServiceTestCase, make_state, running
 from twinfi_cli import state as state_store
@@ -268,6 +270,17 @@ class InterfaceSelectionTests(ServiceTestCase):
         with mock.patch("twinfi_cli.hw.interfaces.client_interfaces", return_value=[]):
             with self.assertRaises(HardwareError):
                 hotspot.select_interface(None, None)
+
+
+class DataUsedTests(unittest.TestCase):
+    def test_counted_and_connected_together(self) -> None:
+        phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        self.assertIsNone(overview.data_used({}, []))
+        self.assertIsNone(overview.data_used({}, [documents.client(phone)]))  # the driver doesn't say
+        self.assertEqual(overview.data_used({}, [documents.client(phone, used_bytes=500)]), 500)
+        # The watcher's count, also of devices gone, with a higher figure of a connected one.
+        connected = [documents.client(phone, used_bytes=900)]
+        self.assertEqual(overview.data_used({phone: 700, laptop: 50}, connected), 950)
 
 
 class StopStatusTests(ServiceTestCase):

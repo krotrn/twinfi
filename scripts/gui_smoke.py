@@ -122,11 +122,13 @@ def smoke_status(
     config: Optional[StatusConfig] = None,
     stale: bool = False,
     idle_stop_at: Optional[str] = None,
+    data_used_bytes: Optional[int] = None,
 ) -> Status:
     return documents.status(
         hotspot=hotspot,
         clients=clients,
         idle_stop_at=idle_stop_at,
+        data_used_bytes=data_used_bytes,
         interfaces=[documents.interface("wlo1", "Home")],
         autostart=documents.autostart("systemd", enabled=False, running=False),
         config=config or smoke_config(),
@@ -156,7 +158,7 @@ DETECT_SINGLE = documents.detect(
 )
 
 SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
-    "on": (smoke_status(smoke_hotspot(), CLIENTS), DETECT_OK),
+    "on": (smoke_status(smoke_hotspot(), CLIENTS, data_used_bytes=1_287_612_188), DETECT_OK),
     # idle_stop is on and nobody is connected: the Hotspot tab says when it stops.
     "on-empty": (smoke_status(smoke_hotspot(blocked=()), idle_stop_at="2026-01-02T10:30:00+00:00"), DETECT_OK),
     "off": (smoke_status(None), DETECT_OK),
@@ -686,6 +688,8 @@ def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: P
         check_running(win, backend, status, out / f"{name}-share.png")
         devices = win.hotspot_page.clients_row.get_subtitle() or ""
         assert ("stops at" in devices) == bool(status["idle_stop_at"]), devices
+        hero = win.hotspot_page.subtitle.get_label()
+        assert ("used" in hero) == bool(status["data_used_bytes"]), hero
     print("  toggle", flush=True)
     win.hotspot_page.toggle.emit("clicked")
     pump(0.5)

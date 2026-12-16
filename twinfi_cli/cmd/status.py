@@ -62,7 +62,8 @@ def _show_hotspot(data: Status) -> None:
     )
     if hs.get("subnet"):
         output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
-    output.detail(f"Clients connected: {len(data['clients'])}")
+    used = units.data_size(data["data_used_bytes"])
+    output.detail(f"Clients connected: {len(data['clients'])}" + (f" · {used} used since the start" if used else ""))
     stops = units.clock(data["idle_stop_at"])
     if stops:
         output.detail(f"Stops at {stops} unless a device connects (idle_stop)")

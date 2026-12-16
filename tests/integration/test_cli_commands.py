@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from tests.integration.base import PHONE, FakeWorldTestCase
+from twinfi_cli import state as state_store
 from twinfi_cli.core import paths
 
 
@@ -101,11 +102,14 @@ class StatusOutputTests(FakeWorldTestCase):
         code, out, err = self.twinfi("start", "--json")
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["method"], "hostapd")
-        self.update_world(stations=[{"mac": PHONE}])
+        self.update_world(stations=[{"mac": PHONE, "tx_bytes": 1_500_000, "rx_bytes": 200_000}])
         paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 phone *\n")
 
         _, out, _ = self.twinfi("status")
-        self.assertIn("Clients connected: 1", out)
+        self.assertIn("Clients connected: 1 · 1.7 MB used since the start", out)
+        # A device the watcher counted that has left still counts.
+        state_store.save_usage({"11:22:33:44:55:66": {"counted": 300_000, "last": 0, "seconds": None}})
+        self.assertEqual(self.status_json()["data_used_bytes"], 2_000_000)
         _, out, _ = self.twinfi("status", "--clients")
         self.assertIn("phone", out)
         self.assertIn("192.168.42.50", out)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import List, Optional
+from typing import Mapping, Optional, Sequence
 
 from .. import state as state_store
 from ..config import model, store
@@ -37,23 +37,29 @@ def idle_stop_at(live: HotspotState, config: Config) -> Optional[str]:
     return (since + timedelta(minutes=minutes)).isoformat() if since and minutes else None
 
 
-def _clients(live: Optional[HotspotState], config: Config) -> List[ClientJson]:
-    if live is None:
-        return []
-    used = usage.by_device(state_store.load_usage())
-    return [c.to_dict() for c in clients.list_clients(live, config["device_names"], used)]
+def data_used(counted: Mapping[str, int], connected: Sequence[ClientJson]) -> Optional[int]:
+    """Bytes all devices used since the start: what the watcher ``counted`` (MAC -> bytes),
+    with the ``connected`` devices' own figures where they're higher; None if neither says."""
+    used = dict(counted)
+    for client in connected:
+        if client["used_bytes"] is not None:
+            used[client["mac"]] = max(used.get(client["mac"], 0), client["used_bytes"])
+    return sum(used.values()) if used else None
 
 
 def status() -> Status:
     st = state_store.load()
     live = st if st is not None and lifecycle.is_alive(st) else None
     config = store.load()
+    counted = usage.by_device(state_store.load_usage()) if live else {}
+    connected = [c.to_dict() for c in clients.list_clients(live, config["device_names"], counted)] if live else []
     return {
         "active": live is not None,
         "stale": st is not None and live is None,
         "hotspot": live.to_dict() if live else None,
-        "clients": _clients(live, config),
+        "clients": connected,
         "idle_stop_at": idle_stop_at(live, config) if live else None,
+        "data_used_bytes": data_used(counted, connected) if live else None,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "config": {

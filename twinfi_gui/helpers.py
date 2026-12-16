@@ -355,7 +355,9 @@ def hero_text(data: Optional[Status]) -> Tuple[str, str, str]:
     if hotspot:
         count = len(data.get("clients") or [])
         devices = "1 device" if count == 1 else f"{count} devices"
-        return "Hotspot is on", f"{hotspot['ssid']} · {devices} connected", "network-wireless-hotspot-symbolic"
+        used = units.data_size(data.get("data_used_bytes"))
+        subtitle = f"{hotspot['ssid']} · {devices} connected" + (f" · {used} used" if used else "")
+        return "Hotspot is on", subtitle, "network-wireless-hotspot-symbolic"
     return "Hotspot is off", "Share this computer's internet over Wi-Fi.", "network-wireless-offline-symbolic"
 
 
