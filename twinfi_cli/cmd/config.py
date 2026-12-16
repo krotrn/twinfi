@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import getpass
 import json
 import sys
@@ -117,8 +118,11 @@ def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
         if key == "password":
             if value is None:
                 shown = f"{C.DIM}(not set or not readable — use sudo){C.RESET}"
+            elif reveal:
+                output.reveal_field(f"{key:<13} {value}")
+                continue
             else:
-                shown = str(value) if reveal else f"{C.DIM}(hidden — --show-password){C.RESET}"
+                shown = f"{C.DIM}(hidden — --show-password){C.RESET}"
         elif display(key, value):
             shown = f"{C.YELLOW}{display(key, value)}{C.RESET}"
         else:
@@ -178,7 +182,10 @@ def _show(as_json: bool, reveal: bool) -> None:
         hotspot.require_root("Showing the password")
     config = store.load()
     if as_json:
-        print(json.dumps(config_json(config, reveal), indent=2))
+        if reveal:
+            output.reveal_document(json.dumps(with_secrets(config_json(config), config), indent=2))
+        else:
+            print(json.dumps(config_json(config), indent=2))
         return
     output.head("twinfi — Configuration")
     output.blank()
@@ -189,15 +196,23 @@ def _show(as_json: bool, reveal: bool) -> None:
     output.blank()
 
 
-def config_json(config: Config, reveal: bool) -> ConfigJson:
-    """``config --json``: the active profile's settings; with ``reveal``, its password and what phones join."""
-    data: ConfigJson = {
+def config_json(config: Config) -> ConfigJson:
+    """``config --json``: the active profile's settings. Never a secret: see :func:`with_secrets`."""
+    return {
         "active_profile": model.active_name(config),
         "profiles": model.profile_names(config),
         "settings": model.settings_of(model.active_profile(config)),
     }
-    if reveal:
-        data["password"] = config["password"]
-        # What phones join right now, which differs from the profile until a restart.
-        data["join"] = hotspot.join_details(config)
-    return data
+
+
+def with_secrets(document: ConfigJson, config: Config) -> ConfigJson:
+    """``config --json --show-password``: ``document`` with the password and what phones join.
+
+    A new document, so the public one stays free of secrets; only
+    :func:`twinfi_cli.core.output.reveal_document` may print it.
+    """
+    revealed = copy.copy(document)
+    revealed["password"] = config["password"]
+    # What phones join right now, which differs from the profile until a restart.
+    revealed["join"] = hotspot.join_details(config)
+    return revealed

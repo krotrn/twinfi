@@ -227,6 +227,22 @@ travel through files: hostapd.conf (0600), NetworkManager keyfiles in
 (`--password-stdin`), never command-line arguments that other users can read
 in `ps`.
 
+### Secrets leave through one function
+
+Everything twinfi shows that holds a secret (the password after `start` on
+a terminal, `qr`, `config --show-password`, with or without `--json`) is
+written by `core.output._disclose`, through `reveal_secret`,
+`reveal_field` and `reveal_document`. Those never log, unlike `info` and
+`ok`, which mirror to the structured log. The plain `config --json`
+document is built by `config_json`, which doesn't read the password;
+`with_secrets` copies it and adds the password and join details. So:
+
+- a secret printed anywhere else is a bug, and code scanning reports it as
+  a new alert. Its one alert on `_disclose` is the intended output;
+- `tests/unit/test_secrets.py` lists the modules that may read a password
+  and checks that only `core/output.py` calls `_disclose`. Adding a reader
+  means adding it to that list, on purpose.
+
 ### The CLI's JSON output is an interface
 
 `status`, `detect`, `config`, `clients` and `start` accept `--json`. The GUI is

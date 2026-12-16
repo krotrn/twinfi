@@ -109,6 +109,8 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
   pointing down the layers: `cmd` → `services` → `net`/`hw`/`config` → `core`.
 - Start processes only through `core.shell.run` with an argv list. Never
   `shell=True`, and never put secrets in argv.
+- Show a secret only through `output.reveal_secret`, `reveal_field` or
+  `reveal_document`, never `print` or `output.info` (which is logged).
 - Library code raises `TwinfiError` subclasses with `hints`. It doesn't print
   advice or call `sys.exit`.
 - Any change to system state must be undoable: register a rollback step in the

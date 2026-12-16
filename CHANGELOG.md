@@ -70,6 +70,12 @@ All notable changes to this project are documented here. The format follows
   functions into small steps; ruff now rejects functions over complexity
   10. No behaviour changes: help text and completion scripts are
   identical.
+- Secrets leave through one door. Every password, QR code and
+  `--show-password` document twinfi shows goes through one function in
+  `core/output.py`, which never logs, and `config --json` without
+  `--show-password` is built without reading the password at all. A test
+  lists the modules allowed to read a password, so a new one is a
+  deliberate change.
 - jeepney and qrcode, which ship no type information, are checked against
   small stubs in `typings/`, and most modules may not use `Any` even where a
   library returns it (mypy's `disallow_any_expr`).

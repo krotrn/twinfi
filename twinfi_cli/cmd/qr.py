@@ -25,7 +25,7 @@ def cmd_qr(args: Args) -> int:
         output.warn("Install python-qrcode (Arch) or python3-qrcode (Debian/Ubuntu) to show a QR code.")
         output.reveal_secret("QR payload", payload)
     else:
-        print(code, end="")
+        output.reveal_document(code.rstrip("\n"))  # the code encodes the password
         output.info("Point a phone camera at the code to join.")
     output.info(f"Network: {join['ssid']}{' (hidden)' if join['hidden'] else ''}")
     output.reveal_secret("Password", join["password"])
