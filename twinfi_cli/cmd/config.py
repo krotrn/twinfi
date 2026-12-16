@@ -14,7 +14,7 @@ from ..core import lock, output
 from ..core.errors import UsageError
 from ..core.output import C
 from ..schema import Config, ConfigJson
-from ..services import hotspot
+from ..services import guard, hotspot
 from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
@@ -117,6 +117,10 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
         output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
     for message in applied:
         output.info(message)
+    if config.get("idle_stop") and "idle_stop" in settings and not guard.available():
+        # Only systemd gets a watcher with `twinfi start` and the app (services/guard.py).
+        output.warn("On this system only the service (sudo twinfi enable) and sudo twinfi run watch the hotspot.")
+        output.hint("A hotspot started with twinfi start or the app won't stop by itself.")
 
 
 def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:

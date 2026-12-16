@@ -15,7 +15,7 @@ from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
 from twinfi_cli.cmd.args import Args
-from twinfi_cli.core import shell
+from twinfi_cli.core import output, shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import iface, supervisor
 from twinfi_cli.services import watch
@@ -52,6 +52,31 @@ class WatcherLifecycleTests(unittest.TestCase):
             self.assertEqual(hotspot_cmd.cmd_start(args), 0)
         self.guard.stop.assert_called_once()  # a leftover watcher would race the start
         self.guard.launch.assert_called_once()
+
+    def test_start_warns_when_idle_stop_has_no_watcher(self) -> None:
+        self.hotspot.current.return_value = None
+        self.guard.launch.return_value = False
+        self.guard.service_watches.return_value = False
+        args = Args(method="auto", allow_disconnect=False, wait_sta=0.0, interface=None, json=True)
+        for minutes, warned in ((15, True), (None, False)):
+            with (
+                self.subTest(minutes=minutes),
+                mock.patch.object(hotspot_cmd, "_apply_overrides"),
+                mock.patch.object(hotspot_cmd, "json"),
+                mock.patch.object(watch, "idle_minutes", return_value=minutes),
+                mock.patch.object(output, "warn") as warn,
+            ):
+                self.assertEqual(hotspot_cmd.cmd_start(args), 0)
+                self.assertEqual(warn.called, warned)
+        self.guard.service_watches.return_value = True  # twinfi.service watches it
+        with (
+            mock.patch.object(hotspot_cmd, "_apply_overrides"),
+            mock.patch.object(hotspot_cmd, "json"),
+            mock.patch.object(watch, "idle_minutes", return_value=15),
+            mock.patch.object(output, "warn") as warn,
+        ):
+            hotspot_cmd.cmd_start(args)
+        warn.assert_not_called()
 
     def test_stop_stops_the_watcher_first(self) -> None:
         order: List[str] = []

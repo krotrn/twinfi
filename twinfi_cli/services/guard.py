@@ -37,6 +37,11 @@ def run_argv(binary: str, opts: StartOptions) -> List[str]:
     return argv
 
 
+def service_watches() -> bool:
+    """Is twinfi.service running, and so watching the hotspot?"""
+    return available() and shell.run(["systemctl", "is-active", "--quiet", SERVICE_UNIT]).ok
+
+
 def launch(binary: str, opts: StartOptions) -> bool:
     """Start the watcher for the hotspot that is up now; False if none was started."""
     if not available() or shell.run(["systemctl", "is-active", "--quiet", SERVICE_UNIT]).ok:
