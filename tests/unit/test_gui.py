@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import re
 import subprocess
@@ -35,11 +36,6 @@ class HelperTests(unittest.TestCase):
         self.assertIn("WPA3 for devices", helpers.security_note("auto", "hostapd"))
         self.assertIn("NetworkManager method: WPA2 only", helpers.security_note("auto", "nmcli"))
         self.assertIn("won't join", helpers.security_note("wpa2", "p2p"))
-
-    def test_wifi_share_string_escapes(self) -> None:
-        self.assertEqual(helpers.wifi_share_string("My;Net", 'pa:ss,"w'), r"WIFI:T:WPA;S:My\;Net;P:pa\:ss\,\"w;;")
-        self.assertEqual(helpers.wifi_share_string("", "x"), "")
-        self.assertEqual(helpers.wifi_share_string("N", "p", hidden=True), "WIFI:T:WPA;S:N;P:p;H:true;;")
 
     def test_rates_and_client_text(self) -> None:
         self.assertEqual(helpers.format_rate(8000), "8 Mbit/s")
@@ -219,14 +215,13 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helpers.band_change(None, "a"), {"band": "a"})
 
     def test_automatic_band(self) -> None:
-        self.assertEqual([b[0] for b in helpers.BANDS], ["auto", "bg", "a"])
+        self.assertEqual(helpers.BANDS.values, ["auto", "bg", "a"])
         self.assertEqual([helpers.band_label(b) for b in ("auto", "bg", "a")], ["Automatic", "2.4 GHz", "5 GHz"])
         # A fixed channel would decide the band, so choosing "automatic" drops it.
         self.assertEqual(
             helpers.band_change(documents.status_config(channel="6"), "auto"), {"band": "auto", "channel": "auto"}
         )
-        options = [value for value, _ in helpers.channel_options("auto")]
-        self.assertLessEqual({"auto", "6", "149"}, set(options))
+        self.assertLessEqual({"auto", "6", "149"}, set(helpers.channel_options("auto").values))
         config = documents.status_config(band="auto")
         menu = self.menu(helpers.tray_state(documents.status(config=config))[3])
         self.assertTrue(menu["band:auto"].checked)
@@ -265,13 +260,32 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helpers.deletable_profiles(documents.status_config()), [])
 
     def test_method_and_channel_choices(self) -> None:
-        self.assertEqual([m[0] for m in helpers.METHODS], ["auto", "hostapd", "nmcli", "p2p", "nmcli-single"])
+        self.assertEqual(helpers.METHODS.values, ["auto", "hostapd", "nmcli", "p2p", "nmcli-single"])
         five = helpers.channel_options("a")
-        self.assertEqual(five[0], ("auto", "Automatic (least crowded)"))
-        self.assertIn(("149", "Channel 149"), five)
+        self.assertEqual(five.at(0), helpers.Choice("auto", "Automatic (least crowded)"))
+        self.assertIn(helpers.Choice("149", "Channel 149"), five.items)
         self.assertEqual(len(helpers.channel_options("bg")), 14)
-        self.assertEqual(helpers.index_of(five, "149"), 5)
-        self.assertEqual(helpers.index_of(five, "6"), 0)  # not on this band: automatic
+        self.assertEqual(five.index("149"), 5)
+        self.assertEqual(five.index("6"), 0)  # not on this band: automatic
+        self.assertEqual(five.at(99).value, "auto")  # nothing selected: the first
+        self.assertEqual(five.at(2**32 - 1).value, "auto")  # GTK's "no selection"
+
+    def test_choices_word_every_cli_value(self) -> None:
+        for choices, values in (
+            (helpers.BANDS, validate.BANDS),
+            (helpers.METHODS, validate.METHODS),
+            (helpers.WIDTHS, validate.WIDTHS),
+            (helpers.SECURITY, validate.SECURITY),
+        ):
+            self.assertEqual(choices.values, list(values))
+        with self.assertRaisesRegex(ValueError, "No label for wpa3"):
+            helpers.Choices.of(("auto", "wpa3"), {"auto": ("Automatic", "")})
+        with self.assertRaises(ValueError):
+            helpers.Choices([])
+        self.assertEqual(
+            helpers.security_note("auto", "p2p"), "With the Wi-Fi Direct method: WPA2 only. WPA3 needs hostapd"
+        )
+        self.assertEqual(helpers.security_note("wpa2", "p2p"), helpers.SECURITY.at(1).about)
 
     def test_uplink(self) -> None:
         data = documents.status(
@@ -316,39 +330,48 @@ class BackendTests(unittest.TestCase):
 
     def test_password_goes_over_stdin(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
-            self.b.save_config("Cafe", "secret123", "a", "")
+            self.b.set_config({"ssid": "Cafe"}, "secret123")
         argv = run.call_args[0][0]
         self.assertNotIn("secret123", " ".join(argv))
-        self.assertIn("--password-stdin", argv)
-        self.assertIn("band=a", argv)
-        self.assertIn("interface=auto", argv)
-        self.assertIn("hidden=no", argv)
-        self.assertIn("method=auto", argv)
-        self.assertIn("channel=auto", argv)
+        self.assertEqual(argv[2:], ["config", "--set", "ssid=Cafe", "--password-stdin"])
         self.assertEqual(run.call_args.kwargs["input"], "secret123\n")
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
-            self.b.save_config("Cafe", "", "a", "wlan1", hidden=True, method="p2p", channel="157", width="20")
+            self.b.set_config({"ssid": "Cafe"})
         self.assertIsNone(run.call_args.kwargs["input"])
-        self.assertIn("hidden=yes", run.call_args[0][0])
-        self.assertIn("method=p2p", run.call_args[0][0])
-        self.assertIn("channel=157", run.call_args[0][0])
-        self.assertIn("width=20", run.call_args[0][0])
+        self.assertNotIn("--password-stdin", run.call_args[0][0])
 
-    def test_speed_choices_match_the_cli(self) -> None:
-        self.assertEqual([value for value, _, _ in helpers.WIDTHS], list(validate.WIDTHS))
-        self.assertEqual([value for value, _, _ in helpers.SECURITY], list(validate.SECURITY))
-
-    def test_security_and_allowlist_are_saved(self) -> None:
-        with mock.patch.object(subprocess, "run", return_value=completed()) as run:
-            self.b.save_config(
-                "Cafe", "", "a", "", security="wpa2", allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"]
-            )
-        argv = run.call_args[0][0]
-        self.assertIn("security=wpa2", argv)
-        self.assertIn("allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66", argv)
-        with mock.patch.object(subprocess, "run", return_value=completed()) as run:
-            self.b.save_config("Cafe", "", "a", "", allowed_macs=[])
-        self.assertIn("allowed_macs=", run.call_args[0][0])  # anyone with the password
+    def test_network_form_as_settings(self) -> None:
+        form = helpers.NetworkForm(
+            ssid="Cafe",
+            band="a",
+            channel="157",
+            width="20",
+            security="wpa2",
+            method="p2p",
+            interface="",
+            hidden=True,
+            allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
+        )
+        changes = form.changes()
+        self.assertEqual(
+            changes,
+            {
+                "ssid": "Cafe",
+                "band": "a",
+                "interface": "auto",
+                "hidden": "yes",
+                "method": "p2p",
+                "channel": "157",
+                "width": "20",
+                "security": "wpa2",
+                "allowed_macs": "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66",
+            },
+        )
+        for key, value in changes.items():  # the CLI accepts each of them
+            validate.profile_value(key, value)
+        open_to_all = dataclasses.replace(form, interface="wlan1", hidden=False, allowed_macs=[]).changes()
+        self.assertEqual((open_to_all["interface"], open_to_all["hidden"]), ("wlan1", "no"))
+        self.assertEqual(open_to_all["allowed_macs"], "")  # anyone with the password
         self.assertIsNone(validate.profile_value("allowed_macs", ""))
 
     def test_start_waits_longer_than_other_actions(self) -> None:

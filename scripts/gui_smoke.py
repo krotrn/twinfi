@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -380,39 +380,20 @@ def menu_entry(value: object) -> MenuEntry:
     return MenuEntry(item_id, {str(k): v for k, v in props.items()}, [menu_entry(c) for c in children])
 
 
-def check_tray(app: Adw.Application) -> None:
-    """The tray icon registers, its menu drives the window, and closing hides to it."""
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    registered = fake_tray_watcher(bus)
-    backend = FakeBackend(*SCENARIOS["on"])
-    win = TwinfiWindow(app, backend)
-    win.present()
+class TrayClient:
+    """Calls the tray icon over D-Bus as a panel would."""
 
-    class AppStub:
-        quit_called = False
+    def __init__(self, bus: Gio.DBusConnection, name: str):
+        self.bus, self.name = bus, name
 
-        def on_tray_change(self, available: bool) -> None:
-            pass
-
-        def quit(self) -> None:
-            AppStub.quit_called = True
-
-    tray = AppTray(AppStub(), win)
-    for _ in range(200):  # registered, and the first status is in (slow runners need a while)
-        pump(0.05)
-        if tray.available and win.data:
-            break
-    assert tray.available and registered == [tray.icon.name], registered
-    assert win.data, "no status after 10 s"
-
-    def call(path: str, iface: str, method: str, args: GLib.Variant) -> Tuple[object, ...]:
-        """Call the tray like a panel would; async, as the tray answers on this main loop."""
+    def call(self, path: str, iface: str, method: str, args: GLib.Variant) -> Tuple[object, ...]:
+        """Async, as the tray answers on this main loop."""
         reply: List[GLib.Variant] = []
 
         def finish(conn: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
             reply.append(conn.call_finish(result))
 
-        bus.call(tray.icon.name, path, iface, method, args, None, Gio.DBusCallFlags.NONE, 2000, None, finish)
+        self.bus.call(self.name, path, iface, method, args, None, Gio.DBusCallFlags.NONE, 2000, None, finish)
         for _ in range(100):
             pump(0.02)
             if reply:
@@ -421,55 +402,93 @@ def check_tray(app: Adw.Application) -> None:
                 return values
         raise RuntimeError(f"no reply to {method}")
 
-    def click(item_id: int) -> None:
-        call(
-            "/MenuBar",
-            "com.canonical.dbusmenu",
-            "Event",
-            GLib.Variant("(isvu)", (item_id, "clicked", GLib.Variant("s", ""), 0)),
-        )
+    def click(self, item_id: int) -> None:
+        event = GLib.Variant("(isvu)", (item_id, "clicked", GLib.Variant("s", ""), 0))
+        self.call("/MenuBar", "com.canonical.dbusmenu", "Event", event)
         pump(0.5)
 
-    layout = call("/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))[1]
-    children = menu_entry(layout).children
+    def menu(self) -> List[MenuEntry]:
+        layout = self.call("/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
+        return menu_entry(layout[1]).children
 
-    def item_prop(name: str) -> object:
+    def prop(self, name: str) -> object:
         args = GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", name))
-        return call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", args)[0]
+        return self.call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", args)[0]
 
-    # The app's own icon: by name when it's installed in the system theme, and
-    # always as pixmaps. No IconThemePath: Quickshell reads it as a flat folder.
+    def statuses(self) -> List[str]:
+        """The NewStatus signals from now on."""
+        seen: List[str] = []
+
+        def new_status(
+            _conn: Gio.DBusConnection,
+            _sender: Optional[str],
+            _path: str,
+            _iface: str,
+            _signal: str,
+            params: GLib.Variant,
+        ) -> None:
+            seen.append(str(params.unpack()[0]))
+
+        self.bus.signal_subscribe(
+            self.name,
+            "org.kde.StatusNotifierItem",
+            "NewStatus",
+            "/StatusNotifierItem",
+            None,
+            Gio.DBusSignalFlags.NONE,
+            new_status,
+        )
+        return seen
+
+
+class AppStub:
+    quit_called = False
+
+    def on_tray_change(self, available: bool) -> None:
+        pass
+
+    def quit(self) -> None:
+        AppStub.quit_called = True
+
+
+def check_tray(app: Adw.Application) -> None:
+    """The tray icon registers, its menu drives the window, and closing hides to it."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    registered = fake_tray_watcher(bus)
+    backend = FakeBackend(*SCENARIOS["on"])
+    win = TwinfiWindow(app, backend)
+    win.present()
+    tray = AppTray(AppStub(), win)
+    for _ in range(200):  # registered, and the first status is in (slow runners need a while)
+        pump(0.05)
+        if tray.available and win.data:
+            break
+    assert tray.available and registered == [tray.icon.name], registered
+    assert win.data, "no status after 10 s"
+    client = TrayClient(bus, tray.icon.name)
+    labels = check_tray_menu(client)
+    check_tray_icon(client, tray, win)
+    check_tray_drives_the_window(client, labels, win, backend)
+    tray.close()
+    win.tray = None
+    win.close()
+    pump(0.2)
+
+
+def check_tray_icon(client: TrayClient, tray: AppTray, win: TwinfiWindow) -> None:
+    """The app's own icon: by name when it's installed in the system theme, and always as
+    pixmaps (no IconThemePath: Quickshell reads it as a flat folder); passive while off, if asked."""
     tray.set_hide_when_off(False)  # whatever this user's saved setting is
     named = tray_icons_installed()
 
     def shown(name: str) -> str:
         return name if named else ""
 
-    assert item_prop("IconName") == shown(f"{APP_ID}-symbolic"), item_prop("IconName")
-    assert item_prop("IconThemePath") == "", item_prop("IconThemePath")
-    assert item_prop("IconPixmap"), "no pixmaps"
-    assert item_prop("Status") == "Active"
-    statuses: List[str] = []
-
-    def new_status(
-        _conn: Gio.DBusConnection,
-        _sender: Optional[str],
-        _path: str,
-        _iface: str,
-        _signal: str,
-        params: GLib.Variant,
-    ) -> None:
-        statuses.append(str(params.unpack()[0]))
-
-    bus.signal_subscribe(
-        tray.icon.name,
-        "org.kde.StatusNotifierItem",
-        "NewStatus",
-        "/StatusNotifierItem",
-        None,
-        Gio.DBusSignalFlags.NONE,
-        new_status,
-    )
+    assert client.prop("IconName") == shown(f"{APP_ID}-symbolic"), client.prop("IconName")
+    assert client.prop("IconThemePath") == "", client.prop("IconThemePath")
+    assert client.prop("IconPixmap"), "no pixmaps"
+    assert client.prop("Status") == "Active"
+    statuses = client.statuses()
     saved = win.data
     assert saved is not None
     off = saved.copy()
@@ -477,15 +496,19 @@ def check_tray(app: Adw.Application) -> None:
     win.data = off
     tray.set_hide_when_off(True)
     pump(0.2)
-    assert item_prop("Status") == "Passive" and statuses == ["Passive"], statuses
-    assert item_prop("IconName") == shown(f"{APP_ID}-off-symbolic"), item_prop("IconName")
+    assert client.prop("Status") == "Passive" and statuses == ["Passive"], statuses
+    assert client.prop("IconName") == shown(f"{APP_ID}-off-symbolic"), client.prop("IconName")
     assert tray.icon.icon == f"{APP_ID}-off-symbolic", tray.icon.icon
     tray.set_hide_when_off(False)
     win.data = saved
     win.update_tray()
     pump(0.2)
-    assert item_prop("Status") == "Active" and statuses == ["Passive", "Active"], statuses
+    assert client.prop("Status") == "Active" and statuses == ["Passive", "Active"], statuses
 
+
+def check_tray_menu(client: TrayClient) -> Dict[str, int]:
+    """The menu's items and submenus; their ids by label."""
+    children = client.menu()
     labels = {str(e.props["label"]): e.id for e in children if "label" in e.props}
     assert "Stop Hotspot" in labels and "Quit" in labels, labels
     submenus = {str(e.props.get("label")): e.children for e in children if e.children}
@@ -493,24 +516,24 @@ def check_tray(app: Adw.Application) -> None:
     assert profiles == {"default": 1, "travel": 0}, profiles
     bands = {str(e.props["label"]): e.props.get("toggle-state") for e in submenus["Band"]}
     assert bands == {"Automatic": 0, "2.4 GHz": 0, "5 GHz": 1}, bands
-    click(labels["Settings…"])
-    assert win.stack.get_visible_child_name() == "settings"
-    click(labels["Stop Hotspot"])
-    assert backend.ran("stop"), backend.commands
+    return labels
 
+
+def check_tray_drives_the_window(
+    client: TrayClient, labels: Dict[str, int], win: TwinfiWindow, backend: FakeBackend
+) -> None:
+    client.click(labels["Settings…"])
+    assert win.stack.get_visible_child_name() == "settings"
+    client.click(labels["Stop Hotspot"])
+    assert backend.ran("stop"), backend.commands
     win.close()  # with a tray: hide, don't quit
     pump(0.2)
     assert not win.get_visible(), "closing with a tray should hide the window"
-    call("/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", GLib.Variant("(ii)", (0, 0)))
+    client.call("/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", GLib.Variant("(ii)", (0, 0)))
     pump(0.3)
     assert win.get_visible(), "clicking the tray icon should show the window"
-    click(labels["Quit"])
+    client.click(labels["Quit"])
     assert AppStub.quit_called
-
-    tray.close()
-    win.tray = None
-    win.close()
-    pump(0.2)
 
 
 def check_clipboard() -> None:
@@ -539,7 +562,7 @@ def check_settings(app: Adw.Application) -> None:
     pump(0.8)
     win.show_page("settings")
     page = win.settings_page
-    assert SECURITY[page.security.get_selected()][0] == "wpa2", page.security.get_selected()
+    assert SECURITY.at(page.security.get_selected()).value == "wpa2", page.security.get_selected()
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
@@ -592,57 +615,88 @@ def run(app: Adw.Application, out: Path) -> None:
     settings.set_property("gtk-enable-animations", False)
     for name, (status, detect) in SCENARIOS.items():
         print(f"scenario {name}", flush=True)
-        backend = FakeBackend(status, detect)
-        win = TwinfiWindow(app, backend)
-        win.present()
-        pump(0.8)
-        for page in ("hotspot", "clients", "settings"):
-            print(f"  page {page}", flush=True)
-            win.show_page(page)
-            screenshot(win, out / f"{name}-{page}.png")
-        blocked_macs = status["config"]["blocked_macs"] if status else None
-        if status and blocked_macs and not status["hotspot"]:
-            print("  unblock while off", flush=True)
-            assert set(win.clients_page.blocked_rows) == set(blocked_macs), win.clients_page.blocked_rows
-            assert win.clients_page.widget.get_visible_child_name() == "list"
-            win.show_page("clients")
-            win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
-            pump(0.5)
-            assert backend.ran("clients", "unblock"), backend.commands
-            assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"] or {}), "saved limits"
-            win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
-            pump(0.5)
-            assert backend.ran("clients", "unlimit", "12:34:56:78:9a:bc"), backend.commands
-        if status and status["hotspot"]:
-            win.show_page("hotspot")
-            print("  share dialog", flush=True)
-            win.share()
-            capture_dialog(win, out / f"{name}-share.png")
-            # A connected device's limit is in its row, not again under Speed limits.
-            connected = {c["mac"] for c in status["clients"]}
-            assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
-            assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
-            if win.clients_page.rows:
-                print("  client menu", flush=True)
-                win.show_page("clients")  # a popover can only open on a visible row
-                pump(0.3)
-                row = next(iter(win.clients_page.rows.values()))
-                row.popover.popup()
-                pump(0.3)
-                row.apply_btn.emit("clicked")
-                pump(0.5)
-                assert backend.ran("clients", "limit"), backend.commands
-        print("  toggle", flush=True)
-        win.hotspot_page.toggle.emit("clicked")
-        pump(0.5)
-        if status:
-            assert backend.ran("stop") or backend.ran("start"), backend.commands
-        else:
-            assert win.hotspot_page.toggle.get_label() == "Try Again"
-        win.close()
-        pump(0.2)
+        check_scenario(app, name, FakeBackend(status, detect), out)
+    steps: List[Tuple[str, Callable[[], None]]] = [
+        ("narrow window", lambda: check_narrow(app, out)),
+        ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
+        ("settings", lambda: check_settings(app)),
+        ("about window", lambda: check_about(app, out)),
+        ("system tray", lambda: check_tray(app)),
+        ("tray icons", check_tray_icons),
+        ("QR code without Pillow", check_qr_without_pillow),
+        ("clipboard", check_clipboard),
+        ("missing twinfi", lambda: check_missing(app, out)),
+    ]
+    for title, step in steps:
+        print(title, flush=True)
+        step()
 
-    print("narrow window", flush=True)
+
+def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: Path) -> None:
+    """Each page renders the scenario, and its buttons run the right commands."""
+    status = backend.status()
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    for page in ("hotspot", "clients", "settings"):
+        print(f"  page {page}", flush=True)
+        win.show_page(page)
+        screenshot(win, out / f"{name}-{page}.png")
+    if status and status["config"]["blocked_macs"] and not status["hotspot"]:
+        print("  unblock while off", flush=True)
+        check_saved_devices(win, backend, status)
+    if status and status["hotspot"]:
+        check_running(win, backend, status, out / f"{name}-share.png")
+    print("  toggle", flush=True)
+    win.hotspot_page.toggle.emit("clicked")
+    pump(0.5)
+    if status:
+        assert backend.ran("stop") or backend.ran("start"), backend.commands
+    else:
+        assert win.hotspot_page.toggle.get_label() == "Try Again"
+    win.close()
+    pump(0.2)
+
+
+def check_saved_devices(win: TwinfiWindow, backend: FakeBackend, status: Status) -> None:
+    """With the hotspot off, the Devices tab lists saved blocks and limits, and removes them."""
+    blocked_macs = status["config"]["blocked_macs"] or []
+    assert set(win.clients_page.blocked_rows) == set(blocked_macs), win.clients_page.blocked_rows
+    assert win.clients_page.widget.get_visible_child_name() == "list"
+    win.show_page("clients")
+    win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients", "unblock"), backend.commands
+    assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"] or {}), "saved limits"
+    win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients", "unlimit", "12:34:56:78:9a:bc"), backend.commands
+
+
+def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share_shot: Path) -> None:
+    """With the hotspot on: the share dialog, and a connected device's menu."""
+    win.show_page("hotspot")
+    print("  share dialog", flush=True)
+    win.share()
+    capture_dialog(win, share_shot)
+    # A connected device's limit is in its row, not again under Speed limits.
+    connected = {c["mac"] for c in status["clients"]}
+    assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
+    assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
+    if not win.clients_page.rows:
+        return
+    print("  client menu", flush=True)
+    win.show_page("clients")  # a popover can only open on a visible row
+    pump(0.3)
+    row = next(iter(win.clients_page.rows.values()))
+    row.popover.popup()
+    pump(0.3)
+    row.apply_btn.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients", "limit"), backend.commands
+
+
+def check_narrow(app: Adw.Application, out: Path) -> None:
     narrow = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
     narrow.set_default_size(360, 700)
     narrow.present()
@@ -650,7 +704,8 @@ def run(app: Adw.Application, out: Path) -> None:
     screenshot(narrow, out / "narrow.png")
     narrow.close()
 
-    print("why it runs this way", flush=True)  # below the fold of the Hotspot tab
+
+def check_why(app: Adw.Application, out: Path) -> None:
     why = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
     why.present()
     pump(1.0)
@@ -658,10 +713,8 @@ def run(app: Adw.Application, out: Path) -> None:
     screenshot(why.hotspot_page.why, out / "on-hotspot-why.png")
     why.close()
 
-    print("settings", flush=True)
-    check_settings(app)
 
-    print("about window", flush=True)
+def check_about(app: Adw.Application, out: Path) -> None:
     host = TwinfiWindow(app, FakeBackend(*SCENARIOS["off"]))
     host.present()
     pump(0.5)
@@ -669,15 +722,8 @@ def run(app: Adw.Application, out: Path) -> None:
     capture_dialog(host, out / "about.png")
     host.close()
 
-    print("system tray", flush=True)
-    check_tray(app)
-    print("tray icons", flush=True)
-    check_tray_icons()
-    print("QR code without Pillow", flush=True)
-    check_qr_without_pillow()
-    print("clipboard", flush=True)
-    check_clipboard()
 
+def check_missing(app: Adw.Application, out: Path) -> None:
     missing = MissingTwinfiWindow(app, "/usr/bin/twinfi")
     missing.present()
     screenshot(missing, out / "missing-twinfi.png")

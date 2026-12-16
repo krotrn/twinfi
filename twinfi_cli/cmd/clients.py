@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional
 
 from .. import state as state_store
 from ..config import validate
@@ -34,56 +34,86 @@ def print_clients(items: List[ClientJson], active: bool) -> None:
 def cmd_clients(args: Args) -> int:
     action = args.action or "list"
     if action == "list":
-        data = hotspot.status()
-        if args.json:
-            print(json.dumps(data["clients"], indent=2))
-        else:
-            print_clients(data["clients"], data["active"])
+        _list(args.json)
         return 0
-
+    change = _CHANGES.get(action)
+    if change is None:
+        raise UsageError(f"Unknown clients action: {action}")
     client = required(args.client, "the client (MAC, IP or hostname)")
     with lock.command_lock("clients"):
         running = hotspot.current()
-        # Only hostapd blocks devices, so with another method running only the saved list changes.
-        if (action in ("unblock", "limit", "unlimit") and running is None) or (
-            action == "unblock" and running is not None and running.method != "hostapd"
-        ):
+        if _only_saved(action, running):
             return _change_saved(action, client, args.kbps, running)
         st = hotspot.with_running_state("Managing clients")
         target = clients.resolve(clients.list_clients(st), client)
-
-        # Each change is saved in the state before the profile, so a failed profile save
-        # can't leave hostapd or tc holding something the state doesn't know about.
-        if action == "disconnect":
-            clients.disconnect(st, target.mac, block=args.block)
-            state_store.save(st)
-            if args.block:
-                hotspot.remember_block(target.mac, True, st.profile)
-            output.ok(f"{'Blocked' if args.block else 'Disconnected'} {target.mac}")
-        elif action == "unblock":
-            clients.unblock(st, target.mac)
-            state_store.save(st)
-            hotspot.remember_block(target.mac, False, st.profile)
-            output.ok(f"Unblocked {target.mac}")
-        elif action == "limit":
-            if args.kbps is None:
-                raise UsageError("A limit in Kbps is required.")
-            kbps = validate.kbps(str(args.kbps))
-            clients.set_limit(st, target.mac, kbps)
-            state_store.save(st)
-            hotspot.remember_limit(target.mac, kbps, st.profile)
-            output.ok(f"Limited {target.mac} to {args.kbps} Kbps")
-        elif action == "unlimit":
-            cleared = clients.clear_limit(st, target.mac)
-            state_store.save(st)
-            if hotspot.remember_limit(target.mac, None, st.profile) or cleared:
-                output.ok(f"Removed the limit for {target.mac}")
-            else:
-                output.info(f"{target.mac} had no limit.")
-        else:
-            raise UsageError(f"Unknown clients action: {action}")
-        state_store.save(st)
+        change(st, target.mac, args)
     return 0
+
+
+def _list(as_json: bool) -> None:
+    data = hotspot.status()
+    if as_json:
+        print(json.dumps(data["clients"], indent=2))
+    else:
+        print_clients(data["clients"], data["active"])
+
+
+def _only_saved(action: str, running: Optional[HotspotState]) -> bool:
+    """Is it a change to the saved settings alone? With the hotspot off, or (unblocking)
+    with a method that doesn't block devices, there is nothing live to change."""
+    if running is None:
+        return action in ("unblock", "limit", "unlimit")
+    return action == "unblock" and running.method != "hostapd"
+
+
+# Changes to a running hotspot. Each is saved in the state before the profile, so a
+# failed profile save can't leave hostapd or tc holding something the state doesn't know.
+
+
+def _disconnect(st: HotspotState, mac: str, args: Args) -> None:
+    clients.disconnect(st, mac, block=args.block)
+    state_store.save(st)
+    if args.block:
+        hotspot.remember_block(mac, True, st.profile)
+    output.ok(f"{'Blocked' if args.block else 'Disconnected'} {mac}")
+
+
+def _unblock(st: HotspotState, mac: str, args: Args) -> None:
+    clients.unblock(st, mac)
+    state_store.save(st)
+    hotspot.remember_block(mac, False, st.profile)
+    output.ok(f"Unblocked {mac}")
+
+
+def _limit(st: HotspotState, mac: str, args: Args) -> None:
+    kbps = _kbps(args.kbps)
+    clients.set_limit(st, mac, kbps)
+    state_store.save(st)
+    hotspot.remember_limit(mac, kbps, st.profile)
+    output.ok(f"Limited {mac} to {kbps} Kbps")
+
+
+def _unlimit(st: HotspotState, mac: str, args: Args) -> None:
+    cleared = clients.clear_limit(st, mac)
+    state_store.save(st)
+    if hotspot.remember_limit(mac, None, st.profile) or cleared:
+        output.ok(f"Removed the limit for {mac}")
+    else:
+        output.info(f"{mac} had no limit.")
+
+
+_CHANGES: Dict[str, Callable[[HotspotState, str, Args], None]] = {
+    "disconnect": _disconnect,
+    "unblock": _unblock,
+    "limit": _limit,
+    "unlimit": _unlimit,
+}
+
+
+def _kbps(value: Optional[int]) -> int:
+    if value is None:
+        raise UsageError("A limit in Kbps is required.")
+    return validate.kbps(str(value))
 
 
 def _change_saved(action: str, client: str, kbps: Optional[int], running: Optional[HotspotState]) -> int:
@@ -104,10 +134,9 @@ def _change_saved(action: str, client: str, kbps: Optional[int], running: Option
         else:
             output.info(f"{mac} wasn't blocked.")
     elif action == "limit":
-        if kbps is None:
-            raise UsageError("A limit in Kbps is required.")
-        hotspot.remember_limit(mac, validate.kbps(str(kbps)), profile)
-        output.ok(f"Limited {mac} to {kbps} Kbps from the next start")
+        limit = _kbps(kbps)
+        hotspot.remember_limit(mac, limit, profile)
+        output.ok(f"Limited {mac} to {limit} Kbps from the next start")
     elif hotspot.remember_limit(mac, None, profile):
         output.ok(f"Removed the limit for {mac}")
     else:

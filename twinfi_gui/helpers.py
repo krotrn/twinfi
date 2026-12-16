@@ -6,10 +6,13 @@ import json
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 
+from twinfi_cli.config import validate
 from twinfi_cli.schema import ClientJson, Detect, Status, StatusConfig
+from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
 # The tray shows the app's own icon: theme Wi-Fi icons look like the network applet's.
@@ -37,34 +40,91 @@ def tray_icons_installed(environ: Optional[Mapping[str, str]] = None) -> bool:
     return all(any((root / "hicolor/symbolic/apps" / f"{name}.svg").is_file() for root in roots) for name in TRAY_ICONS)
 
 
-BANDS = [("auto", "Automatic"), ("bg", "2.4 GHz"), ("a", "5 GHz")]
-# The ``method`` setting: (value, label, what it means).
-METHODS = [
-    ("auto", "Automatic", "Best for your card and network"),
-    ("hostapd", "hostapd", "Same channel; fastest; device control"),
-    ("nmcli", "NetworkManager", "Same channel; no blocking or allowlist"),
-    ("p2p", "Wi-Fi Direct", "Own channel; shares the radio's speed"),
-    ("nmcli-single", "Hotspot only", "Wi-Fi disconnects while it runs"),
-]
-# The ``width`` setting: (value, label, what it means).
-WIDTHS = [
-    ("auto", "Automatic", "Fast where it's known to work"),
-    ("wide", "Fastest", "Wide channel and Wi-Fi 6 if the card can"),
-    ("20", "Most compatible", "20 MHz channel; try this if devices drop"),
-]
-# The ``security`` setting: (value, label, what it means).
-SECURITY = [
-    ("auto", "WPA2 and WPA3", "WPA3 for devices that support it, in hostapd mode"),
-    ("wpa2", "WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
-]
+class Choice(NamedTuple):
+    value: str  # what the CLI takes
+    label: str
+    about: str = ""  # what it means, for a row's subtitle
+
+
+class Choices:
+    """A setting's options in a combo row: position <-> value, the first being the fallback."""
+
+    def __init__(self, items: Sequence[Choice]):
+        if not items:
+            raise ValueError("A setting needs at least one choice.")
+        self.items: Tuple[Choice, ...] = tuple(items)
+
+    @classmethod
+    def of(cls, values: Sequence[str], text: Mapping[str, Tuple[str, str]]) -> Choices:
+        """``values`` (the CLI's, in its order) worded by ``text``; one without wording is a bug."""
+        missing = [value for value in values if value not in text]
+        if missing:
+            raise ValueError(f"No label for {', '.join(missing)}")
+        return cls([Choice(value, *text[value]) for value in values])
+
+    def __iter__(self) -> Iterator[Choice]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    @property
+    def values(self) -> List[str]:
+        return [choice.value for choice in self.items]
+
+    @property
+    def labels(self) -> List[str]:
+        return [choice.label for choice in self.items]
+
+    def at(self, index: int) -> Choice:
+        """The choice at a row's selected position; the first if there is none there."""
+        return self.items[index] if 0 <= index < len(self.items) else self.items[0]
+
+    def index(self, value: Optional[str]) -> int:
+        """The position of ``value``; 0 (the first, usually "automatic") if it isn't a choice."""
+        return next((i for i, choice in enumerate(self.items) if choice.value == value), 0)
+
+    def get(self, value: Optional[str]) -> Optional[Choice]:
+        return next((choice for choice in self.items if choice.value == value), None)
+
+
+# The settings' values come from the CLI (twinfi_cli/config/validate.py); the app
+# only words them, so a value added there must be worded here (the import fails).
+BANDS = Choices.of(validate.BANDS, {"auto": ("Automatic", ""), **{b: (validate.band_name(b), "") for b in ("bg", "a")}})
+METHODS = Choices.of(
+    validate.METHODS,
+    {
+        "auto": ("Automatic", "Best for your card and network"),
+        "hostapd": ("hostapd", "Same channel; fastest; device control"),
+        "nmcli": ("NetworkManager", "Same channel; no blocking or allowlist"),
+        "p2p": ("Wi-Fi Direct", "Own channel; shares the radio's speed"),
+        "nmcli-single": ("Hotspot only", "Wi-Fi disconnects while it runs"),
+    },
+)
+WIDTHS = Choices.of(
+    validate.WIDTHS,
+    {
+        "auto": ("Automatic", "Fast where it's known to work"),
+        "wide": ("Fastest", "Wide channel and Wi-Fi 6 if the card can"),
+        "20": ("Most compatible", "20 MHz channel; try this if devices drop"),
+    },
+)
+SECURITY = Choices.of(
+    validate.SECURITY,
+    {
+        "auto": ("WPA2 and WPA3", "WPA3 for devices that support it, in hostapd mode"),
+        "wpa2": ("WPA2 only", "For devices that won't join a WPA2/WPA3 network"),
+    },
+)
 
 
 def security_note(security: str, method: str) -> str:
     """The Security row's subtitle: what the choice means with the chosen method."""
     if security == "auto" and method not in ("auto", "hostapd"):
-        label = next((name for key, name, _ in METHODS if key == method), method)
-        return f"With the {label} method: WPA2 only. WPA3 needs hostapd"
-    return next((note for key, _, note in SECURITY if key == security), "")
+        chosen = METHODS.get(method)
+        return f"With the {chosen.label if chosen else method} method: WPA2 only. WPA3 needs hostapd"
+    chosen = SECURITY.get(security)
+    return chosen.about if chosen else ""
 
 
 _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -76,14 +136,39 @@ CHANNELS = {
 CHANNELS["auto"] = CHANNELS["bg"] + CHANNELS["a"]
 
 
-def channel_options(band: str) -> List[Tuple[str, str]]:
-    """(value, label) choices for the channel setting on ``band``, "auto" first."""
-    return [("auto", "Automatic (least crowded)")] + [(c, f"Channel {c}") for c in CHANNELS.get(band, CHANNELS["bg"])]
+def channel_options(band: str) -> Choices:
+    """The channel setting's choices on ``band``, "auto" first."""
+    channels = CHANNELS.get(band, CHANNELS["bg"])
+    return Choices([Choice("auto", "Automatic (least crowded)")] + [Choice(c, f"Channel {c}") for c in channels])
 
 
-def index_of(options: Sequence[Tuple[object, ...]], value: object) -> int:
-    """Position of ``value`` among (value, ...) tuples, or 0 (the first, "automatic") if absent."""
-    return next((i for i, option in enumerate(options) if option[0] == value), 0)
+@dataclass(frozen=True)
+class NetworkForm:
+    """What the Settings tab's network group holds, as chosen values."""
+
+    ssid: str
+    band: str
+    channel: str
+    width: str
+    security: str
+    method: str
+    interface: str  # "": automatic
+    hidden: bool
+    allowed_macs: List[str]  # empty: anyone with the password
+
+    def changes(self) -> Dict[str, str]:
+        """The form as ``twinfi config --set KEY=VALUE`` settings."""
+        return {
+            "ssid": self.ssid,
+            "band": self.band,
+            "interface": self.interface or "auto",
+            "hidden": "yes" if self.hidden else "no",
+            "method": self.method,
+            "channel": self.channel,
+            "width": self.width,
+            "security": self.security,
+            "allowed_macs": ",".join(self.allowed_macs),
+        }
 
 
 def parse_macs(text: str) -> List[str]:
@@ -107,40 +192,22 @@ def deletable_profiles(config: StatusConfig, running: Optional[str] = None) -> L
     return [name for name in config.get("profiles") or [] if name not in keep]
 
 
-def escape_wifi_field(value: str) -> str:
-    for ch in ("\\", ";", ",", ":", '"'):
-        value = value.replace(ch, "\\" + ch)
-    return value
-
-
-def wifi_share_string(ssid: str, password: str, hidden: bool = False) -> str:
-    """The ``WIFI:`` payload phone cameras understand; ``H:true`` for hidden networks."""
-    if not ssid or not password:
-        return ""
-    tail = "H:true;" if hidden else ""
-    return f"WIFI:T:WPA;S:{escape_wifi_field(ssid)};P:{escape_wifi_field(password)};{tail};"
-
-
 def qr_pixels(payload: str, scale: int = 10, border: int = 2) -> Optional[Tuple[int, bytes]]:
     """(side, RGB bytes) of a square QR code image, or None if the qrcode module is missing.
 
     Drawn straight from qrcode's module matrix, so no imaging library is needed.
     """
-    try:
-        import qrcode
-    except ImportError:
+    matrix = qr_matrix(payload, border)
+    if matrix is None:
         return None
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=border)
-    qr.add_data(payload)
-    qr.make(fit=True)
-    matrix = qr.get_matrix()  # border included
     dark, light = b"\x00\x00\x00" * scale, b"\xff\xff\xff" * scale
     rgb = b"".join(b"".join(dark if module else light for module in row) * scale for row in matrix)
     return len(matrix) * scale, rgb
 
 
 def band_label(band: Optional[str]) -> str:
-    return dict(BANDS).get(band or "bg", "2.4 GHz")
+    chosen = BANDS.get(band or "bg")
+    return chosen.label if chosen else "2.4 GHz"
 
 
 def format_rate(kbps: Optional[int]) -> str:
@@ -253,7 +320,7 @@ def tray_state(data: Optional[Status], busy: bool = False) -> Tuple[str, str, st
     current_band = (config.get("band") if config else None) or "bg"
     bands = tuple(
         MenuItem(f"band:{band}", label, idle and not hotspot, True, "radio", current_band == band)
-        for band, label in BANDS
+        for band, label, _ in BANDS
     )
     items = [
         MenuItem("status", title, enabled=False),

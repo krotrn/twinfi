@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Optional, TextIO
 
 from tests.support import as_root, isolate_paths
-from twinfi_cli import state
+from twinfi_cli import share, state
 from twinfi_cli.cmd import qr
 from twinfi_cli.cmd.args import Args
 from twinfi_cli.config import model, store
@@ -16,8 +16,11 @@ from twinfi_cli.core.errors import TwinfiError
 
 class ShareStringTests(unittest.TestCase):
     def test_escapes_and_hidden(self) -> None:
-        self.assertEqual(qr.wifi_share_string("My;Net", 'pa:ss,"w'), r"WIFI:T:WPA;S:My\;Net;P:pa\:ss\,\"w;;")
-        self.assertEqual(qr.wifi_share_string("N", "p", hidden=True), "WIFI:T:WPA;S:N;P:p;H:true;;")
+        self.assertEqual(share.wifi_share_string("My;Net", 'pa:ss,"w'), r"WIFI:T:WPA;S:My\;Net;P:pa\:ss\,\"w;;")
+        self.assertEqual(share.wifi_share_string("N", "p", hidden=True), "WIFI:T:WPA;S:N;P:p;H:true;;")
+        self.assertEqual(share.wifi_share_string("a\\b", "p"), r"WIFI:T:WPA;S:a\\b;P:p;;")
+        self.assertEqual(share.wifi_share_string("", "x"), "")
+        self.assertEqual(share.wifi_share_string("N", ""), "")
 
 
 def fake_qrcode() -> types.ModuleType:
@@ -67,7 +70,8 @@ class QrCommandTests(unittest.TestCase):
     def test_without_qrcode_module_prints_the_payload(self) -> None:
         self.save(password="secret123")
         with mock.patch.dict(sys.modules, {"qrcode": None}):
-            self.assertIsNone(qr.render_qr("x"))
+            self.assertIsNone(share.qr_text("x"))
+            self.assertIsNone(share.qr_matrix("x"))
             self.assertEqual(qr.cmd_qr(Args()), 0)
         self.assertIn("QR payload: WIFI:T:WPA;", self.written())
 

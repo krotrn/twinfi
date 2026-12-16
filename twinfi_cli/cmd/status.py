@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Optional, Sequence
 
+from ..config import validate
 from ..core import output
 from ..core.errors import UsageError
 from ..core.output import C
+from ..schema import InterfaceJson, Status
 from ..services import hotspot
 from .args import Args
 
@@ -35,39 +37,46 @@ def cmd_status(args: Args) -> int:
 
     output.head("twinfi — Status")
     output.blank()
-    hs = data["hotspot"]
-    if hs:
-        band = "5 GHz" if hs["band"] == "a" else "2.4 GHz"
-        output.ok(
-            f"Hotspot {C.BOLD}{hs['ssid']}{C.RESET} active on {hs['ap_interface']} "
-            f"({hs['method']}, channel {hs['channel']}, {band})"
-        )
-        if hs.get("subnet"):
-            output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
-        output.detail(f"Clients connected: {len(data['clients'])}")
-        if hs.get("notes"):
-            output.blank()
-            output.info("Why it runs this way:")
-            for note in hs["notes"]:
-                output.detail(note)
-    else:
-        output.info("Hotspot is not running.")
-        if data["stale"]:
-            output.warn("A previous hotspot stopped unexpectedly; the next start cleans it up.")
-
+    _show_hotspot(data)
     output.blank()
-    output.info("WiFi interfaces:")
-    for iface in data["interfaces"]:
-        if iface["connected_ssid"]:
-            link = f"→ {C.GREEN}{iface['connected_ssid']}{C.RESET}"
-        else:
-            link = f"{C.DIM}{iface['type']}{C.RESET}"
-        output.detail(f"{C.BOLD}{iface['name']}{C.RESET}  {link}")
+    _show_interfaces(data["interfaces"])
     output.blank()
     cfg = data["config"]
     output.info(f"Profile: {cfg['active_profile']}  (SSID {cfg['ssid']})")
     output.blank()
     return 0
+
+
+def _show_hotspot(data: Status) -> None:
+    hs = data["hotspot"]
+    if not hs:
+        output.info("Hotspot is not running.")
+        if data["stale"]:
+            output.warn("A previous hotspot stopped unexpectedly; the next start cleans it up.")
+        return
+    band = validate.band_name(hs["band"])
+    output.ok(
+        f"Hotspot {C.BOLD}{hs['ssid']}{C.RESET} active on {hs['ap_interface']} "
+        f"({hs['method']}, channel {hs['channel']}, {band})"
+    )
+    if hs.get("subnet"):
+        output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
+    output.detail(f"Clients connected: {len(data['clients'])}")
+    if hs.get("notes"):
+        output.blank()
+        output.info("Why it runs this way:")
+        for note in hs["notes"]:
+            output.detail(note)
+
+
+def _show_interfaces(ifaces: Sequence[InterfaceJson]) -> None:
+    output.info("WiFi interfaces:")
+    for iface in ifaces:
+        if iface["connected_ssid"]:
+            link = f"→ {C.GREEN}{iface['connected_ssid']}{C.RESET}"
+        else:
+            link = f"{C.DIM}{iface['type']}{C.RESET}"
+        output.detail(f"{C.BOLD}{iface['name']}{C.RESET}  {link}")
 
 
 def _forward_deprecated(args: Args) -> Optional[int]:

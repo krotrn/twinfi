@@ -19,8 +19,13 @@ class HotspotPage:
         self._updating = False
         self._profiles: List[str] = []
         self.widget = Adw.PreferencesPage()
+        self._build_hero()
+        self._build_details()
+        self._build_why()
+        self._build_options()
 
-        # ── hero ──────────────────────────────────────────────────────────────
+    def _build_hero(self) -> None:
+        """The on/off icon, state and Start/Stop button."""
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=12)
         self.icon = Gtk.Image(pixel_size=96)
         self.icon.add_css_class("dim-label")
@@ -39,7 +44,8 @@ class HotspotPage:
         hero_group.add(hero)
         self.widget.add(hero_group)
 
-        # ── details (while running) ───────────────────────────────────────────
+    def _build_details(self) -> None:
+        """Connection details, shown while the hotspot runs."""
         self.details = Adw.PreferencesGroup(title="Connection")
         self.ssid_row = Adw.ActionRow(title="Network name")
         copy_btn = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Copy name")
@@ -61,7 +67,8 @@ class HotspotPage:
             self.details.add(row)
         self.widget.add(self.details)
 
-        # ── why it runs this way (while running) ──────────────────────────────
+    def _build_why(self) -> None:
+        """Why it runs this way, shown while the hotspot runs."""
         self.why = Adw.PreferencesGroup(
             title="Why it runs this way",
             description="What twinfi chose, and any setting it couldn't follow. Also in /var/log/twinfi.log.",
@@ -71,7 +78,8 @@ class HotspotPage:
         self.widget.add(self.why)
         self._notes: List[str] = []
 
-        # ── options (while stopped) ───────────────────────────────────────────
+    def _build_options(self) -> None:
+        """Profile and start options, shown while the hotspot is off."""
         self.options = Adw.PreferencesGroup(title="Options")
         self.profile_row = Adw.ComboRow(title="Profile", subtitle="Network name and password to use")
         self.profile_model = Gtk.StringList()

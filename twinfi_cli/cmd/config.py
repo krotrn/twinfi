@@ -64,36 +64,50 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> C
     """Validate everything first, then save once, under the lock."""
     with lock.command_lock("config"):
         config = store.load()
-        switched = "active_profile" in settings
-        if switched:
-            name = settings.pop("active_profile")
-            if not name:
-                raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
-            model.use_profile(config, name)
-        for key, value in settings.items():
-            model.set_field(config, key, value)
-        store.save(config)
-        # Blocks and speed limits work at once; other settings (and a profile switch) at the next start.
-        applied: List[Optional[str]] = []
-        other = None if switched else hotspot.runs_other_profile(config)
-        if other is not None and LIVE_KEYS & set(settings):
-            applied.append(
-                f"The running hotspot uses profile '{other}', so this applies when "
-                f"'{model.active_name(config)}' starts."
-            )
-        elif not switched:
-            if "blocked_macs" in settings:
-                applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
-            if "client_limits" in settings:
-                applied.append(hotspot.apply_limits(config["client_limits"]))
+        switched = _save(config, settings)
+        applied = [] if switched else _apply_to_running(config, settings)
     if not quiet:
-        for key in settings:
-            shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
-            output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
-        for message in applied:
-            if message:
-                output.info(message)
+        _report(config, settings, applied)
     return config
+
+
+def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
+    """Set ``settings`` (an ``active_profile`` among them switches profile first); True if it switched."""
+    switched = "active_profile" in settings
+    if switched:
+        name = settings.pop("active_profile")
+        if not name:
+            raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
+        model.use_profile(config, name)
+    for key, value in settings.items():
+        model.set_field(config, key, value)
+    store.save(config)
+    return switched
+
+
+def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[str]:
+    """Blocks and speed limits work at once; other settings at the next start. What happened, in words."""
+    if not LIVE_KEYS & set(settings):
+        return []
+    other = hotspot.runs_other_profile(config)
+    if other is not None:
+        return [
+            f"The running hotspot uses profile '{other}', so this applies when '{model.active_name(config)}' starts."
+        ]
+    applied = []
+    if "blocked_macs" in settings:
+        applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
+    if "client_limits" in settings:
+        applied.append(hotspot.apply_limits(config["client_limits"]))
+    return [message for message in applied if message]
+
+
+def _report(config: Config, settings: Mapping[str, object], applied: List[str]) -> None:
+    for key in settings:
+        shown = "(hidden)" if key == "password" else display(key, config.get(key)) or unset_text(key)
+        output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
+    for message in applied:
+        output.info(message)
 
 
 def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
@@ -113,6 +127,16 @@ def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
 
 
 def cmd_config(args: Args) -> int:
+    settings, generated = _requested(args)
+    if settings:
+        _change(settings, generated)
+    else:
+        _show(args.json, args.show_password)
+    return 0
+
+
+def _requested(args: Args) -> Tuple[Dict[str, Optional[str]], Optional[str]]:
+    """The settings the command line asks to change, and a generated password, if one was asked for."""
     settings: Dict[str, Optional[str]] = {}
     for item in args.assignments or []:
         key, value = parse_assignment(item)
@@ -125,59 +149,55 @@ def cmd_config(args: Args) -> int:
     generated = store.generate_password() if args.generate_password else None
     if generated is not None:
         settings["password"] = generated
+    return settings, generated
 
-    if settings:
-        hotspot.require_root("Changing the configuration")
-        output.head("twinfi — Configuration")
-        before = store.load()
-        config = apply_settings(settings)
-        # blocked_macs and client_limits are applied at once (apply_settings says so); other
-        # changes at the next start. Settings saved with their current value change nothing.
-        needs_restart = model.active_name(before) != model.active_name(config) or any(
-            model.active_profile(before).get(key) != model.active_profile(config).get(key)
-            for key in model.PROFILE_KEYS
-            if key not in LIVE_KEYS
-        )
-        if generated is not None:
-            output.reveal_secret("New password", generated)
-        if needs_restart and hotspot.current():
-            output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
-        output.blank()
-        return 0
 
-    if args.show_password:
+def _change(settings: Dict[str, Optional[str]], generated: Optional[str]) -> None:
+    hotspot.require_root("Changing the configuration")
+    output.head("twinfi — Configuration")
+    before = store.load()
+    config = apply_settings(settings)
+    if generated is not None:
+        output.reveal_secret("New password", generated)
+    if _needs_restart(before, config) and hotspot.current():
+        output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
+    output.blank()
+
+
+def _needs_restart(before: Config, after: Config) -> bool:
+    """blocked_macs and client_limits apply at once (apply_settings says so); other changes at
+    the next start. Settings saved with their current value change nothing."""
+    if model.active_name(before) != model.active_name(after):
+        return True
+    old, new = model.active_profile(before), model.active_profile(after)
+    return any(old.get(key) != new.get(key) for key in model.PROFILE_KEYS if key not in LIVE_KEYS)
+
+
+def _show(as_json: bool, reveal: bool) -> None:
+    if reveal:
         hotspot.require_root("Showing the password")
     config = store.load()
-    if args.json:
-        profile = model.active_profile(config)
-        data: ConfigJson = {
-            "active_profile": model.active_name(config),
-            "profiles": model.profile_names(config),
-            "settings": {
-                "ssid": profile["ssid"],
-                "band": profile["band"],
-                "channel": profile["channel"],
-                "width": profile["width"],
-                "security": profile["security"],
-                "method": profile["method"],
-                "interface": profile["interface"],
-                "hidden": profile["hidden"],
-                "allowed_macs": profile["allowed_macs"],
-                "blocked_macs": profile["blocked_macs"],
-                "client_limits": profile["client_limits"],
-            },
-        }
-        if args.show_password:
-            data["password"] = config["password"]
-            # What phones join right now, which differs from the profile until a restart.
-            data["join"] = hotspot.join_details(config)
-        print(json.dumps(data, indent=2))
-        return 0
+    if as_json:
+        print(json.dumps(config_json(config, reveal), indent=2))
+        return
     output.head("twinfi — Configuration")
     output.blank()
     output.info(f"Profiles: {', '.join(model.profile_names(config))}")
-    show_profile(model.active_name(config), model.active_profile(config), args.show_password)
+    show_profile(model.active_name(config), model.active_profile(config), reveal)
     output.blank()
     output.info("Change with: sudo twinfi config --set ssid=MyHotspot   |   sudo twinfi config --password-stdin")
     output.blank()
-    return 0
+
+
+def config_json(config: Config, reveal: bool) -> ConfigJson:
+    """``config --json``: the active profile's settings; with ``reveal``, its password and what phones join."""
+    data: ConfigJson = {
+        "active_profile": model.active_name(config),
+        "profiles": model.profile_names(config),
+        "settings": model.settings_of(model.active_profile(config)),
+    }
+    if reveal:
+        data["password"] = config["password"]
+        # What phones join right now, which differs from the profile until a restart.
+        data["join"] = hotspot.join_details(config)
+    return data

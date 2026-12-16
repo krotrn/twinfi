@@ -28,6 +28,7 @@ WATCHERS = ("org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatc
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
 PROPERTIES = "org.freedesktop.DBus.Properties"
+INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 
 ITEM_XML = """<node>{}</node>""".format(
     "".join(
@@ -428,47 +429,74 @@ class TrayIcon:
         params: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
-        v = GLib.Variant
         if iface == PROPERTIES:
-            props = {
-                "Version": v("u", 3),
-                "TextDirection": v("s", "ltr"),
-                "Status": v("s", "normal"),
-                "IconThemePath": v("as", []),
-            }
-            _props_call(props, method, params, invocation)
-        elif method == "GetLayout":
-            parent = params.unpack()[0]
-            if not self._known(parent):
-                invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", f"No item {parent}")
-                return
-            invocation.return_value(v("(u(ia{sv}av))", (self.revision, self._layout(parent))))
-        elif method == "GetGroupProperties":
-            ids = [i for i in params.unpack()[0] if self._known(i)]
-            invocation.return_value(v("(a(ia{sv}))", ([(i, self._menu_item_props(i)) for i in ids],)))
-        elif method == "GetProperty":
-            item_id, name = params.unpack()
-            props = self._menu_item_props(item_id) if self._known(item_id) else {}
-            if name in props:
-                invocation.return_value(v("(v)", (props[name],)))
-            else:
-                invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", f"No property {name}")
-        elif method == "Event":
-            item_id, event = params.unpack()[:2]
-            if event == "clicked":
-                self._clicked(item_id)
-            invocation.return_value(None)
-        elif method == "EventGroup":
-            errors = []
-            for item_id, event, _data, _time in params.unpack()[0]:
-                if not self._known(item_id):
-                    errors.append(item_id)
-                elif event == "clicked":
-                    self._clicked(item_id)
-            invocation.return_value(v("(ai)", (errors,)))
-        elif method == "AboutToShow":
-            invocation.return_value(v("(b)", (False,)))
-        elif method == "AboutToShowGroup":
-            invocation.return_value(v("(aiai)", ([], [])))
-        else:
+            _props_call(_menu_properties(), method, params, invocation)
+            return
+        handler = _MENU_METHODS.get(method)
+        if handler is None:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+        else:
+            handler(self, params, invocation)
+
+    # ── com.canonical.dbusmenu methods ────────────────────────────────────────
+
+    def _get_layout(self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        parent = params.unpack()[0]
+        if not self._known(parent):
+            invocation.return_dbus_error(INVALID_ARGS, f"No item {parent}")
+            return
+        invocation.return_value(GLib.Variant("(u(ia{sv}av))", (self.revision, self._layout(parent))))
+
+    def _get_group_properties(self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        ids = [i for i in params.unpack()[0] if self._known(i)]
+        invocation.return_value(GLib.Variant("(a(ia{sv}))", ([(i, self._menu_item_props(i)) for i in ids],)))
+
+    def _get_property(self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        item_id, name = params.unpack()
+        props = self._menu_item_props(item_id) if self._known(item_id) else {}
+        if name in props:
+            invocation.return_value(GLib.Variant("(v)", (props[name],)))
+        else:
+            invocation.return_dbus_error(INVALID_ARGS, f"No property {name}")
+
+    def _event(self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        item_id, event = params.unpack()[:2]
+        if event == "clicked":
+            self._clicked(item_id)
+        invocation.return_value(None)
+
+    def _event_group(self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        errors = []
+        for item_id, event, _data, _time in params.unpack()[0]:
+            if not self._known(item_id):
+                errors.append(item_id)
+            elif event == "clicked":
+                self._clicked(item_id)
+        invocation.return_value(GLib.Variant("(ai)", (errors,)))
+
+    def _about_to_show(self, _params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        invocation.return_value(GLib.Variant("(b)", (False,)))
+
+    def _about_to_show_group(self, _params: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
+        invocation.return_value(GLib.Variant("(aiai)", ([], [])))
+
+
+def _menu_properties() -> Dict[str, GLib.Variant]:
+    return {
+        "Version": GLib.Variant("u", 3),
+        "TextDirection": GLib.Variant("s", "ltr"),
+        "Status": GLib.Variant("s", "normal"),
+        "IconThemePath": GLib.Variant("as", []),
+    }
+
+
+# (An annotation, not a type alias: those are evaluated at import.)
+_MENU_METHODS: Dict[str, Callable[[TrayIcon, GLib.Variant, Gio.DBusMethodInvocation], None]] = {
+    "GetLayout": TrayIcon._get_layout,
+    "GetGroupProperties": TrayIcon._get_group_properties,
+    "GetProperty": TrayIcon._get_property,
+    "Event": TrayIcon._event,
+    "EventGroup": TrayIcon._event_group,
+    "AboutToShow": TrayIcon._about_to_show,
+    "AboutToShowGroup": TrayIcon._about_to_show_group,
+}

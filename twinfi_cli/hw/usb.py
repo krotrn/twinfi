@@ -117,62 +117,51 @@ class UsbWifiDevice:
 
 
 def scan_usb_wifi() -> List[UsbWifiDevice]:
-    lsusb_names: Dict[Tuple[str, str], str] = {}
-    lsusb_out = shell.out(["lsusb"])
-    for line in lsusb_out.splitlines():
-        m = re.match(r"Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4}\s+(.*)", line, re.IGNORECASE)
-        if m:
-            key = (m.group(1).zfill(3), m.group(2).zfill(3))
-            lsusb_names[key] = m.group(3).strip()
-
     usb_root = Path("/sys/bus/usb/devices")
     if not usb_root.exists():
         return []
+    names = _lsusb_names()
+    found = (_device(dev_path, names) for dev_path in sorted(usb_root.iterdir()))
+    return [device for device in found if device is not None]
 
-    devices: List[UsbWifiDevice] = []
 
-    for dev_path in sorted(usb_root.iterdir()):
-        vid_file = dev_path / "idVendor"
-        pid_file = dev_path / "idProduct"
-        if not (vid_file.exists() and pid_file.exists()):
-            continue
-        try:
-            vid = vid_file.read_text().strip().lower()
-            pid = pid_file.read_text().strip().lower()
-        except OSError:
-            continue
+def _lsusb_names() -> Dict[Tuple[str, str], str]:
+    """(bus, device) -> the name lsusb gives it."""
+    names: Dict[Tuple[str, str], str] = {}
+    for line in shell.out(["lsusb"]).splitlines():
+        m = re.match(r"Bus (\d+) Device (\d+): ID [0-9a-f]{4}:[0-9a-f]{4}\s+(.*)", line, re.IGNORECASE)
+        if m:
+            names[(m.group(1).zfill(3), m.group(2).zfill(3))] = m.group(3).strip()
+    return names
 
-        matched_chipset = None
-        for cs in USB_CHIPSET_DB:
-            if (vid, pid) in cs.vid_pids:
-                matched_chipset = cs
-                break
 
-        name = ""
-        try:
-            busnum = (dev_path / "busnum").read_text().strip().zfill(3)
-            devnum = (dev_path / "devnum").read_text().strip().zfill(3)
-            name = lsusb_names.get((busnum, devnum), "")
-        except OSError:
-            pass  # device vanished or sysfs entry unreadable; keep the name empty
+def _chipset(vid: str, pid: str) -> Optional[UsbChipset]:
+    return next((cs for cs in USB_CHIPSET_DB if (vid, pid) in cs.vid_pids), None)
 
-        iface, driver = _find_usb_iface_by_path(dev_path)
-        driver_cd = (vid, pid) in DRIVER_CD_IDS
-        if not matched_chipset and not driver_cd and not _looks_like_wifi(dev_path, iface, name):
-            continue
-        devices.append(
-            UsbWifiDevice(
-                vid=vid,
-                pid=pid,
-                name=name,
-                interface=iface,
-                driver=driver,
-                chipset_db=matched_chipset,
-                driver_cd=driver_cd,
-            )
+
+def _device(dev_path: Path, names: Dict[Tuple[str, str], str]) -> Optional[UsbWifiDevice]:
+    """The Wi-Fi adapter at ``dev_path`` in sysfs; None if it is something else (or gone)."""
+    try:
+        vid = (dev_path / "idVendor").read_text().strip().lower()
+        pid = (dev_path / "idProduct").read_text().strip().lower()
+    except OSError:
+        return None  # not a device (a hub port, an interface), or it vanished
+    try:
+        bus_device = (
+            (dev_path / "busnum").read_text().strip().zfill(3),
+            (dev_path / "devnum").read_text().strip().zfill(3),
         )
-
-    return devices
+        name = names.get(bus_device, "")
+    except OSError:
+        name = ""  # device vanished or sysfs entry unreadable; keep the name empty
+    chipset = _chipset(vid, pid)
+    iface, driver = _find_usb_iface_by_path(dev_path)
+    driver_cd = (vid, pid) in DRIVER_CD_IDS
+    if not chipset and not driver_cd and not _looks_like_wifi(dev_path, iface, name):
+        return None
+    return UsbWifiDevice(
+        vid=vid, pid=pid, name=name, interface=iface, driver=driver, chipset_db=chipset, driver_cd=driver_cd
+    )
 
 
 # USB interface classes of devices that are never a Wi-Fi adapter: audio, HID

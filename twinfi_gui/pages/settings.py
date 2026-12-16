@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
+from typing import Callable, Dict, List, Optional, Sequence, TypeVar
 
 from gi.repository import Adw, Gtk
 
@@ -16,10 +16,11 @@ from ..helpers import (
     METHODS,
     SECURITY,
     WIDTHS,
+    Choices,
+    NetworkForm,
     capability_rows,
     channel_options,
     deletable_profiles,
-    index_of,
     load_gui_prefs,
     login_entry_path,
     parse_macs,
@@ -41,8 +42,13 @@ class SettingsPage:
         self._hw_rows: List[Adw.ActionRow] = []
         self._deletable: List[str] = []
         self.widget = Adw.PreferencesPage()
+        self._build_network()
+        self._build_profiles()
+        self._build_startup()
+        self._build_hardware()
 
-        # ── network ───────────────────────────────────────────────────────────
+    def _build_network(self) -> None:
+        """The active profile's network settings."""
         net = Adw.PreferencesGroup(
             title="Network",
             description="Saved to the active profile. Leave the password empty to keep it. "
@@ -54,23 +60,23 @@ class SettingsPage:
             "New Random Password", self._on_generate_password, subtitle="Replace the password with a random one"
         )
         self.band = Adw.ComboRow(title="Band")
-        self.band.set_model(Gtk.StringList.new([label for _, label in BANDS]))
+        self.band.set_model(Gtk.StringList.new(BANDS.labels))
         self.band.set_subtitle("If not tied to your Wi-Fi's channel")
         self.band.connect("notify::selected", lambda *_: self._fill_channels())
         self.channel = Adw.ComboRow(title="Channel", subtitle="Used when the hotspot has a channel of its own")
         self.channel_model = Gtk.StringList()
         self.channel.set_model(self.channel_model)
-        self._channels: List[Tuple[str, str]] = []
+        self._channels: Choices = channel_options("auto")
         self._fill_channels()
         self.speed = Adw.ComboRow(title="Speed")
-        self.speed.set_model(Gtk.StringList.new([label for _, label, _ in WIDTHS]))
+        self.speed.set_model(Gtk.StringList.new(WIDTHS.labels))
         self.speed.connect("notify::selected", lambda *_: self._describe_speed())
         self._describe_speed()
         self.security = Adw.ComboRow(title="Security")
-        self.security.set_model(Gtk.StringList.new([label for _, label, _ in SECURITY]))
+        self.security.set_model(Gtk.StringList.new(SECURITY.labels))
         self.security.connect("notify::selected", lambda *_: self._describe_security())
         self.method = Adw.ComboRow(title="Method")
-        self.method.set_model(Gtk.StringList.new([label for _, label, _ in METHODS]))
+        self.method.set_model(Gtk.StringList.new(METHODS.labels))
         self.method.connect("notify::selected", self._on_method_selected)
         self._describe_method()
         self._describe_security()
@@ -100,7 +106,8 @@ class SettingsPage:
             net.add(row)
         self.widget.add(net)
 
-        # ── profiles ──────────────────────────────────────────────────────────
+    def _build_profiles(self) -> None:
+        """Creating and deleting profiles."""
         profiles = Adw.PreferencesGroup(title="Profiles", description="Switch profiles on the Hotspot tab.")
         self.new_profile = EntryField("New profile name")
         create_row, _ = button_row("Create Profile", self._on_create_profile, subtitle="Copy the active profile")
@@ -119,7 +126,8 @@ class SettingsPage:
         profiles.add(self.delete_row)
         self.widget.add(profiles)
 
-        # ── startup ───────────────────────────────────────────────────────────
+    def _build_startup(self) -> None:
+        """Start at boot, at login, and the tray icon."""
         startup = Adw.PreferencesGroup(title="Startup")
         self.autostart_row, self.autostart = switch_row(
             "Start automatically", "Start at boot and recover after sleep and Wi-Fi changes"
@@ -141,7 +149,8 @@ class SettingsPage:
         startup.add(self.tray_hide_row)
         self.widget.add(startup)
 
-        # ── hardware ──────────────────────────────────────────────────────────
+    def _build_hardware(self) -> None:
+        """The Wi-Fi card's capabilities and USB adapters."""
         self.hardware = Adw.PreferencesGroup(title="Hardware")
         self.card_row = Adw.ActionRow(title="Wi-Fi card", subtitle="Detecting…")
         self.hardware.add(self.card_row)
@@ -166,34 +175,30 @@ class SettingsPage:
 
     # ── updates ───────────────────────────────────────────────────────────────
 
-    def _band(self) -> str:
-        index = self.band.get_selected()
-        return BANDS[index][0] if index < len(BANDS) else "auto"
+    @staticmethod
+    def _chosen(row: Adw.ComboRow, choices: Choices) -> str:
+        return choices.at(row.get_selected()).value
 
     def _fill_channels(self) -> None:
         """The channel list depends on the band; keep the choice when it still exists."""
-        keep = self._channels[self.channel.get_selected()][0] if self._channels else "auto"
-        self._channels = channel_options(self._band())
-        self.channel_model.splice(0, self.channel_model.get_n_items(), [label for _, label in self._channels])
-        self.channel.set_selected(index_of(self._channels, keep))
+        keep = self._chosen(self.channel, self._channels)
+        self._channels = channel_options(self._chosen(self.band, BANDS))
+        self.channel_model.splice(0, self.channel_model.get_n_items(), self._channels.labels)
+        self.channel.set_selected(self._channels.index(keep))
 
     def _describe_speed(self) -> None:
-        index = self.speed.get_selected()
-        self.speed.set_subtitle(WIDTHS[index][2] if index < len(WIDTHS) else "")
+        self.speed.set_subtitle(WIDTHS.at(self.speed.get_selected()).about)
 
     def _describe_security(self) -> None:
-        index = self.security.get_selected()
-        security = SECURITY[index][0] if index < len(SECURITY) else "auto"
-        selected = self.method.get_selected()
-        self.security.set_subtitle(security_note(security, METHODS[selected][0] if selected < len(METHODS) else "auto"))
+        security, method = self._chosen(self.security, SECURITY), self._chosen(self.method, METHODS)
+        self.security.set_subtitle(security_note(security, method))
 
     def _on_method_selected(self, *_: object) -> None:
         self._describe_method()
         self._describe_security()
 
     def _describe_method(self) -> None:
-        index = self.method.get_selected()
-        self.method.set_subtitle(METHODS[index][2] if index < len(METHODS) else "")
+        self.method.set_subtitle(METHODS.at(self.method.get_selected()).about)
 
     def _sync(self, key: str, current: T, value: T, setter: Callable[[T], object]) -> None:
         """Only overwrite a field the user hasn't changed since the last sync."""
@@ -202,6 +207,9 @@ class SettingsPage:
             setter(value)
             self._synced[key] = value
 
+    def _sync_choice(self, key: str, row: Adw.ComboRow, choices: Choices, value: Optional[str]) -> None:
+        self._sync(key, row.get_selected(), choices.index(value), row.set_selected)
+
     def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
         config = data.get("config") if data else None
         if not data or not config:
@@ -209,18 +217,13 @@ class SettingsPage:
         self._updating = True
         try:
             self._sync("ssid", self.ssid.get_text(), config.get("ssid") or "", self.ssid.set_text)
-            band_index = index_of(BANDS, config.get("band") or "bg")
-            self._sync("band", self.band.get_selected(), band_index, self.band.set_selected)
-            channel_index = index_of(self._channels, config.get("channel") or "auto")
-            self._sync("channel", self.channel.get_selected(), channel_index, self.channel.set_selected)
-            speed_index = index_of(WIDTHS, config.get("width") or "auto")
-            self._sync("width", self.speed.get_selected(), speed_index, self.speed.set_selected)
-            security_index = index_of(SECURITY, config.get("security") or "auto")
-            self._sync("security", self.security.get_selected(), security_index, self.security.set_selected)
+            self._sync_choice("band", self.band, BANDS, config.get("band") or "bg")
+            self._sync_choice("channel", self.channel, self._channels, config.get("channel"))
+            self._sync_choice("width", self.speed, WIDTHS, config.get("width"))
+            self._sync_choice("security", self.security, SECURITY, config.get("security"))
             allowed = ", ".join(config.get("allowed_macs") or [])
             self._sync("allowed", self.allowed.get_text(), allowed, self.allowed.set_text)
-            method_index = index_of(METHODS, config.get("method") or "auto")
-            self._sync("method", self.method.get_selected(), method_index, self.method.set_selected)
+            self._sync_choice("method", self.method, METHODS, config.get("method"))
 
             names = [i["name"] for i in data.get("interfaces") or [] if i.get("type") != "AP"]
             if names != self._ifaces:
@@ -277,25 +280,26 @@ class SettingsPage:
         if password and not 8 <= len(password) <= 63:
             self.window.toast("Passwords need 8–63 characters.")
             return
-        band = self._band()
-        channel = self._channels[self.channel.get_selected()][0] if self._channels else "auto"
-        method = METHODS[self.method.get_selected()][0] if self.method.get_selected() < len(METHODS) else "auto"
-        width = WIDTHS[self.speed.get_selected()][0] if self.speed.get_selected() < len(WIDTHS) else "auto"
-        index = self.iface.get_selected()
-        iface = self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else ""
-        hidden = self.hidden.get_active()
-        index = self.security.get_selected()
-        security = SECURITY[index][0] if index < len(SECURITY) else "auto"
         try:
             allowed = parse_macs(self.allowed.get_text())
         except ValueError as exc:
             self.window.toast(f"“{exc}” isn't a MAC address. Use the form aa:bb:cc:dd:ee:ff.")
             return
+        index = self.iface.get_selected()
+        form = NetworkForm(
+            ssid=ssid,
+            band=self._chosen(self.band, BANDS),
+            channel=self._chosen(self.channel, self._channels),
+            width=self._chosen(self.speed, WIDTHS),
+            security=self._chosen(self.security, SECURITY),
+            method=self._chosen(self.method, METHODS),
+            interface=self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else "",
+            hidden=self.hidden.get_active(),
+            allowed_macs=allowed,
+        )
 
         def work() -> Result:
-            result = self.window.backend.save_config(
-                ssid, password, band, iface, hidden, method, channel, width, security, allowed
-            )
+            result = self.window.backend.set_config(form.changes(), password)
             if result.ok:
                 self._synced.clear()
             return result
