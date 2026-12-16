@@ -94,7 +94,7 @@ def _texts(values: Dict[str, object], name: str) -> Optional[List[str]]:
 
 
 def from_namespace(namespace: argparse.Namespace) -> Args:
-    """``namespace`` from :func:`twinfi_cli.cli.build_parser` as :class:`Args`.
+    """``namespace`` from :func:`twinfi_cli.cmd.registry.build_parser` as :class:`Args`.
 
     TypeError if it holds an option :class:`Args` doesn't declare, or a value
     of another type: the parser and this class have to agree.

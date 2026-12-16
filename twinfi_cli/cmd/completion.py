@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Tuple
 from ..config import model, store
 from ..core.errors import UsageError
 from .args import Args
+from .registry import build_parser
 
 Spec = Dict[str, Tuple[str, List[str], List[str]]]  # command -> (help, options, subcommands)
 
@@ -151,7 +152,6 @@ def cmd_completion(args: Args) -> int:
         return 0
     if not args.shell:
         raise UsageError(f"Choose a shell: twinfi completion {'|'.join(GENERATORS)}")
-    from ..cli import build_parser
 
     print(GENERATORS[args.shell](spec(build_parser())))
     return 0

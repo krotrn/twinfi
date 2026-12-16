@@ -7,9 +7,9 @@ non-trivial change.
 
 ```mermaid
 flowchart TD
-    CLI["<b>twinfi_cli/cli.py</b><br/>COMMANDS registry, argparse, errors → exit codes"]
+    CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
-    CMD["<b>cmd/*</b> · present<br/>thin: print results"]
+    CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
     SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies, transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
@@ -23,7 +23,13 @@ flowchart TD
     CFG & NET & HW --> CORE
 ```
 
-Dependencies only point downwards. `core` imports nothing from twinfi.
+Dependencies only point downwards, and `tests/unit/test_architecture.py`
+checks it: `core`, `schema` and `share` import nothing above them; `config`,
+`hw` and `state` only those; `net` adds `config`, `hw` and `state`;
+`services` adds `net`; `cmd` adds `services`; `cli` is the entry point. The
+app may import only `schema`, `share` and `config.validate`, which do no
+I/O; everything else it gets by running twinfi. When that test fails, move
+the code to the layer it belongs in rather than widening the rules.
 Decisions live in `services`; a `cmd` handler only presents results. It may
 still call `config` (settings are edited through `config.model`, which
 validates) and `hw` read-only helpers for display directly.
@@ -390,7 +396,7 @@ CI runs the GUI on the newest releases (Arch, Fedora) to catch problems early.
 | New init system          | `ENABLE`/`DISABLE` in `cmd/service.py` + a file in `twinfi_cli/data/`        |
 | New USB chipset          | `USB_CHIPSET_DB` in `hw/usb.py`                                             |
 | Card detected wrongly    | add its `iw phy` output to `tests/fixtures/iw/` with a test                 |
-| New command              | a `Command` in `COMMANDS` in `cli.py` (name, help, its arguments, `"module:function"` handler in `cmd/`, tools it needs); logic in `services/` |
+| New command              | a `Command` in `COMMANDS` in `cmd/registry.py` (name, help, its arguments, `"module:function"` handler in `cmd/`, tools it needs); logic in `services/` |
 | GUI: new tab             | class in `twinfi_gui/pages/` with `widget` + `update(data, detect)`; register in `window.py` |
 | GUI: widget newer than libadwaita 1.1 | add a helper with a fallback to `twinfi_gui/compat.py` |
 | GUI: new action          | a `backend.py` method calling the CLI + `window.run_privileged(...)` |
