@@ -34,7 +34,7 @@ class HotspotState:
     subnet: Optional[str] = None
     gateway: Optional[str] = None
     supervisor: Optional[str] = None
-    firewall: FirewallRecord = field(default_factory=lambda: FirewallRecord())
+    firewall: FirewallRecord = field(default_factory=FirewallRecord)
     # p2p strategy: how wpa_supplicant was reached ("socket"/"dbus") and the
     # group's network (an id or a D-Bus object path), for stop
     p2p_backend: Optional[str] = None
@@ -51,7 +51,7 @@ class HotspotState:
     security: str = "wpa2"
     # What `twinfi start` was given beyond the profile (--method, --interface,
     # --allow-disconnect), so a start after resume can repeat it.
-    start_options: ResumeOptions = field(default_factory=lambda: ResumeOptions())
+    start_options: ResumeOptions = field(default_factory=ResumeOptions)
     # The profile it started from (None: started by an older version).
     profile: Optional[str] = None
 

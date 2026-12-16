@@ -47,6 +47,12 @@ class CommandRegistryTests(unittest.TestCase):
                 parser.parse_args([name] + (["list"] if name in ("clients", "profile") else [])).command, name
             )
 
+    def test_every_shell_offered_has_a_script(self) -> None:
+        from twinfi_cli.cmd.completion import GENERATORS
+        from twinfi_cli.config import validate
+
+        self.assertEqual(tuple(GENERATORS), validate.SHELLS)
+
     def test_a_wrong_entry_fails(self) -> None:
         with self.assertRaises(AttributeError):
             cli.load_handler(cli.Command("x", "", "status:nope"))
