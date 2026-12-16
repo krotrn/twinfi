@@ -42,6 +42,7 @@ class StartContext:
     width: str = "auto"  # the profile's width setting
     security: str = "auto"  # the profile's security setting
     metered: bool = False  # tell Android devices the connection is metered
+    isolate: bool = False  # keep devices from reaching each other
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:
@@ -131,5 +132,6 @@ class Strategy(ABC):
             width=width,
             fast=mode != radio.BASIC,
             metered=ctx.metered,
+            isolated=ctx.isolate,
             notes=notes,
         )

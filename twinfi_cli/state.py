@@ -57,6 +57,8 @@ class HotspotState:
     profile: Optional[str] = None
     # Android devices are told the connection is metered (the profile's metered setting).
     metered: bool = False
+    # Devices can't reach each other (the profile's isolate setting).
+    isolated: bool = False
 
     def to_dict(self) -> HotspotJson:
         """A copy as a document; tests/unit/test_schema.py checks every field is here."""
@@ -87,6 +89,7 @@ class HotspotState:
             "start_options": self.start_options,
             "profile": self.profile,
             "metered": self.metered,
+            "isolated": self.isolated,
         }
         return copy.deepcopy(document)
 

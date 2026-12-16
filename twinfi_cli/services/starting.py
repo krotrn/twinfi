@@ -214,6 +214,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         width="20" if opts.basic_radio else config["width"],
         security=config["security"],
         metered=metered,
+        isolate=bool(config.get("isolate")),
     )
 
 

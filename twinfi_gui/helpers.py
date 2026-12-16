@@ -181,6 +181,7 @@ class NetworkForm:
     method: str
     interface: str  # "": automatic
     hidden: bool
+    isolate: bool  # devices reach the internet but not each other
     allowed_macs: List[str]  # empty: anyone with the password
     idle_stop: str  # "off" or minutes
 
@@ -191,6 +192,7 @@ class NetworkForm:
             "band": self.band,
             "interface": self.interface or "auto",
             "hidden": "yes" if self.hidden else "no",
+            "isolate": "yes" if self.isolate else "no",
             "method": self.method,
             "channel": self.channel,
             "width": self.width,

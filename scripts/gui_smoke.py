@@ -74,6 +74,7 @@ if gi.version_info < (3, 44, 0):
 from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
+from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
@@ -104,6 +105,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         method="p2p",
         security="wpa2",
         metered="no",
+        isolate=True,
         idle_stop=45,  # not one of the app's presets
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
@@ -568,6 +570,18 @@ def check_clipboard() -> None:
     assert read == ["Smoke Test network"], read
 
 
+def check_profile_delete(page: SettingsPage, backend: FakeBackend) -> None:
+    """Deleting a profile asks for a second click first."""
+    page.delete_btn.emit("clicked")
+    pump(0.5)
+    assert not backend.ran("profile", "delete"), "deleted a profile without confirmation"
+    assert page.delete_btn.get_label() == "Confirm Delete", page.delete_btn.get_label()
+    page.delete_btn.emit("clicked")
+    pump(0.5)
+    assert backend.ran("profile", "delete", "travel"), backend.commands
+    assert page.delete_btn.get_label() == "Delete"
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -582,6 +596,7 @@ def check_settings(app: Adw.Application) -> None:
     assert METERED.at(page.metered.get_selected()).value == "no", page.metered.get_selected()
     assert page._idle_choices.at(page.idle_stop.get_selected()).label == "After 45 min", page._idle_choices.labels
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
+    assert page.isolate.get_active(), "isolate not shown from the profile"
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
@@ -592,12 +607,14 @@ def check_settings(app: Adw.Application) -> None:
     page.security.set_selected(0)
     page.metered.set_selected(METERED.index("yes"))
     page.idle_stop.set_selected(page._idle_choices.index("off"))
+    page.isolate.set_active(False)
     page._on_save()
     pump(0.5)
     saved = backend.ran("config", "--set")
     assert saved and "security=auto" in saved, saved
     assert "metered=yes" in saved, saved
     assert "idle_stop=off" in saved, saved
+    assert "isolate=no" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()
@@ -607,14 +624,7 @@ def check_settings(app: Adw.Application) -> None:
     page.security.set_selected(0)
     page.method.set_selected(3)
     assert "WPA2 only" in (page.security.get_subtitle() or ""), page.security.get_subtitle()
-    page.delete_btn.emit("clicked")
-    pump(0.5)
-    assert not backend.ran("profile", "delete"), "deleted a profile without confirmation"
-    assert page.delete_btn.get_label() == "Confirm Delete", page.delete_btn.get_label()
-    page.delete_btn.emit("clicked")
-    pump(0.5)
-    assert backend.ran("profile", "delete", "travel"), backend.commands
-    assert page.delete_btn.get_label() == "Delete"
+    check_profile_delete(page, backend)
 
     # A background task that crashes must not leave the window busy.
     def crash() -> Result:

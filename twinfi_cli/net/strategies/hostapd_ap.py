@@ -74,6 +74,7 @@ class HostapdStrategy(Strategy):
             accept_file,
             deny_file,
             wpa3=ctx.security == "auto" and hostapd.can_offer_wpa3(ctx.password),
+            isolate=ctx.isolate,
         )
         hostapd_d = hostapd_daemon()
         tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
@@ -122,7 +123,7 @@ class HostapdStrategy(Strategy):
         note = _security_note(ctx, offered_wpa3, cfg.wpa3)
         if note:
             state.notes.append(note)
-        share_connection(ap, tx, state, metered=ctx.metered)
+        share_connection(ap, tx, state, metered=ctx.metered, isolate=ctx.isolate)
         state.allowed_macs = list(ctx.allowed_macs)
         state.blocked = list(ctx.blocked)
         return state

@@ -54,6 +54,17 @@ class IptablesTests(unittest.TestCase):
         self.assertEqual(len(sh.matching("iptables")), 2 * len(firewall.IptablesBackend.rules(AP, NET)))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
+    def test_isolate_drops_routing_between_devices_first(self) -> None:
+        sh = FakeShell(["iptables"]).install(self)
+        record = firewall.apply(AP, NET, isolate=True)
+        forward = [c[c.index("FORWARD") + 2 :] for c in sh.matching("iptables", "-w", "-t", "filter", "-I", "FORWARD")]
+        # Each rule goes in first, so the one inserted last is checked first.
+        self.assertEqual(forward[-1][:4], ["-i", AP, "-o", AP])
+        self.assertEqual(forward[-1][-2:], ["-j", "DROP"])
+        firewall.revert(AP, NET, record)
+        deleted = sh.matching("iptables", "-w", "-t", "filter", "-D", "FORWARD")
+        self.assertIn(["-i", AP, "-o", AP], [c[6:10] for c in deleted])
+
     def test_notes_a_native_nftables_drop_policy(self) -> None:
         # Arch with nftables.service: iptables-nft is "iptables", and /etc/nftables.conf drops.
         sh = FakeShell(["iptables", "nft"]).install(self)
@@ -126,6 +137,7 @@ class FirewalldTests(unittest.TestCase):
         record = firewall.apply(AP, NET)
         self.assertEqual(record["backend"], "firewalld")
         self.assertEqual(record["data"], {"masquerade_zones": ["public"]})
+        self.assertFalse(sh.called("firewall-cmd", "--direct"))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("firewall-cmd", "--zone=public", "--remove-masquerade"))
         self.assertFalse(sh.called("firewall-cmd", "--zone=home", "--remove-masquerade"))
@@ -140,6 +152,14 @@ class FirewalldTests(unittest.TestCase):
         with self.assertRaises(SetupError):
             firewall.apply(AP, NET)
         self.assertTrue(sh.called("firewall-cmd", "--zone=trusted", f"--remove-interface={AP}"))
+
+    def test_isolate(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        record = firewall.apply(AP, NET, isolate=True)
+        rule = ["ipv4", "filter", "FORWARD", "0", "-i", AP, "-o", AP, "-j", "DROP"]
+        self.assertTrue(sh.called("firewall-cmd", "--direct", "--add-rule", *rule))
+        firewall.revert(AP, NET, record)
+        self.assertTrue(sh.called("firewall-cmd", "--direct", "--remove-rule", *rule))
 
 
 class NftablesTests(unittest.TestCase):
@@ -163,6 +183,10 @@ class NftablesTests(unittest.TestCase):
         self.assertIn(f"ip saddr {NET}", loaded)
         # A table left by a crash is replaced, not added to.
         self.assertLess(loaded.index("delete table ip twinfi"), loaded.index("chain postrouting"))
+        self.assertNotIn(" drop", loaded)
+        isolated = firewall.NftablesBackend.ruleset(AP, NET, isolate=True)
+        hairpin = f'iifname "{AP}" oifname "{AP}" drop'
+        self.assertLess(isolated.index(hairpin), isolated.index(f'iifname "{AP}" accept'))
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("nft", "delete", "table", "ip", "twinfi"))
 

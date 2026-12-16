@@ -201,6 +201,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "metered": metered,
     "interface": interface,
     "hidden": flag,
+    "isolate": flag,
     "idle_stop": idle_stop,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
@@ -211,6 +212,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
 # What clearing a setting sets it to; the rest become None.
 _UNSET: Dict[str, Value] = {
     "hidden": False,
+    "isolate": False,
     "band": "auto",
     "channel": "auto",
     "method": "auto",

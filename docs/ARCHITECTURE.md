@@ -241,6 +241,13 @@ zones where twinfi enabled it. Its `caveats` name rules outside twinfi's that
 may still block clients (another nftables chain with `policy drop`); they are
 added to the hotspot's notes.
 
+With the profile's `isolate` set, the radio stops passing frames between
+devices (hostapd's `ap_isolate`, NetworkManager's `wifi.ap-isolation`), and
+twinfi's firewall rules also drop traffic routed from the hotspot interface
+back out of it, so devices can't reach each other through this computer
+either. Wi-Fi Direct and NetworkManager before 1.28 can't isolate, so those
+methods report themselves unavailable rather than start without it.
+
 ### No shell, no secrets in argv
 
 `core/shell.run` takes argv lists only (no `shell=True` anywhere). Passwords

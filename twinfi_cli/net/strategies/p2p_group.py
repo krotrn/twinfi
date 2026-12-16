@@ -50,6 +50,8 @@ class P2pStrategy(Strategy):
             return "Wi-Fi Direct can't limit which devices join (allowed_macs needs hostapd)"
         if ctx.blocked:
             return "Wi-Fi Direct can't keep devices out (blocked_macs needs hostapd)"
+        if ctx.isolate:
+            return "Wi-Fi Direct can't keep devices apart (isolate needs hostapd or NetworkManager)"
         if not ctx.capability.p2p_go_own_channel:
             return "the card can't run a Wi-Fi Direct group on a channel of its own"
         if not shell.have("dnsmasq"):

@@ -94,6 +94,10 @@ class SettingsPage:
         self.hidden_row, self.hidden = switch_row(
             "Hide network name", "Devices must type the name to join; the QR code still works"
         )
+        self.isolate_row, self.isolate = switch_row(
+            "Keep devices apart",
+            "Devices reach the internet but not each other; needs hostapd or NetworkManager 1.28",
+        )
         self.idle_stop = Adw.ComboRow(title="Stop when unused")
         self._idle_choices = idle_stop_options(None)
         self.idle_stop_model = Gtk.StringList.new(self._idle_choices.labels)
@@ -115,6 +119,7 @@ class SettingsPage:
             self.method,
             self.iface,
             self.hidden_row,
+            self.isolate_row,
             self.idle_stop,
             self.allowed.widget,
         )
@@ -266,6 +271,7 @@ class SettingsPage:
             iface_index = names.index(wanted) + 1 if wanted in names else 0
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
+            self._sync("isolate", self.isolate.get_active(), bool(config.get("isolate")), self.isolate.set_active)
             self._sync_idle_stop(config.get("idle_stop"))
 
             hotspot = data.get("hotspot")
@@ -338,6 +344,7 @@ class SettingsPage:
             method=self._chosen(self.method, METHODS),
             interface=self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else "",
             hidden=self.hidden.get_active(),
+            isolate=self.isolate.get_active(),
             allowed_macs=allowed,
             idle_stop=self._chosen(self.idle_stop, self._idle_choices),
         )

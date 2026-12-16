@@ -79,6 +79,7 @@ class World(_World, total=False):
     accepted: List[str]
     tc: List[str]  # tc commands
     metered: str  # what `nmcli -g METERED general` prints
+    nm_version: str  # what `nmcli --version` reports
 
 
 # A tool's output, or ("daemon", pidfile) for one that forks into the background.
@@ -266,6 +267,8 @@ def nmcli(w: World, a: List[str]) -> Output:
         con["active"] = True
         w["ifaces"][con["iface"]].update({"type": "AP", "ssid": con["ssid"]})
         return "Connection successfully activated"
+    if a == ["--version"]:
+        return f"nmcli tool, version {w.get('nm_version', '1.46.0')}"
     if a == ["-g", "METERED", "general"]:
         return w.get("metered", "unknown")
     if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:

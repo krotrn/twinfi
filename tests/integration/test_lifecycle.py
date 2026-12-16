@@ -364,6 +364,38 @@ class MeteredTests(FakeWorldTestCase):
         self.twinfi("stop")
 
 
+class IsolateTests(FakeWorldTestCase):
+    def test_devices_are_kept_apart_and_the_rule_goes_with_the_hotspot(self) -> None:
+        self.assertEqual(self.twinfi("config", "--set", "isolate=yes")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("ap_isolate=1\n", self.world["hostapd_conf"])
+        self.assertIn("filter FORWARD -i wlo1_ap -o wlo1_ap", " | ".join(self.world["iptables"]))
+        self.assertEqual(len(self.world["iptables"]), 7)
+        hotspot_json = self.status_json()["hotspot"]
+        self.assertTrue(hotspot_json and hotspot_json["isolated"])
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertEqual(self.world["iptables"], [])
+
+    def test_off_by_default(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertNotIn("ap_isolate", self.world["hostapd_conf"])
+        hotspot_json = self.status_json()["hotspot"]
+        self.assertFalse(hotspot_json and hotspot_json["isolated"])
+        self.twinfi("stop")
+
+
+class IsolateOldNetworkManagerTests(FakeWorldTestCase):
+    world_extra = {"hostapd_fails": True, "nm_version": "1.26.0"}
+
+    def test_refuses_rather_than_hosting_without_isolation(self) -> None:
+        self.assertEqual(self.twinfi("config", "--set", "isolate=yes")[0], 0)
+        code, _, err = self.twinfi("start")
+        self.assertNotEqual(code, 0)
+        self.assertIn("version 1.28", err)
+        self.assertEqual(self.world["iptables"], [])
+        self.assertNotIn("twinfi-hotspot", self.world["nm"])
+
+
 class FallbackTests(FakeWorldTestCase):
     world_extra = {"hostapd_fails": True}
 

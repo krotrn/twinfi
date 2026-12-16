@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Keep devices apart. The new `isolate` setting (`sudo twinfi config --set
+  isolate=yes`, or *Keep devices apart* in the app's Settings) lets devices
+  reach the internet but not each other, for guests. hostapd mode isolates
+  them on the radio and in the firewall; NetworkManager does it from version
+  1.28. Methods that can't (Wi-Fi Direct, older NetworkManager) are skipped,
+  so a hotspot never starts unprotected. `status --json` reports
+  `hotspot.isolated`.
 - Name your devices. `sudo twinfi clients name MAC "Mia's phone"` (or
   *Name* in a device's menu in the app) gives a device a name that
   `twinfi clients`, the app's lists and its join notifications show instead

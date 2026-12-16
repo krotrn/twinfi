@@ -26,6 +26,7 @@ class Settings(TypedDict):
     security: str  # "auto" (WPA2 + WPA3) or "wpa2"
     metered: str  # "auto" (like the computer's own connection), "yes" or "no"
     idle_stop: Optional[int]  # minutes with no device before the hotspot stops; None: never
+    isolate: bool  # devices on the hotspot can't reach each other
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
     hidden: bool
@@ -118,6 +119,7 @@ class HotspotJson(TypedDict):
     start_options: ResumeOptions
     profile: Optional[str]
     metered: bool  # Android devices are told the connection is metered
+    isolated: bool  # devices can't reach each other
 
 
 class ClientJson(TypedDict):
