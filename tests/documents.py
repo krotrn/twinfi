@@ -64,6 +64,8 @@ def client(
     upload_bytes: Optional[int] = None,
     signal_dbm: Optional[int] = None,
     connected_seconds: Optional[int] = None,
+    used_bytes: Optional[int] = None,
+    capped: bool = False,
 ) -> ClientJson:
     return {
         "mac": mac,
@@ -76,6 +78,8 @@ def client(
         "upload_bytes": upload_bytes,
         "signal_dbm": signal_dbm,
         "connected_seconds": connected_seconds,
+        "used_bytes": used_bytes,
+        "capped": capped,
     }
 
 
@@ -106,6 +110,7 @@ def status_config(
     metered: str = "auto",
     isolate: bool = False,
     idle_stop: Optional[int] = None,
+    data_cap: Optional[int] = None,
     allowed_macs: Optional[List[str]] = None,
     blocked_macs: Optional[List[str]] = None,
     client_limits: Optional[Dict[str, int]] = None,
@@ -126,6 +131,7 @@ def status_config(
         "hidden": False,
         "isolate": isolate,
         "idle_stop": idle_stop,
+        "data_cap": data_cap,
         "allowed_macs": allowed_macs,
         "blocked_macs": blocked_macs,
         "client_limits": client_limits,
@@ -147,6 +153,7 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "hidden": config["hidden"],
         "isolate": config["isolate"],
         "idle_stop": config["idle_stop"],
+        "data_cap": config["data_cap"],
         "allowed_macs": config["allowed_macs"],
         "blocked_macs": config["blocked_macs"],
         "client_limits": config["client_limits"],

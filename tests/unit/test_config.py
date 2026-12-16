@@ -164,6 +164,19 @@ class ModelTests(unittest.TestCase):
         self.assertIsNone(cfg["password"])
         self.assertEqual(cfg["active_profile"], "default")
 
+    def test_data_cap(self) -> None:
+        for given, mb in (("500MB", 500), ("2GB", 2000), ("1.5 gb", 1500), ("750", 750), ("1TB", 1_000_000)):
+            with self.subTest(given=given):
+                self.assertEqual(validate.data_cap(given), mb)
+        for off in ("off", "no", "0"):
+            self.assertIsNone(validate.data_cap(off))
+        for bad in ("2PB", "-5", "lots", "0.4MB", "2TB", "١٠GB"):
+            with self.subTest(bad=bad), self.assertRaises(UsageError):
+                validate.data_cap(bad)
+        self.assertIsNone(model.normalize({})["data_cap"])
+        self.assertEqual(model.normalize({"data_cap": 2000})["data_cap"], 2000)
+        self.assertIsNone(model.normalize({"data_cap": "bogus"})["data_cap"])  # hand-edited junk
+
     def test_isolate_defaults_off_and_coerces(self) -> None:
         self.assertFalse(model.normalize({})["isolate"])
         self.assertTrue(model.normalize({"isolate": "yes"})["isolate"])

@@ -200,6 +200,7 @@ Settings:
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
 | `isolate` | `no` (default), `yes` | Keep devices apart: they reach the internet but not each other (good for guests). Needs hostapd mode, or NetworkManager 1.28 or later; twinfi won't start a hotspot that can't do it |
 | `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot, and `twinfi status` and the app say when it will stop |
+| `data_cap` | `off` (default) or a size per device, such as `500MB` or `2GB` | Once a device has used this much since the hotspot started (download and upload, counted across reconnects), it is slowed to 256 Kbps until the hotspot stops: enough for messages, not for video. The watcher counts, so like `idle_stop` it needs the service or systemd. Raising the cap or turning it off lets slowed devices go |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -271,6 +272,10 @@ moment a device joins, also after a restart. `twinfi clients limit` and
 sudo twinfi config --set client_limits="aa:bb:cc:dd:ee:ff=8000, 11:22:33:44:55:66=2000"
 sudo twinfi config --set client_limits=     # no limits
 ```
+
+A data cap is the same for every device: `sudo twinfi config --set
+data_cap=2GB`. A device past it shows `(data cap)` in `twinfi clients`, and a
+speed limit of its own applies again only once the cap is raised or off.
 
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device

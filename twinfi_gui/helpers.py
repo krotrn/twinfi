@@ -168,6 +168,23 @@ def idle_stop_options(minutes: Optional[int]) -> Choices:
     )
 
 
+DATA_CAP_PRESETS = (500, 1000, 2000, 5000, 10000)  # MB
+
+
+def data_cap_value(mb: Optional[int]) -> str:
+    """The data_cap setting as the CLI takes it: "off" or a number of MB."""
+    return str(mb) if mb else "off"
+
+
+def data_cap_options(mb: Optional[int]) -> Choices:
+    """The data_cap row's choices, "no cap" first; a size set with the CLI is kept as a choice."""
+    sizes = sorted(set(DATA_CAP_PRESETS) | ({mb} if mb else set()))
+    return Choices(
+        [Choice("off", "No cap", "Devices use as much as they like")]
+        + [Choice(str(s), units.megabytes(s), "Then that device is slowed until the hotspot stops") for s in sizes]
+    )
+
+
 @dataclass(frozen=True)
 class NetworkForm:
     """What the Settings tab's network group holds, as chosen values."""
@@ -184,6 +201,7 @@ class NetworkForm:
     isolate: bool  # devices reach the internet but not each other
     allowed_macs: List[str]  # empty: anyone with the password
     idle_stop: str  # "off" or minutes
+    data_cap: str  # "off" or MB per device
 
     def changes(self) -> Dict[str, str]:
         """The form as ``twinfi config --set KEY=VALUE`` settings."""
@@ -200,6 +218,7 @@ class NetworkForm:
             "metered": self.metered,
             "allowed_macs": ",".join(self.allowed_macs),
             "idle_stop": self.idle_stop,
+            "data_cap": self.data_cap,
         }
 
 
@@ -308,7 +327,9 @@ def client_subtitle(client: ClientJson) -> str:
     """Where the device is, then (on a second line) what it uses: the radio's numbers."""
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
     limit = client.get("limit_kbps")
-    if limit:
+    if client.get("capped"):
+        parts.append(f"used its data cap, slowed to {format_rate(limit or 0)}")
+    elif limit:
         parts.append(f"limited to {format_rate(limit)}")
     usage = client_usage(client)
     return " · ".join(p for p in parts if p) + (f"\n{usage}" if usage else "")

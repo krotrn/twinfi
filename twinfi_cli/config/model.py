@@ -6,7 +6,8 @@ Shape on disk (config.json, world-readable)::
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
-                               "isolate": false, "idle_stop": null, "allowed_macs": null, "blocked_macs": null,
+                               "isolate": false, "idle_stop": null, "data_cap": null,
+                               "allowed_macs": null, "blocked_macs": null,
                                "client_limits": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
@@ -39,6 +40,7 @@ PROFILE_KEYS = (
     "hidden",
     "isolate",
     "idle_stop",
+    "data_cap",
     "allowed_macs",
     "blocked_macs",
     "client_limits",
@@ -59,6 +61,7 @@ DEFAULT_PROFILE: Profile = {
     "hidden": False,  # don't broadcast the network name
     "isolate": False,  # keep devices on the hotspot from reaching each other
     "idle_stop": None,  # minutes with no device connected before the watcher stops the hotspot; None: never
+    "data_cap": None,  # MB each device may use before the watcher slows it; None: no cap
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
@@ -102,6 +105,15 @@ def _idle_stop(val: object) -> Optional[int]:
         return None
     try:
         return validate.idle_stop(str(val))
+    except UsageError:
+        return None
+
+
+def _data_cap(val: object) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return validate.data_cap(str(val))
     except UsageError:
         return None
 
@@ -165,6 +177,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "hidden": _flag(raw("hidden")),
         "isolate": _flag(raw("isolate")),
         "idle_stop": _idle_stop(raw("idle_stop")),
+        "data_cap": _data_cap(raw("data_cap")),
         "allowed_macs": _mac_list(raw("allowed_macs")),
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
@@ -242,6 +255,7 @@ def settings_of(profile: Settings) -> Settings:
         "hidden": profile["hidden"],
         "isolate": profile["isolate"],
         "idle_stop": profile["idle_stop"],
+        "data_cap": profile["data_cap"],
         "allowed_macs": profile["allowed_macs"],
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],

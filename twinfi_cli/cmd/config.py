@@ -52,6 +52,8 @@ def display(key: str, value: object) -> Optional[str]:
         return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
     if key == "idle_stop":
         return f"after {units.duration(value * 60)} with no device" if isinstance(value, int) and value else None
+    if key == "data_cap":
+        return f"{units.megabytes(value)} per device, then slowed" if isinstance(value, int) and value else None
     if key == "metered" and value == "auto":
         return "auto (like this computer's connection)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
@@ -66,6 +68,7 @@ def unset_text(key: str) -> str:
         "blocked_macs": "(none)",
         "client_limits": "(none)",
         "idle_stop": "(off: runs until stopped)",
+        "data_cap": "(off: no cap)",
     }.get(key, "(auto)")
 
 
@@ -117,10 +120,11 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
         output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
     for message in applied:
         output.info(message)
-    if config.get("idle_stop") and "idle_stop" in settings and not guard.available():
+    watched = [key for key in ("idle_stop", "data_cap") if config.get(key) and key in settings]
+    if watched and not guard.available():
         # Only systemd gets a watcher with `twinfi start` and the app (services/guard.py).
         output.warn("On this system only the service (sudo twinfi enable) and sudo twinfi run watch the hotspot.")
-        output.hint("A hotspot started with twinfi start or the app won't stop by itself.")
+        output.hint(f"A hotspot started with twinfi start or the app won't follow {' or '.join(watched)}.")
 
 
 def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:

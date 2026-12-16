@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Dict, Optional
 
+from .. import units
 from ..config import validate
 from ..core import fsutil, output, paths
 from ..core.output import C
@@ -71,7 +72,7 @@ def cmd_start(args: Args) -> int:
     st = result.state
     watching = guard.launch(twinfi_binary(), opts)
     if not watching and not guard.service_watches():
-        _warn_unwatched_idle_stop(st)
+        _warn_unwatched(st)
 
     if args.json:
         document: StartJson = {"hotspot": st.to_dict(), "method": result.strategy.name}
@@ -81,11 +82,14 @@ def cmd_start(args: Args) -> int:
     return 0
 
 
-def _warn_unwatched_idle_stop(st: HotspotState) -> None:
-    """idle_stop is the watcher's job: say so when nothing watches this hotspot."""
-    minutes = watch.idle_minutes(st)
+def _warn_unwatched(st: HotspotState) -> None:
+    """idle_stop and data_cap are the watcher's job: say so when nothing watches this hotspot."""
+    minutes, cap = watch.idle_minutes(st), watch.data_cap(st)
     if minutes:
         output.warn(f"idle_stop is {minutes} min, but nothing watches this hotspot, so it won't stop by itself.")
+    if cap:
+        output.warn(f"data_cap is {units.megabytes(cap)}, but nothing watches this hotspot, so no device is slowed.")
+    if minutes or cap:
         output.hint("Start it with the watcher instead: sudo twinfi run (or sudo twinfi enable, at boot)")
 
 

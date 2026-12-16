@@ -28,6 +28,11 @@ def data_size(count: Optional[int]) -> str:
     return f"{value:.0f} {unit}" if unit == "B" or value >= 100 else f"{value:.1f} {unit}"
 
 
+def megabytes(mb: Optional[int]) -> str:
+    """A size given in MB, such as the data_cap setting, the same way but without a needless ".0": "2 GB"."""
+    return data_size(mb * 1_000_000).replace(".0 ", " ") if mb is not None else ""
+
+
 def duration(seconds: Optional[int]) -> str:
     """A short, rounded-down duration: "40 s", "25 min", "3 h 5 min", "2 d 4 h"."""
     if seconds is None:

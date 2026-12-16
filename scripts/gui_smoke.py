@@ -107,6 +107,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         metered="no",
         isolate=True,
         idle_stop=45,  # not one of the app's presets
+        data_cap=1500,  # nor this
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
@@ -144,7 +145,7 @@ CLIENTS = [
         signal_dbm=-52,
         connected_seconds=1502,
     ),
-    documents.client("11:22:33:44:55:66"),
+    documents.client("11:22:33:44:55:66", limit_kbps=256, capped=True),  # used its data_cap
 ]
 DETECT_OK = documents.detect(
     documents.capability(driver="iwlwifi", chipset="Intel Wi-Fi 6 AX201", ap_frequencies=[2412, 2437, 5180, 5745])
@@ -597,6 +598,7 @@ def check_settings(app: Adw.Application) -> None:
     assert page._idle_choices.at(page.idle_stop.get_selected()).label == "After 45 min", page._idle_choices.labels
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
     assert page.isolate.get_active(), "isolate not shown from the profile"
+    assert page._cap_choices.at(page.data_cap.get_selected()).label == "1.5 GB", page._cap_choices.labels
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
@@ -608,6 +610,7 @@ def check_settings(app: Adw.Application) -> None:
     page.metered.set_selected(METERED.index("yes"))
     page.idle_stop.set_selected(page._idle_choices.index("off"))
     page.isolate.set_active(False)
+    page.data_cap.set_selected(page._cap_choices.index("2000"))
     page._on_save()
     pump(0.5)
     saved = backend.ran("config", "--set")
@@ -615,6 +618,7 @@ def check_settings(app: Adw.Application) -> None:
     assert "metered=yes" in saved, saved
     assert "idle_stop=off" in saved, saved
     assert "isolate=no" in saved, saved
+    assert "data_cap=2000" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()

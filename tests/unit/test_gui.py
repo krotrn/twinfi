@@ -61,6 +61,10 @@ class HelperTests(unittest.TestCase):
         )
         self.assertEqual(helpers.client_subtitle(used), "10.0.0.2 · aa\n↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min")
         self.assertEqual(helpers.client_usage(documents.client("aa", signal_dbm=-80)), "weak signal")
+        capped = documents.client("aa", limit_kbps=256, capped=True)
+        self.assertEqual(
+            helpers.client_subtitle(capped), "no address yet · aa · used its data cap, slowed to 256 kbit/s"
+        )
 
     def test_hero_text(self) -> None:
         self.assertEqual(helpers.hero_text(None)[0], "Status unavailable")
@@ -409,6 +413,7 @@ class BackendTests(unittest.TestCase):
             isolate=True,
             allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
             idle_stop="30",
+            data_cap="2000",
         )
         changes = form.changes()
         self.assertEqual(
@@ -426,6 +431,7 @@ class BackendTests(unittest.TestCase):
                 "metered": "yes",
                 "allowed_macs": "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66",
                 "idle_stop": "30",
+                "data_cap": "2000",
             },
         )
         for key, value in changes.items():  # the CLI accepts each of them
@@ -448,6 +454,16 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((helpers.idle_stop_value(None), helpers.idle_stop_value(45)), ("off", "45"))
         for value in kept.values:  # the CLI accepts each of them
             validate.profile_value("idle_stop", value)
+
+    def test_data_cap_options(self) -> None:
+        options = helpers.data_cap_options(None)
+        self.assertEqual(options.values, ["off", "500", "1000", "2000", "5000", "10000"])
+        self.assertEqual(options.at(3).label, "2 GB")
+        kept = helpers.data_cap_options(1500)  # set with the CLI: still a choice, in order
+        self.assertEqual(kept.at(3).label, "1.5 GB")
+        self.assertEqual((helpers.data_cap_value(None), helpers.data_cap_value(1500)), ("off", "1500"))
+        for value in kept.values:  # the CLI accepts each of them
+            validate.profile_value("data_cap", value)
 
     def test_start_waits_longer_than_other_actions(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:

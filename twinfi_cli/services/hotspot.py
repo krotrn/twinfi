@@ -28,6 +28,7 @@ from .lifecycle import (
 )
 from .live import (
     apply_blocklist,
+    apply_data_cap,
     apply_limits,
     remember_block,
     remember_limit,
@@ -54,6 +55,7 @@ __all__ = [
     "StartResult",
     "StopRequested",
     "apply_blocklist",
+    "apply_data_cap",
     "apply_limits",
     "build_context",
     "choose_channel",

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Optional
+from typing import List, Optional
 
 from .. import state as state_store
 from ..config import model, store
 from ..hw import interfaces
-from ..net import clients
-from ..schema import Config, Join, JoinStatus, Status
+from ..net import clients, usage
+from ..schema import ClientJson, Config, Join, JoinStatus, Status
 from ..state import HotspotState
 from . import autostart, lifecycle
 
@@ -37,6 +37,13 @@ def idle_stop_at(live: HotspotState, config: Config) -> Optional[str]:
     return (since + timedelta(minutes=minutes)).isoformat() if since and minutes else None
 
 
+def _clients(live: Optional[HotspotState], config: Config) -> List[ClientJson]:
+    if live is None:
+        return []
+    used = usage.by_device(state_store.load_usage())
+    return [c.to_dict() for c in clients.list_clients(live, config["device_names"], used)]
+
+
 def status() -> Status:
     st = state_store.load()
     live = st if st is not None and lifecycle.is_alive(st) else None
@@ -45,7 +52,7 @@ def status() -> Status:
         "active": live is not None,
         "stale": st is not None and live is None,
         "hotspot": live.to_dict() if live else None,
-        "clients": [c.to_dict() for c in clients.list_clients(live, config["device_names"])] if live else [],
+        "clients": _clients(live, config),
         "idle_stop_at": idle_stop_at(live, config) if live else None,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),

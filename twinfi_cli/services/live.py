@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -63,22 +63,52 @@ def apply_limits(limits: Optional[Dict[str, int]]) -> Optional[str]:
     if st is None:
         return None
     wanted = dict(limits or {})
-    changed = {mac: kbps for mac, kbps in wanted.items() if clients.saved_kbps(st.client_limits, mac) != kbps}
-    removed = [mac for mac in st.client_limits if mac not in wanted]
+    macs = sorted(set(wanted) | set(st.client_limits) | set(st.capped))
+    changed = [
+        m for m in macs if clients.effective_kbps(st, m, wanted.get(m)) != clients.saved_kbps(st.client_limits, m)
+    ]
     failed = []
-    for mac, kbps in changed.items():
+    for mac in changed:
         try:
-            clients.set_limit(st, mac, kbps)
+            clients.apply_kbps(st, mac, wanted.get(mac))
         except TwinfiError:
             failed.append(mac)
-    for mac in removed:
-        clients.clear_limit(st, mac)
     state_store.save(st)
     if failed:
         return f"Couldn't limit {', '.join(failed)} now; that applies when the hotspot next starts."
-    if changed or removed:
+    if changed:
         return "Applied to the running hotspot."
     return None
+
+
+def apply_data_cap(over: Set[str]) -> Tuple[List[str], List[str]]:
+    """Slow the devices in ``over`` (past the data_cap) to CAPPED_KBPS, and give those no longer
+    over it (the cap was raised or turned off) their own limits back.
+
+    Returns the devices slowed and those let go. A device that can't be slowed now
+    is left out, to be tried again. The caller holds the command lock.
+    """
+    st = lifecycle.current()
+    if st is None:
+        return [], []
+    own = model.profile_or_active(store.load(), st.profile)["client_limits"] or {}
+    slowed = [mac for mac in sorted(over) if mac not in st.capped]
+    released = [mac for mac in st.capped if mac not in over]
+    for mac in released:
+        st.capped.remove(mac)
+        try:
+            clients.apply_kbps(st, mac, own.get(mac))
+        except TwinfiError:
+            clients.clear_limit(st, mac)  # its own limit can't be had now: none beats the cap's
+    for mac in list(slowed):
+        st.capped.append(mac)
+        try:
+            clients.apply_kbps(st, mac, own.get(mac))
+        except TwinfiError:
+            st.capped.remove(mac)
+            slowed.remove(mac)
+    state_store.save(st)
+    return slowed, released
 
 
 def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:

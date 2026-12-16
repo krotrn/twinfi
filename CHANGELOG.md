@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A data cap per device. With `sudo twinfi config --set data_cap=2GB` (or
+  *Data cap per device* in the app's Settings), a device that has used that
+  much since the hotspot started, counted across reconnects, is slowed to
+  256 Kbps until the hotspot stops. The watcher counts, as for `idle_stop`.
+  `twinfi clients` marks such devices `(data cap)`, the app says so in their
+  row, and `status --json` gives each device's `used_bytes` and `capped`.
 - Keep devices apart. The new `isolate` setting (`sudo twinfi config --set
   isolate=yes`, or *Keep devices apart* in the app's Settings) lets devices
   reach the internet but not each other, for guests. hostapd mode isolates

@@ -17,6 +17,10 @@ Every few seconds the watcher checks that:
   metered as at the start. Devices learn it only when they join, so a change
   restarts the hotspot.
 
+It also counts the data each device uses (:mod:`twinfi_cli.net.usage`), for
+``twinfi status``, and with the profile's ``data_cap`` set slows the devices
+that pass it.
+
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
 :mod:`.guard`). Trouble soon after a start with faster radio settings is
@@ -33,14 +37,14 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Set
 
 from .. import state as state_store
 from ..config import model, store
-from ..core import fsutil, output, paths
+from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
-from ..net import channels, clients, nm
+from ..net import channels, clients, nm, usage
 from ..state import HotspotState
 from . import hotspot
 
@@ -50,6 +54,7 @@ TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the s
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
+USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
 
 
 @dataclass
@@ -68,6 +73,10 @@ class Memory:
     idle_recorded: bool = False  # idle_since is in paths.IDLE_SINCE, for `twinfi status`
     metered_checked: float = float("-inf")  # when metered=auto last looked
     metered_seen: Optional[bool] = None  # a metered state unlike the hotspot's, seen once
+    usage_checked: float = float("-inf")  # when the data devices used was last counted
+    # What each device used (paths.USAGE). Kept across the watcher's restarts of the
+    # hotspot, so a restart doesn't reset anyone's data_cap.
+    usage: Optional[usage.Usage] = None
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -137,6 +146,21 @@ def metered_changed(announced: bool, metered: bool, mem: Memory) -> bool:
 def idle_minutes(st: HotspotState) -> Optional[int]:
     """The idle_stop setting of the profile ``st`` runs, read now: a change applies without a restart."""
     return model.profile_or_active(store.load(), st.profile)["idle_stop"]
+
+
+def data_cap(st: HotspotState) -> Optional[int]:
+    """The data_cap (MB) of the profile ``st`` runs, read now, like :func:`idle_minutes`."""
+    return model.profile_or_active(store.load(), st.profile)["data_cap"]
+
+
+def _slow(over: Set[str]) -> None:
+    """Bring the devices slowed for the data_cap in line with ``over``, saying who changed."""
+    with lock.command_lock("data_cap"):
+        slowed, released = hotspot.apply_data_cap(over)
+    for mac in slowed:
+        output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps until the hotspot stops.")
+    for mac in released:
+        output.info(f"{mac} is under the data_cap now; no longer slowed.")
 
 
 def observe(st: Optional[HotspotState]) -> Observation:
@@ -245,6 +269,8 @@ class Watcher:
                 action = self._metered_change(st, mem)
             if action and not self._restart(action, st, obs):
                 break
+            if not action and st is not None:
+                self._count_usage(st, mem)
             idle = self._idle(st, mem) if not action and st is not None else None
             if idle and self._stop_idle(idle):
                 return 0
@@ -289,6 +315,26 @@ class Watcher:
             return None
         state = "no longer metered" if st.metered else "metered"
         return f"this computer's connection is {state} now, and devices learn it when they join"
+
+    def _count_usage(self, st: HotspotState, mem: Memory) -> None:
+        """Count what each device used, and slow those past the data_cap. Every USAGE_CHECK_SECONDS."""
+        now = time.monotonic()
+        if now - mem.usage_checked < USAGE_CHECK_SECONDS:
+            return
+        mem.usage_checked = now
+        try:
+            if mem.usage is None:
+                mem.usage = state_store.load_usage()  # an earlier watcher's count
+            changed = usage.tally(mem.usage, clients.stations(st))
+            if changed or (mem.usage and not paths.USAGE.exists()):  # also after a restart removed it
+                state_store.save_usage(mem.usage)
+            over = usage.over_cap(mem.usage, data_cap(st))
+            if over != set(st.capped):
+                _slow(over)
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not apply the data_cap: {exc.message}")
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("counting the data devices used", exc)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""
