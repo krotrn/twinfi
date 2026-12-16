@@ -106,7 +106,8 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
 ## Guidelines
 
 - Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Keep dependencies
-  pointing down the layers: `cmd` → `services` → `net`/`hw`/`config` → `core`.
+  pointing down the layers: `cmd` → `services` → `net`/`hw`/`config` → `core`
+  (`tests/unit/test_architecture.py` checks it).
 - Start processes only through `core.shell.run` with an argv list. Never
   `shell=True`, and never put secrets in argv.
 - Show a secret only through `output.reveal_secret`, `reveal_field` or
@@ -130,7 +131,7 @@ cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
 - Keep functions small: ruff rejects complexity over 10 and too many
   branches or statements. Split a long function into named steps, and
   dispatch on a value with a table rather than an if/elif chain. Declare a
-  fact once: a new command is one `Command` in `cli.py`; a new setting value
+  fact once: a new command is one `Command` in `cmd/registry.py`; a new setting value
   goes in `config/validate.py` (the CLI and the app follow it).
 - Everything is typed, tests included: write no `Any` (mypy rejects it). Give
   JSON-shaped data a `TypedDict` and narrow `object` with `isinstance`, or

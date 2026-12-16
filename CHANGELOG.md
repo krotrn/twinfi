@@ -60,7 +60,7 @@ All notable changes to this project are documented here. The format follows
   parser by the tests, so a misspelled option fails the type check instead
   of a run.
 - The code is organised so each fact lives in one place: commands are
-  declared once in `cli.py` (help, arguments, handler, required tools); the
+  declared once in `cmd/registry.py` (help, arguments, handler, required tools); the
   method, band, width and security values once in `config/validate.py`, the
   CLI's choices and the app's lists following them (a test ties the methods
   to the hotspot strategies); the Wi-Fi share text and QR code in

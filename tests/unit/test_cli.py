@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple
 
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import cli
-from twinfi_cli.cmd import completion, detect, service, usb
+from twinfi_cli.cmd import completion, detect, registry, service, usb
 from twinfi_cli.cmd.args import Args, from_namespace
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.shell import Result as shell_result
@@ -31,17 +31,17 @@ def run_cli(*argv: str) -> Tuple[int, str, str]:
 
 class CommandRegistryTests(unittest.TestCase):
     def test_each_command_runs_its_function(self) -> None:
-        for command in cli.COMMANDS:
+        for command in registry.COMMANDS:
             module, _, function = command.handler.partition(":")
             target = f"twinfi_cli.cmd.{module}.{function}"
             with self.subTest(command.name), mock.patch(target, return_value=None) as run:
-                self.assertEqual(cli.load_handler(command)(Args(command=command.name)), 0)
+                self.assertEqual(registry.load_handler(command)(Args(command=command.name)), 0)
             run.assert_called_once()
 
     def test_names_are_unique_and_parsed(self) -> None:
-        names = [name for c in cli.COMMANDS for name in (c.name, *c.aliases)]
+        names = [name for c in registry.COMMANDS for name in (c.name, *c.aliases)]
         self.assertEqual(len(names), len(set(names)))
-        parser = cli.build_parser()
+        parser = registry.build_parser()
         for name in names:
             self.assertEqual(
                 parser.parse_args([name] + (["list"] if name in ("clients", "profile") else [])).command, name
@@ -55,16 +55,16 @@ class CommandRegistryTests(unittest.TestCase):
 
     def test_a_wrong_entry_fails(self) -> None:
         with self.assertRaises(AttributeError):
-            cli.load_handler(cli.Command("x", "", "status:nope"))
+            registry.load_handler(registry.Command("x", "", "status:nope"))
         with self.assertRaises(TypeError):
-            cli.load_handler(cli.Command("x", "", "status:output"))  # a module
+            registry.load_handler(registry.Command("x", "", "status:output"))  # a module
 
 
 class ArgsTests(unittest.TestCase):
     """Every option the parser has is a typed field of Args, with the parser's type."""
 
     def test_each_command_line_converts(self) -> None:
-        parser = cli.build_parser()
+        parser = registry.build_parser()
         for argv in (
             ["detect", "--json"],
             ["start", "--method", "p2p", "--allow-disconnect", "--wait-sta", "5", "--interface", "wlo1", "--ssid", "S"],
@@ -123,13 +123,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 3)
 
     def test_force_is_alias_for_allow_disconnect(self) -> None:
-        args = cli.build_parser().parse_args(["start", "--force"])
+        args = registry.build_parser().parse_args(["start", "--force"])
         self.assertTrue(args.allow_disconnect)
 
 
 class CompletionTests(unittest.TestCase):
     def test_spec_covers_every_command_and_nested_action(self) -> None:
-        spec = completion.spec(cli.build_parser())
+        spec = completion.spec(registry.build_parser())
         self.assertIn("clients", spec)
         self.assertEqual(spec["profile"][2], ["list", "show", "use", "create", "delete"])
         self.assertEqual(spec["completion"][2], ["bash", "zsh", "fish"])
@@ -153,7 +153,7 @@ class CompletionTests(unittest.TestCase):
             self.assertIn("twinfi completion --profile-names", run_cli("completion", shell_name)[1])
 
     def test_profile_actions_exist(self) -> None:
-        spec = completion.spec(cli.build_parser())
+        spec = completion.spec(registry.build_parser())
         self.assertLessEqual(set(completion.PROFILE_ACTIONS), set(spec["profile"][2]))
 
     def test_shell_required(self) -> None:

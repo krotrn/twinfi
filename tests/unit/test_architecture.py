@@ -1,0 +1,115 @@
+"""The layers in docs/ARCHITECTURE.md, checked: imports point down, and the app
+uses only the CLI's pure modules. A failure means an import crosses a layer;
+move the code to the layer it belongs in rather than widening the rules."""
+
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+from typing import Dict, Iterator, Optional, Set, Tuple
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = "twinfi_cli"
+
+# Higher numbers may import lower ones and their own layer, never higher ones.
+LAYERS: Dict[str, int] = {
+    "core": 0,
+    "schema": 0,  # the documents' types
+    "share": 0,  # Wi-Fi share text and QR code
+    "config": 1,
+    "hw": 1,
+    "state": 1,
+    "net": 2,
+    "services": 3,
+    "cmd": 4,
+    "cli": 5,
+    "legacy": 5,
+    "__main__": 5,
+}
+
+# The app runs unprivileged and reaches the CLI through pkexec and JSON. In
+# process it may use only modules that do no I/O: the documents' types, the
+# option values and the share text.
+APP_MAY_IMPORT = {CLI, f"{CLI}.schema", f"{CLI}.share", f"{CLI}.config.validate"}
+
+
+def _modules(package: str) -> Iterator[Tuple[str, Path]]:
+    for path in sorted((ROOT / package).rglob("*.py")):
+        parts = path.relative_to(ROOT).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        yield ".".join(parts), path
+
+
+def _is_package(path: Path) -> bool:
+    return path.name == "__init__.py"
+
+
+def _exists(module: str) -> bool:
+    base = ROOT.joinpath(*module.split("."))
+    return base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()
+
+
+def _imports(module: str, path: Path) -> Set[str]:
+    """Absolute names of what ``module`` imports, in functions too; ``from x import y`` is
+    ``x.y`` when y is a module."""
+    package = module if _is_package(path) else module.rpartition(".")[0]
+    found: Set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                source = ".".join([*base, *([node.module] if node.module else [])])
+            else:
+                source = node.module or ""
+            for alias in node.names:
+                submodule = f"{source}.{alias.name}"
+                found.add(submodule if _exists(submodule) else source)
+    return found
+
+
+def _layer(module: str) -> Optional[int]:
+    parts = module.split(".")
+    if parts[0] != CLI or len(parts) < 2:
+        return None
+    return LAYERS[parts[1]]
+
+
+class LayerTests(unittest.TestCase):
+    def test_every_part_of_the_cli_has_a_layer(self) -> None:
+        top = {module.split(".")[1] for module, _ in _modules(CLI) if module.count(".") >= 1}
+        self.assertEqual(top - {"data"}, set(LAYERS))
+
+    def test_the_cli_imports_point_down(self) -> None:
+        upward = []
+        for module, path in _modules(CLI):
+            own = _layer(module)
+            if own is None:
+                continue
+            for target in _imports(module, path):
+                layer = _layer(target)
+                if layer is not None and layer > own:
+                    upward.append(f"{module} -> {target}")
+        self.assertEqual(upward, [])
+
+    def test_the_app_uses_only_pure_cli_modules(self) -> None:
+        used = {
+            target
+            for module, path in _modules("twinfi_gui")
+            for target in _imports(module, path)
+            if target == CLI or target.startswith(f"{CLI}.")
+        }
+        self.assertLessEqual(used, APP_MAY_IMPORT, "the app imports CLI code that does I/O")
+
+    def test_the_pure_modules_stay_pure(self) -> None:
+        """What the app may import doesn't reach further into the CLI than the core errors."""
+        allowed = APP_MAY_IMPORT | {f"{CLI}.core.errors"}
+        for module, path in _modules(CLI):
+            if module not in APP_MAY_IMPORT:
+                continue
+            inside = {t for t in _imports(module, path) if t.startswith(f"{CLI}.")}
+            with self.subTest(module):
+                self.assertLessEqual(inside, allowed)
