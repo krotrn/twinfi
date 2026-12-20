@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A usage history: the watcher keeps what each device used, day by day, for
+  90 days, across restarts and reboots (`/var/lib/twinfi/history.json`).
+  `twinfi usage` shows today, the last 7 and the last 30 days per device;
+  `--json` gives every day.
 - A schedule: `sudo twinfi schedule 08:00-23:00` starts and stops the
   hotspot every day at those times (`--days weekdays`, `weekends`, or days
   such as `mon-fri`), with systemd timers. Setting one applies it at once;

@@ -46,7 +46,7 @@ uninstall() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload || true
     fi
-    say "✔" "twinfi removed (configuration kept in /etc/twinfi)"
+    say "✔" "twinfi removed (configuration kept in /etc/twinfi, usage history in /var/lib/twinfi)"
 }
 
 if [[ "${1:-}" == "--uninstall" ]]; then

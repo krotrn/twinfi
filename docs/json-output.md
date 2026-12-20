@@ -178,6 +178,18 @@ The same list as `clients` in `status --json`.
 `daily`, or days (`mon` … `sun`) and ranges separated by commas, such as
 `mon-fri` or `sat,sun`.
 
+## `twinfi usage --json`
+
+```json
+{
+  "2026-01-19": {"aa:bb:cc:dd:ee:ff": 734000000},
+  "2026-01-20": {"aa:bb:cc:dd:ee:ff": 2100000, "11:22:33:44:55:66": 50000000}
+}
+```
+
+Bytes each device (by MAC) used each day, local dates, the last 90 days.
+`{}` before the watcher has counted anything.
+
 ## `twinfi start --json`
 
 ```json

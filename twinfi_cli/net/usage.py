@@ -11,9 +11,10 @@ device had used when the day began.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Dict, Mapping, Optional, Set
 
-from ..schema import UsageRecord
+from ..schema import HistoryFile, PendingHistory, UsageRecord
 from .clients import StationStats
 
 Usage = Dict[str, UsageRecord]  # MAC -> its record
@@ -80,3 +81,74 @@ def over_cap(
 def slowed_until(period: str) -> str:
     """How long a device past the data_cap stays slowed, with data_cap_period ``period``."""
     return "until midnight" if period == "daily" else "until the hotspot stops"
+
+
+# ── history: what each device used, day by day, across hotspots ───────────────
+#
+# Each count goes to a PendingHistory, cheap to write (in /run), with its own
+# record of the radio's counters, so a restarted watcher carries on where the
+# last one stopped. Every few minutes the pending days are folded into the
+# HistoryFile on disk. Both carry the number of saves: pending days counted
+# before the last save are in the history already, and aren't added again.
+
+History = Dict[str, Dict[str, int]]  # local date (YYYY-MM-DD) -> MAC -> bytes that day
+HISTORY_DAYS = 90  # days kept
+
+
+def note(pending: PendingHistory, hotspot: str, stations: Mapping[str, StationStats], day: date) -> bool:
+    """Add what the devices connected to ``hotspot`` (its started_at) used since the last look to
+    ``day``; True if ``pending`` changed. Another hotspot's devices connected again, from 0.
+    After a gap (no watcher for a while), what the gap used goes to ``day``: when isn't known."""
+    if pending["hotspot"] != hotspot:
+        pending["hotspot"], pending["devices"] = hotspot, {}
+    before = by_device(pending["devices"])
+    changed = tally(pending["devices"], stations)
+    grown = {mac: used - before.get(mac, 0) for mac, used in by_device(pending["devices"]).items()}
+    add_history(pending["days"], day, {mac: used for mac, used in grown.items() if used > 0})
+    return changed
+
+
+def settle(history: HistoryFile, pending: PendingHistory) -> None:
+    """Forget pending days that a save already put in ``history`` (the watcher stopped before noting it)."""
+    if pending["saves"] < history["saves"]:
+        pending["saves"], pending["days"] = history["saves"], {}
+
+
+def fold(history: HistoryFile, pending: PendingHistory, today: date) -> None:
+    """Add the pending days (settled when first read) to ``history`` and forget the oldest.
+    The caller saves it, then empties ``pending``'s days and gives it ``history``'s saves."""
+    merge(history["days"], pending["days"])
+    prune(history["days"], today)
+    history["saves"] = max(history["saves"], pending["saves"]) + 1
+
+
+def add_history(history: History, day: date, used: Mapping[str, int]) -> None:
+    """Add ``used`` (MAC -> bytes) to ``day``'s record."""
+    if used:
+        merge(history, {day.isoformat(): used})
+
+
+def merge(history: History, more: Mapping[str, Mapping[str, int]]) -> None:
+    """Add every day of ``more`` to ``history``."""
+    for day, used in more.items():
+        record = history.setdefault(day, {})
+        for mac, count in used.items():
+            record[mac] = record.get(mac, 0) + count
+
+
+def prune(history: History, today: date, keep: int = HISTORY_DAYS) -> None:
+    """Forget the days more than ``keep`` days before ``today``."""
+    oldest = (today - timedelta(days=keep - 1)).isoformat()
+    for day in [day for day in history if day < oldest]:
+        del history[day]
+
+
+def history_totals(history: Mapping[str, Mapping[str, int]], today: date, days: int) -> Dict[str, int]:
+    """MAC -> bytes in the ``days`` days up to ``today``, today included."""
+    first = (today - timedelta(days=days - 1)).isoformat()
+    totals: Dict[str, int] = {}
+    for day, record in history.items():
+        if first <= day <= today.isoformat():
+            for mac, count in record.items():
+                totals[mac] = totals.get(mac, 0) + count
+    return totals

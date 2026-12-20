@@ -135,6 +135,22 @@ class UsageRecord(TypedDict):
     seconds: Optional[int]  # how long that connection had lasted then; None if the driver doesn't say
 
 
+class HistoryFile(TypedDict):
+    """What each device used, day by day (the watcher's paths.HISTORY)."""
+
+    saves: int  # how many times it was saved: a pending record already in it has fewer
+    days: Dict[str, Dict[str, int]]  # local date (YYYY-MM-DD) -> MAC -> bytes that day
+
+
+class PendingHistory(TypedDict):
+    """What the watcher counted since it last saved the history (paths.HISTORY_PENDING, in /run)."""
+
+    saves: int  # the history's saves when it was last folded in
+    hotspot: Optional[str]  # the started_at of the hotspot whose connections ``devices`` holds
+    devices: Dict[str, UsageRecord]  # the radio's counters, as last read
+    days: Dict[str, Dict[str, int]]  # what isn't in the history yet, as HistoryFile has it
+
+
 class CapDay(TypedDict):
     """The day data_cap_period=daily counts from (the watcher's paths.CAP_DAY)."""
 

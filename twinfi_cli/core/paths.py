@@ -21,6 +21,9 @@ def _env(name: str, default: str) -> Path:
 # Persistent configuration (root-owned). config.json is world-readable so the
 # GUI and `twinfi status` work unprivileged; passwords live in secrets.json (0600).
 CONFIG_DIR = _env("TWINFI_CONFIG_DIR", "/etc/twinfi")
+# Kept across reboots, but not settings: what devices used, day by day.
+DATA_DIR = _env("TWINFI_DATA_DIR", "/var/lib/twinfi")
+HISTORY = DATA_DIR / "history.json"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 
@@ -34,6 +37,9 @@ STOP_REQUEST = RUN_DIR / "stop-requested"  # `twinfi stop` ran: watchers must no
 KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service leaves the hotspot up
 IDLE_SINCE = RUN_DIR / "idle-since"  # the watcher: when the hotspot last had no device (idle_stop)
 USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the start (data_cap)
+# The watcher: history counted since it last saved HISTORY (cheap to write often; kept across hotspots).
+HISTORY_PENDING = RUN_DIR / "history-pending.json"
+HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"

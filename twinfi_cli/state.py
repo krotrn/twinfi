@@ -10,17 +10,21 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from dataclasses import dataclass, field, fields
-from datetime import datetime
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
 from .schema import (
     CapDay,
     FirewallRecord,
+    HistoryFile,
     HotspotJson,
     Join,
     LimitRecord,
+    PendingHistory,
     ResumeOptions,
     UsageRecord,
     conforms,
@@ -191,6 +195,83 @@ def load_cap_day() -> Optional[CapDay]:
     except (OSError, ValueError):
         return None
     return data if conforms(data, CapDay) else None
+
+
+def save_history(history: HistoryFile) -> None:
+    """What each device used, day by day (the watcher; kept across reboots)."""
+    if not paths.DATA_DIR.is_dir():
+        paths.DATA_DIR.mkdir(parents=True)
+        paths.DATA_DIR.chmod(0o755)  # `twinfi usage` reads it without root, whatever the umask
+    fsutil.atomic_write(paths.HISTORY, json.dumps(history, indent=1, sort_keys=True) + "\n", mode=0o644)
+
+
+def load_history(for_update: bool = False) -> HistoryFile:
+    """The watcher's history; none saved without one. Entries that aren't counts are left out.
+    OSError if it can't be read. ``for_update``, to save it again: a damaged file is moved
+    aside (history.json.corrupt-TIME) rather than lost under a new one."""
+    try:
+        data = _read_object(paths.HISTORY)
+    except FileNotFoundError:
+        return {"saves": 0, "days": {}}
+    saves, days = data.get("saves"), data.get("days")
+    if isinstance(saves, int) and not isinstance(saves, bool) and isinstance(days, dict):
+        return {"saves": saves, "days": _days(days)}
+    if for_update and paths.HISTORY.exists():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        os.replace(paths.HISTORY, paths.HISTORY.with_name(f"{paths.HISTORY.name}.corrupt-{stamp}"))
+    return {"saves": 0, "days": {}}
+
+
+def save_pending_history(pending: PendingHistory) -> None:
+    """What the watcher counted since it last saved the history, and the counters it counted from."""
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.HISTORY_PENDING, json.dumps(pending, sort_keys=True) + "\n", mode=0o644)
+
+
+def load_pending_history() -> PendingHistory:
+    """What a watcher counted and didn't save in the history yet; nothing without it."""
+    try:
+        data = _read_object(paths.HISTORY_PENDING)
+    except OSError:
+        data = {}
+    saves, hotspot, devices, days = (data.get(key) for key in ("saves", "hotspot", "devices", "days"))
+    if not isinstance(saves, int) or isinstance(saves, bool) or not isinstance(devices, dict):
+        return {"saves": 0, "hotspot": None, "devices": {}, "days": {}}
+    return {
+        "saves": saves,
+        "hotspot": hotspot if isinstance(hotspot, str) else None,
+        "devices": {str(mac): record for mac, record in devices.items() if conforms(record, UsageRecord)},
+        "days": _days(days) if isinstance(days, dict) else {},
+    }
+
+
+def _read_object(path: Path) -> Dict[str, object]:
+    """A JSON object from ``path``; {} if it isn't valid JSON or not an object. OSError if unreadable."""
+    try:
+        data: object = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return {str(key): value for key, value in data.items()} if isinstance(data, dict) else {}
+
+
+def _is_date(text: object) -> bool:
+    try:
+        return isinstance(text, str) and date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
+
+
+def _days(data: Dict[object, object]) -> Dict[str, Dict[str, int]]:
+    """Date -> MAC -> bytes, without the entries that aren't."""
+    history: Dict[str, Dict[str, int]] = {}
+    for day, record in data.items():
+        if isinstance(record, dict) and _is_date(day):
+            history[str(day)] = {
+                str(mac): count
+                for mac, count in record.items()
+                if isinstance(count, int) and not isinstance(count, bool)
+            }
+    return history
 
 
 def save_join(ssid: str, password: str, hidden: bool) -> None:

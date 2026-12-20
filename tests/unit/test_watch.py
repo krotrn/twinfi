@@ -1,5 +1,8 @@
 """The watcher: when it restarts the hotspot, and how."""
 
+import io
+import os
+import shutil
 import tempfile
 import threading
 import time
@@ -19,7 +22,7 @@ from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
 from twinfi_cli.net import clients, nm, usage
 from twinfi_cli.net.channels import Channel
-from twinfi_cli.services import hotspot, watch
+from twinfi_cli.services import hotspot, lifecycle, watch
 from twinfi_cli.state import HotspotState
 
 
@@ -694,6 +697,7 @@ class DataCapTests(unittest.TestCase):
         mock.patch("sys.stdout").start()
         mock.patch("sys.stderr").start()
         self.addCleanup(mock.patch.stopall)
+        self.addCleanup(lambda: watch.release_history(self.mem))
         self.slow = mock.patch.object(watch, "_slow").start()
         self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
         self.period, self.day = "session", date(2026, 1, 1)
@@ -800,6 +804,196 @@ class DataCapTests(unittest.TestCase):
         state_store.save_cap_day({"day": "2026-01-01", "base": {}})
         state_store.clear()
         self.assertFalse(paths.CAP_DAY.exists())  # it belongs to the hotspot that stopped
+
+    def history(self) -> usage.History:
+        with mock.patch.object(watch, "today", return_value=self.day):  # the days kept are counted back from it
+            self.watcher._save_history(self.mem)
+        return state_store.load_history()["days"]
+
+    def killed(self) -> Tuple[watch.Watcher, watch.Memory]:
+        """The watcher killed (its lock goes with it), and a new one."""
+        watch.release_history(self.mem)
+        return watch.Watcher(hotspot.StartOptions()), watch.Memory()
+
+    def pending_days(self) -> usage.History:
+        return state_store.load_pending_history()["days"]
+
+    def test_keeps_each_days_history(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))  # the start: all of it is today's
+        self.count(st, None, (self.PHONE, 1500))
+        self.day = date(2026, 1, 2)
+        self.count(st, None, (self.PHONE, 400))  # reconnected: a new connection
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1500}, "2026-01-02": {self.PHONE: 400}})
+
+    def test_a_watcher_killed_while_saving_doesnt_count_twice(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        noted = state_store.load_pending_history()
+        self.history()
+        state_store.save_pending_history(noted)  # as if killed between saving the history and the note
+        self.watcher, self.mem = self.killed()
+        self.count(st, None, (self.PHONE, 1200))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1200}})
+
+    def test_counts_whatever_the_lock(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        with mock.patch.object(watch, "_for_hotspot"):  # a command held the lock: usage.json is behind
+            self.count(st, None, (self.PHONE, 1500))
+        self.watcher, self.mem = self.killed()
+        self.count(st, None, (self.PHONE, 1600))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1600}})
+
+    def test_a_short_hotspot_is_saved_when_the_watcher_ends(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1000}})
+
+    def test_makes_the_directory_again(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        self.history()
+        shutil.rmtree(paths.DATA_DIR)  # removed by hand, to start again
+        self.count(make_state(), None, (self.PHONE, 1500))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 500}})
+
+    def test_doesnt_bring_back_what_uninstall_removed(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        shutil.rmtree(paths.RUN_DIR)  # twinfi uninstall, while the watcher ended
+        self.history()
+        self.assertFalse(paths.DATA_DIR.exists())
+        paths.DATA_DIR.mkdir(parents=True)  # --keep-config
+        self.history()
+        self.assertFalse(paths.RUN_DIR.exists())
+
+    def test_doesnt_note_once_uninstall_removed_it(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        shutil.rmtree(paths.RUN_DIR)
+        self.watcher._note_history(make_state(), self.mem, {})
+        self.assertFalse(paths.RUN_DIR.exists())
+
+    def test_one_watcher_keeps_the_history(self) -> None:
+        st, first = make_state(), self.mem
+        self.count(st, None, (self.PHONE, 1000))
+        second = self.mem = watch.Memory()  # `twinfi run` while the service watches
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.count(st, None, (self.PHONE, 1000))
+            self.count(st, None, (self.PHONE, 1500))
+        self.assertIn("Another watcher keeps the usage history", out.getvalue())
+        self.mem = first
+        self.count(st, None, (self.PHONE, 1500))
+        self.history()  # the first watcher ends
+        watch.release_history(first)
+        self.mem = second
+        self.count(st, None, (self.PHONE, 1800))  # and the second takes over where it stopped
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1800}})
+
+    def test_takes_over_after_another_hotspot(self) -> None:
+        devices: usage.Usage = {self.PHONE: {"counted": 0, "last": 900, "seconds": None}}
+        state_store.save_pending_history({"saves": 0, "hotspot": "A", "devices": devices, "days": {}})
+        # This hotspot's count so far: no watcher kept its history (A's watcher held the history).
+        state_store.save_usage({self.PHONE: {"counted": 500, "last": 10, "seconds": None}})
+        st = make_state()
+        self.count(st, None, (self.PHONE, 10))
+        self.count(st, None, (self.PHONE, 50))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 550}})
+
+    def test_takes_over_after_a_watcher_killed_while_saving(self) -> None:
+        state_store.save_history({"saves": 6, "days": {}})
+        state_store.save_pending_history({"saves": 5, "hotspot": "A", "devices": {}, "days": {}})
+        state_store.save_usage({self.PHONE: {"counted": 3000, "last": 10, "seconds": None}})
+        self.count(make_state(), None, (self.PHONE, 10))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 3010}})
+
+    def test_lets_go_of_the_history_after_a_failure(self) -> None:
+        st = make_state()
+        with mock.patch.object(state_store, "load_pending_history", side_effect=ValueError("bad")):
+            self.count(st, None, (self.PHONE, 1000))
+        self.count(st, None, (self.PHONE, 1500))  # the failed count counted nothing: all of it now
+        self.assertEqual(self.pending_days(), {"2026-01-01": {self.PHONE: 1500}})
+
+    def test_makes_its_directory_readable(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))
+        old = os.umask(0o077)
+        try:
+            self.history()
+        finally:
+            os.umask(old)
+        self.assertEqual(paths.DATA_DIR.stat().st_mode & 0o777, 0o755)
+
+    def test_drops_only_the_days_saved_already(self) -> None:
+        st = make_state()
+        state_store.save_history({"saves": 5, "days": {"2025-12-31": {self.PHONE: 7}}})
+        devices: usage.Usage = {self.PHONE: {"counted": 0, "last": 1000, "seconds": None}}
+        state_store.save_pending_history(
+            {"saves": 4, "hotspot": st.started_at, "devices": devices, "days": {"2025-12-31": {self.PHONE: 7}}}
+        )  # saved already: the last watcher was killed before it noted that
+        with mock.patch.object(state_store, "load_history", side_effect=PermissionError("denied")):
+            self.count(st, None, (self.PHONE, 1100))  # so it can't tell yet
+            self.assertEqual(self.pending_days(), {"2025-12-31": {self.PHONE: 7}})  # nothing mixed in
+        self.count(st, None, (self.PHONE, 1500))
+        self.assertEqual(self.history(), {"2025-12-31": {self.PHONE: 7}, "2026-01-01": {self.PHONE: 500}})
+
+    def test_counts_while_the_history_cant_be_read(self) -> None:
+        st = make_state()
+        state_store.save_history({"saves": 4, "days": {"2025-12-31": {self.PHONE: 5}}})
+        with mock.patch.object(state_store, "load_history", side_effect=PermissionError("denied")):
+            self.count(st, None, (self.PHONE, 1100))
+        self.assertEqual(usage.by_device(state_store.load_usage()), {self.PHONE: 1100})  # the data_cap goes on
+        self.count(st, None, (self.PHONE, 1500))
+        self.assertEqual(self.history(), {"2025-12-31": {self.PHONE: 5}, "2026-01-01": {self.PHONE: 1500}})
+        self.assertEqual(state_store.load_history()["saves"], 5)
+
+    def test_counts_only_from_when_it_first_looks(self) -> None:
+        state_store.save_usage({self.PHONE: {"counted": 0, "last": 1000, "seconds": None}})  # before the history
+        self.count(make_state(), None, (self.PHONE, 1200))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 200}})
+
+    def test_keeps_a_damaged_history_aside(self) -> None:
+        paths.DATA_DIR.mkdir(parents=True)
+        paths.HISTORY.write_text("{damaged")
+        self.count(make_state(), None, (self.PHONE, 1000))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1000}})
+        self.assertEqual([p.read_text() for p in paths.DATA_DIR.glob("history.json.corrupt-*")], ["{damaged"])
+
+    def test_doesnt_save_over_a_history_it_cant_read(self) -> None:
+        paths.DATA_DIR.mkdir(parents=True)
+        state_store.save_history({"saves": 1, "days": {"2025-12-31": {self.PHONE: 5}}})
+        self.count(make_state(), None, (self.PHONE, 1000))
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            self.watcher._save_history(self.mem)
+        self.assertEqual(state_store.load_history()["days"], {"2025-12-31": {self.PHONE: 5}})
+        self.assertEqual(self.pending_days(), {"2026-01-01": {self.PHONE: 1000}})  # for the next try
+
+    def test_saves_every_so_often(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        self.assertFalse(paths.HISTORY.exists())  # not at every count: the disk lasts longer
+        self.assertEqual(self.pending_days(), {"2026-01-01": {self.PHONE: 1000}})  # in /run
+        self.mem.history_saved = float("-inf")
+        self.count(st, None, (self.PHONE, 2000))
+        self.assertEqual(state_store.load_history()["days"], {"2026-01-01": {self.PHONE: 2000}})
+        self.assertEqual(self.pending_days(), {})
+
+    def test_a_killed_watchers_counts_carry_over(self) -> None:
+        st = make_state()
+        self.count(st, None, (self.PHONE, 1000))
+        self.count(st, None, (self.PHONE, 1500))  # then killed, before saving the history
+        self.watcher, self.mem = self.killed()
+        self.count(st, None, (self.PHONE, 1600))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1600}})
+
+    def test_a_new_hotspot_keeps_what_wasnt_saved(self) -> None:
+        self.count(make_state(), None, (self.PHONE, 1000))  # then the watcher was killed
+        state_store.clear()  # `twinfi stop`
+        lifecycle.reap_stale()  # and a new start
+        self.assertEqual(self.pending_days(), {"2026-01-01": {self.PHONE: 1000}})
+
+    def test_another_hotspot_counts_from_its_start(self) -> None:
+        watch.follow_hotspot(self.mem, "A", None)
+        self.count(make_state(), None, (self.PHONE, 1000))
+        watch.follow_hotspot(self.mem, "B", None)  # stopped and started by someone else
+        self.count(make_state(started_at="2026-01-02T11:00:00+00:00"), None, (self.PHONE, 300))
+        self.assertEqual(self.history(), {"2026-01-01": {self.PHONE: 1300}})
 
     def test_writes_nothing_once_its_hotspot_stopped(self) -> None:
         st = make_state(started_at="2026-01-02T10:00:00+00:00")
