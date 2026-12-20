@@ -11,13 +11,16 @@ import unittest.mock as mock
 from pathlib import Path
 from typing import List
 
+from tests import documents
 from tests.support import FakeShell, as_root, isolate_paths
+from twinfi_cli.cmd import clients as clients_cmd
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
 from twinfi_cli.cmd.args import Args
 from twinfi_cli.core import output, shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import iface, supervisor
+from twinfi_cli.schema import ClientJson
 from twinfi_cli.services import watch
 
 
@@ -90,6 +93,26 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.hotspot.stop.side_effect = lambda: order.append("hotspot")
         self.assertEqual(hotspot_cmd.cmd_stop(Args()), 0)
         self.assertEqual(order, ["guard", "hotspot"])
+
+
+class ClientListTests(unittest.TestCase):
+    def listing(self, *items: ClientJson) -> List[str]:
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            clients_cmd.print_clients(list(items), active=True)
+        return [line.strip() for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_shows_the_data_used_since_the_start(self) -> None:
+        phone = documents.client(
+            "aa:bb:cc:dd:ee:ff", hostname="phone", download_bytes=2000, upload_bytes=500, used_bytes=9_000_000
+        )
+        header, row = self.listing(phone)[-2:]
+        self.assertEqual(header.split()[:7], ["DEVICE", "MAC", "IP", "DOWN", "UP", "USED", "SIGNAL"])
+        self.assertEqual(row.split()[3:9], ["2.0", "kB", "500", "B", "9.0", "MB"])
+
+    def test_unknown_figures_are_dashes(self) -> None:
+        row = self.listing(documents.client("aa:bb:cc:dd:ee:ff"))[-1]
+        self.assertEqual(row.split()[:6], ["-", "aa:bb:cc:dd:ee:ff", "-", "-", "-", "-"])
 
 
 class PasswordPromptTests(unittest.TestCase):

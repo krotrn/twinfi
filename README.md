@@ -233,7 +233,9 @@ sudo twinfi clients unlimit 192.168.42.17
 
 For each device, `twinfi clients` and the app's *Devices* tab show what it
 downloaded and uploaded during this connection, its signal strength and how
-long it has been connected, as the WiFi driver reports them.
+long it has been connected, as the WiFi driver reports them. `twinfi
+clients` also shows what it used in all since the hotspot started (USED),
+counted across reconnects while a watcher runs.
 
 Devices often call themselves things like `android-3f2a…`. Give one a name
 with `twinfi clients name` (or *Name* in its menu in the app): it shows in

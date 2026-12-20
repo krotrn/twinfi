@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `twinfi clients` has a USED column: what each device used since the
+  hotspot started, across reconnects, as the data cap counts it.
 - The app says when a device uses its data cap and is slowed, like it says
   when one joins: a toast, or a desktop notification that opens the
   *Devices* tab while the app is in the tray. The *Device news* switch in
