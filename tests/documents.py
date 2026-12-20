@@ -35,6 +35,7 @@ def hotspot(
     gateway: Optional[str] = None,
     blocked: Sequence[str] = (),
     notes: Sequence[str] = (),
+    capped: Sequence[str] = (),
 ) -> HotspotJson:
     """``status.hotspot`` of a hotspot on ``base_interface``."""
     return HotspotState(
@@ -49,6 +50,7 @@ def hotspot(
         gateway=gateway,
         blocked=list(blocked),
         notes=list(notes),
+        capped=list(capped),
     ).to_dict()
 
 

@@ -248,6 +248,35 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot()), 10), [])  # started
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot(), clients=[phone]), 15), [phone])
 
+    def test_cap_tracker(self) -> None:
+        up, capped = documents.hotspot(), documents.hotspot(capped=["aa:00:00:00:00:01"])
+        caps = helpers.CapTracker()
+        self.assertEqual(caps.capped(None), [])  # status failed
+        # Already slowed when the app opens: not news.
+        self.assertEqual(caps.capped(documents.status(hotspot=capped)), [])
+        self.assertEqual(caps.capped(documents.status(hotspot=up)), [])  # the cap was raised
+        self.assertEqual(caps.capped(documents.status(hotspot=capped)), ["aa:00:00:00:00:01"])
+        self.assertEqual(caps.capped(documents.status(hotspot=capped)), [])  # said once
+        self.assertEqual(caps.capped(documents.status()), [])  # stopped
+        self.assertEqual(caps.capped(documents.status(hotspot=up)), [])  # started again
+        both = documents.hotspot(capped=["aa:00:00:00:00:01", "aa:00:00:00:00:02"])
+        self.assertEqual(caps.capped(documents.status(hotspot=both)), ["aa:00:00:00:00:01", "aa:00:00:00:00:02"])
+
+    def test_capped_message(self) -> None:
+        phone = documents.client("aa:00:00:00:00:01", hostname="Pixel")
+        config = documents.status_config(device_names={"aa:00:00:00:00:02": "TV"})
+        data = documents.status(hotspot=documents.hotspot(), clients=[phone], config=config)
+        self.assertEqual(helpers.capped_message(["aa:00:00:00:00:01"], data), "Pixel used its data cap and was slowed")
+        self.assertEqual(
+            helpers.capped_message(["aa:00:00:00:00:01", "aa:00:00:00:00:02", "aa:00:00:00:00:03"], data),
+            "3 devices used their data cap and were slowed: Pixel, TV, aa:00:00:00:00:03",
+        )
+        nameless = documents.status(hotspot=documents.hotspot(), clients=[documents.client("aa:00:00:00:00:03")])
+        self.assertEqual(
+            helpers.capped_message(["aa:00:00:00:00:03"], nameless),
+            "aa:00:00:00:00:03 used its data cap and was slowed",
+        )
+
     def test_devices_summary(self) -> None:
         phone = documents.client("aa:00:00:00:00:01")
         self.assertEqual(helpers.devices_summary([phone], None), "1")

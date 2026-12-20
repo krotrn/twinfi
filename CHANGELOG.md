@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The app says when a device uses its data cap and is slowed, like it says
+  when one joins: a toast, or a desktop notification that opens the
+  *Devices* tab while the app is in the tray. The *Device news* switch in
+  *Settings* turns both off.
 - How much data the hotspot carried. `twinfi status` says how much all
   devices used since the start ("1.2 GB used since the start"), devices that
   left included when the watcher counted them, and so do the app's Hotspot

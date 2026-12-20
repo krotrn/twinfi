@@ -164,7 +164,8 @@ class SettingsPage:
     def _build_notifications(self) -> None:
         group = Adw.PreferencesGroup(title="Notifications")
         self.notify_joins_row, self.notify_joins = switch_row(
-            "When a device joins", "Say which device joined the hotspot; a notification if the window is hidden"
+            "Device news",
+            "Say when a device joins or is slowed by the data cap; a notification if the window is hidden",
         )
         self.notify_joins.set_active(self.window.notify_joins)
         self.notify_joins.connect("notify::active", self._on_notify_joins)
