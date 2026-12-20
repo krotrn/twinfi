@@ -201,6 +201,15 @@ class NftablesTests(unittest.TestCase):
         [caveat] = firewall.caveats(AP, firewall.apply(AP, NET))
         self.assertIn(f"UDP 67 and UDP/TCP 53 on {AP}", caveat)
 
+    def test_ipv6_tables_only_matter_with_ipv6(self) -> None:
+        sh = FakeShell(["nft"]).install(self)
+        ruleset = "table ip6 filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n }\n}"
+        sh.on("nft", "list", "ruleset", stdout=ruleset)
+        record = firewall.apply(AP, NET)
+        self.assertEqual(firewall.caveats(AP, record), [])
+        [caveat] = firewall.caveats(AP, record, ipv6=True)
+        self.assertIn(f"UDP 67 and UDP/TCP 53, ICMPv6 and UDP 547 on {AP}", caveat)
+
     def test_no_note_when_forwarding_is_allowed(self) -> None:
         FakeShell(["nft"]).install(self).on("nft", "list", "ruleset", stdout="table ip twinfi {\n}")
         self.assertEqual(firewall.caveats(AP, firewall.apply(AP, NET)), [])

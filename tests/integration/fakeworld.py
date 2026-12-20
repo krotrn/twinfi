@@ -19,7 +19,7 @@ from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, Ty
 
 from twinfi_cli.schema import conforms, problems
 
-TOOLS = ("iw", "ip", "nmcli", "hostapd", "dnsmasq", "hostapd_cli", "iptables", "tc", "lspci", "lsusb")
+TOOLS = ("iw", "ip", "nmcli", "hostapd", "dnsmasq", "hostapd_cli", "iptables", "ip6tables", "tc", "lspci", "lsusb")
 
 ROOT = Path(os.environ.get("TWINFI_FAKE_ROOT", "."))
 WORLD = ROOT / "world.json"
@@ -81,6 +81,9 @@ class World(_World, total=False):
     tc: List[str]  # tc commands
     metered: str  # what `nmcli -g METERED general` prints
     nm_version: str  # what `nmcli --version` reports
+    ipv6_uplink: bool  # the computer's own connection has IPv6 (a default route)
+    ip6tables: List[str]  # rules, as iptables has them
+    addrs6: List[str]  # IPv6 addresses twinfi added
 
 
 # A tool's output, or ("daemon", pidfile) for one that forks into the background.
@@ -247,9 +250,30 @@ def ip(w: World, a: List[str]) -> Output:
     if a[:2] == ["addr", "add"]:
         w["addrs"].append(a[2])
         return ""
-    if a[:2] in (["addr", "flush"], ["link", "set"]):
+    if a[:3] == ["-4", "addr", "flush"] or a[:2] == ["link", "set"]:
         return ""
+    if a[:1] == ["-6"]:
+        return _ip6(w, a[1:])
     fail(f"fake ip: unsupported {a}")
+
+
+def _ip6(w: World, a: List[str]) -> Output:
+    if a[:2] == ["addr", "flush"]:
+        return ""
+    if a[:2] == ["route", "get"]:
+        if not w.get("ipv6_uplink"):
+            fail("RTNETLINK answers: Network is unreachable", 2)
+        return f"{a[2]} from :: via fe80::1 dev wlo1 proto ra src 2001:db8:1::5 metric 600\n"
+    if a[:3] in (["-o", "addr", "show"], ["route", "show", "table"]):
+        return ""
+    if a[:2] == ["addr", "replace"]:
+        if a[2] not in w.setdefault("addrs6", []):
+            w["addrs6"].append(a[2])
+        return ""
+    if a[:2] == ["addr", "del"]:
+        w.setdefault("addrs6", []).remove(a[2])
+        return ""
+    fail(f"fake ip -6: unsupported {a}")
 
 
 def nmcli(w: World, a: List[str]) -> Output:
@@ -353,13 +377,21 @@ def _station_dump(station: Station, iface: str) -> str:
 
 
 def iptables(w: World, a: List[str]) -> Output:
+    return _rules(w["iptables"], a)
+
+
+def ip6tables(w: World, a: List[str]) -> Output:
+    return _rules(w.setdefault("ip6tables", []), a)
+
+
+def _rules(rules: List[str], a: List[str]) -> Output:
     table, op, chain = a[a.index("-t") + 1], a[3], a[4]
     rule = " ".join([table, chain, *a[6 if op == "-I" else 5 :]])
     if op == "-I":
-        w["iptables"].append(rule)
+        rules.append(rule)
         return ""
-    if rule in w["iptables"]:
-        w["iptables"].remove(rule)
+    if rule in rules:
+        rules.remove(rule)
         return ""
     fail("iptables: Bad rule (does a matching rule exist in that chain?).", 1)
 
@@ -381,6 +413,7 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
     "dnsmasq": dnsmasq,
     "hostapd_cli": hostapd_cli,
     "iptables": iptables,
+    "ip6tables": ip6tables,
     "tc": tc,
     "lspci": silent,
     "lsusb": silent,

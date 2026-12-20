@@ -43,6 +43,7 @@ class StartContext:
     security: str = "auto"  # the profile's security setting
     metered: bool = False  # tell Android devices the connection is metered
     isolate: bool = False  # keep devices from reaching each other
+    ipv6: bool = False  # give devices IPv6 too (hostapd and p2p; NetworkManager notes it can't)
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:

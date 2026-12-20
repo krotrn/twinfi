@@ -14,7 +14,7 @@ from twinfi_cli.core import paths
 from twinfi_cli.core.errors import AlreadyRunning, HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import clients
+from twinfi_cli.net import clients, ipv6
 from twinfi_cli.net.strategies import StartContext
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot, lifecycle, overview
@@ -34,8 +34,23 @@ class StartTests(ServiceTestCase):
         # It may be a hotspot that still runs: don't treat it as no hotspot at all.
         state_store.save_usage({"aa:bb:cc:dd:ee:ff": {"counted": 1, "last": 0, "seconds": None}})
         paths.STATE_PATH.write_text("{not json")
-        lifecycle.reap_stale()
+        with mock.patch.object(ipv6, "clean_up") as clean_up:
+            lifecycle.reap_stale()
         self.assertNotEqual(state_store.load_usage(), {})
+        clean_up.assert_not_called()
+
+    def test_undoes_the_ipv6_sharing_a_killed_start_left(self) -> None:
+        # Killed before its state was saved: whatever mode the next start uses, it's undone.
+        with mock.patch.object(ipv6, "clean_up") as clean_up:
+            lifecycle.reap_stale()
+            clean_up.assert_called_once()
+            state_store.save(make_state())
+            with (
+                mock.patch("twinfi_cli.net.strategies.for_state"),
+                mock.patch.object(lifecycle, "is_alive", return_value=False),
+            ):
+                lifecycle.reap_stale()
+            self.assertEqual(clean_up.call_count, 2)
 
     def test_first_available_strategy_wins(self) -> None:
         a, b = FakeStrategy("a", reason="missing"), FakeStrategy("b")
@@ -300,7 +315,13 @@ class DataUsedTests(unittest.TestCase):
 
 class StopStatusTests(ServiceTestCase):
     def test_stop(self) -> None:
-        self.assertIsNone(hotspot.stop())
+        with mock.patch.object(ipv6, "clean_up") as clean_up:
+            self.assertIsNone(hotspot.stop())
+        clean_up.assert_called_once()  # no hotspot, but a killed start's IPv6 sharing may be left
+        paths.STATE_PATH.write_text("{not json")  # may be a hotspot that still runs
+        with mock.patch.object(ipv6, "clean_up") as clean_up:
+            self.assertIsNone(hotspot.stop())
+        clean_up.assert_not_called()
         state_store.save(make_state())
         strategy = mock.Mock()
         with mock.patch("twinfi_cli.net.strategies.for_state", return_value=strategy):

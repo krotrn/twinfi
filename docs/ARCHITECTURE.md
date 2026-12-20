@@ -287,6 +287,35 @@ back out of it, so devices can't reach each other through this computer
 either. Wi-Fi Direct and NetworkManager before 1.28 can't isolate, so those
 methods report themselves unavailable rather than start without it.
 
+With the profile's `ipv6` set (hostapd and Wi-Fi Direct), `net/ipv6.py`
+gives devices a unique local /64 made from `/etc/machine-id` (the same on
+every start), advertised by dnsmasq (SLAAC, DNS by stateless DHCPv6), and
+masquerades it to the uplink (NAT66) with the same firewall as IPv4:
+`ip6tables`, an `ip6 twinfi` nftables table, or firewalld direct rules; with
+forwarding on, they also drop anything else routed to the devices and, if
+forwarding was off (Linux then forwards no IPv6 at all, whatever an
+interface's own setting), anything forwarded that isn't the hotspot's, so
+this computer doesn't become a router between its other networks. Another
+IPv6 router started meanwhile (Docker, libvirt) is held back until the
+hotspot stops, and stop turns forwarding off as it found it, as with IPv4:
+restart such a service after. The
+rules come before dnsmasq starts, so devices never get a route that leads
+nowhere. Turning on IPv6 forwarding makes the kernel ignore router
+advertisements on interfaces with `accept_ra=1`, so those (and `default`, for
+interfaces plugged in later; not the hotspot's) get `accept_ra=2` while the
+hotspot runs, and interfaces whose own `forwarding` differed get it back on
+stop. What was shared (sysctls, rules, address) is kept in
+`/run/twinfi/ipv6-shared.json` until it is undone, so if twinfi is killed
+before the state is saved, the next start (in any mode) or stop undoes it first. The uplink
+is the interface `ip -6 route get` picks for an internet address (policy
+routing included), with a global source address that isn't unique local
+(NAT66 sends from it). Without one, or if any of it
+fails, the hotspot starts with IPv4 and a note says why. NetworkManager only
+shares IPv6 with a prefix delegated by the network, so its modes note that
+IPv6 needs hostapd mode. Devices with only a unique local address prefer
+IPv4 for sites that have both (RFC 6724), so this mostly serves IPv6-only
+sites.
+
 ### No shell, no secrets in argv
 
 `core/shell.run` takes argv lists only (no `shell=True` anywhere). Passwords

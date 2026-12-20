@@ -123,7 +123,7 @@ class HostapdStrategy(Strategy):
         note = _security_note(ctx, offered_wpa3, cfg.wpa3)
         if note:
             state.notes.append(note)
-        share_connection(ap, tx, state, metered=ctx.metered, isolate=ctx.isolate)
+        share_connection(ap, tx, state, metered=ctx.metered, isolate=ctx.isolate, ipv6=ctx.ipv6)
         state.allowed_macs = list(ctx.allowed_macs)
         state.blocked = list(ctx.blocked)
         return state

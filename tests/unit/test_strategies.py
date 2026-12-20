@@ -9,7 +9,7 @@ from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import hostapd, strategies, wpa
+from twinfi_cli.net import hostapd, ipv6, strategies, wpa
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.strategies import p2p_group
 from twinfi_cli.net.supervisor import Daemon
@@ -214,6 +214,76 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(paths.HOSTAPD_CONF.exists())
         self.assertFalse(nm_conf.exists())
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def ipv6_shell(self, uplink: bool = True) -> FakeShell:
+        sh = ap_mode_shell(self, tools=("hostapd", "dnsmasq", "nmcli", "iptables", "ip6tables"))
+        if uplink:
+            route = f"{ipv6.PROBE} from :: via fe80::1 dev wlo1 proto ra src 2001:db8::5 metric 600\n"
+            sh.on("ip", "-6", "route", "get", ipv6.PROBE, stdout=route)
+        return sh
+
+    def start_ipv6(self) -> HotspotState:
+        c = ctx()
+        c.ipv6 = True
+        with Transaction() as tx:
+            state = strategies.HostapdStrategy().start(c, tx)
+            tx.commit()
+        return state
+
+    def test_ipv6_for_devices(self) -> None:
+        sh = self.ipv6_shell()
+        state = self.start_ipv6()
+        prefix = state.ipv6.get("prefix", "")
+        self.assertTrue(prefix.startswith("fd") and prefix.endswith("::/64"))
+        conf = paths.DNSMASQ_CONF.read_text()
+        self.assertIn("enable-ra\n", conf)
+        self.assertIn(f"listen-address={state.ipv6.get('gateway')}\n", conf)
+        self.assertTrue(sh.matching("ip6tables", "-w", "-t", "nat", "-I", "POSTROUTING"))
+        # Shared before dnsmasq starts advertising it: devices never get a route that leads nowhere.
+        ip6 = sh.calls.index(next(iter(sh.matching("ip6tables"))))
+        self.assertLess(ip6, sh.calls.index(next(iter(sh.matching("ip", "-6", "addr", "replace")))))
+        strategies.HostapdStrategy().stop(state)
+        self.assertTrue(sh.matching("ip6tables", "-w", "-t", "nat", "-D", "POSTROUTING"))
+        self.assertEqual(paths.IPV6_CONF.joinpath("all", "forwarding").read_text().strip(), "0")
+
+    def test_an_ipv4_start_clears_what_a_crashed_ipv6_one_left(self) -> None:
+        sh = self.ipv6_shell()
+        ipv6.share("wlo1_ap", ipv6.machine_prefix())  # then killed before its state was saved
+        with Transaction() as tx:
+            strategies.HostapdStrategy().start(ctx(), tx)
+            tx.commit()
+        self.assertEqual(paths.IPV6_CONF.joinpath("all", "forwarding").read_text().strip(), "0")
+        self.assertTrue(sh.matching("ip6tables", "-w", "-t", "nat", "-D", "POSTROUTING"))
+
+    def test_ipv6_without_an_ipv6_connection(self) -> None:
+        sh = self.ipv6_shell(uplink=False)
+        state = self.start_ipv6()
+        self.assertEqual(state.ipv6, {})
+        self.assertNotIn("enable-ra", paths.DNSMASQ_CONF.read_text())
+        self.assertFalse(sh.matching("ip6tables"))
+        self.assertTrue(any("no IPv6" in note for note in state.notes))
+
+    def test_ipv6_that_cant_be_set_up_leaves_ipv4(self) -> None:
+        sh = self.ipv6_shell()
+        sh.on("ip6tables", "-w", "-t", "nat", "-I", rc=1, stderr="can't initialize ip6tables table `nat'")
+        state = self.start_ipv6()
+        self.assertEqual(state.ipv6, {})
+        self.assertEqual(state.gateway, "10.42.42.1")
+        self.assertNotIn("enable-ra", paths.DNSMASQ_CONF.read_text())
+        self.assertTrue(any("IPv6" in note and "nat" in note for note in state.notes))
+
+    def test_a_failed_start_takes_ipv6_back(self) -> None:
+        sh = self.ipv6_shell()
+
+        def dnsmasq_fails() -> None:
+            if self.sup.started[-1] == "dnsmasq":
+                raise SetupError("dnsmasq: failed to bind DHCP server socket")
+
+        self.sup.on_start = dnsmasq_fails
+        with self.assertRaises(SetupError):
+            self.start_ipv6()
+        self.assertTrue(sh.matching("ip6tables", "-w", "-t", "nat", "-D", "POSTROUTING"))
+        self.assertEqual(paths.IPV6_CONF.joinpath("all", "forwarding").read_text().strip(), "0")
 
     def test_allowlist_and_hidden(self) -> None:
         ap_mode_shell(self)
@@ -443,6 +513,16 @@ class NmStrategyTests(unittest.TestCase):
         self.assertTrue(sh.called("nmcli", "connection", "delete", "id", "twinfi-hotspot"))
         self.assertFalse(keyfile.exists())
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
+
+    def test_ipv6_needs_hostapd_mode(self) -> None:
+        ap_mode_shell(self)
+        c = ctx()
+        c.ipv6 = True
+        with Transaction() as tx:
+            state = strategies.NmVirtualStrategy().start(c, tx)
+            tx.commit()
+        self.assertIn("IPv6 for devices needs hostapd mode", " ".join(state.notes))
+        self.assertEqual(state.ipv6, {})
 
     def test_activation_failure_rolls_back(self) -> None:
         sh = ap_mode_shell(self)

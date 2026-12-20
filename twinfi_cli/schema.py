@@ -29,6 +29,7 @@ class Settings(TypedDict):
     data_cap: Optional[int]  # MB each device may use before it is slowed; None: no cap
     data_cap_period: str  # "session" (until the hotspot stops) or "daily" (from midnight)
     isolate: bool  # devices on the hotspot can't reach each other
+    ipv6: bool  # give devices IPv6 too (hostapd and Wi-Fi Direct modes)
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
     hidden: bool
@@ -60,6 +61,19 @@ class FirewallRecord(TypedDict, total=False):
     backend: str  # "iptables", "nftables" or "firewalld"
     ip_forward_prev: str  # net.ipv4.ip_forward before the start
     data: Dict[str, List[str]]  # the backend's own undo data
+
+
+class Ipv6Record(TypedDict, total=False):
+    """IPv6 for the hotspot's devices (:func:`twinfi_cli.net.ipv6.share`), so stop can undo it; {} for none."""
+
+    prefix: str  # the devices' /64, a unique local one
+    gateway: str  # this computer's address in it
+    backend: str  # the firewall: "iptables", "nftables" or "firewalld"
+    isolated: bool  # with the rule that keeps devices apart
+    forwarding_prev: str  # net.ipv6.conf.all.forwarding before the start
+    forwarding_kept: Dict[str, str]  # interface -> its own forwarding then, where it differed from all's
+    accept_ra_prev: Dict[str, str]  # interface (or "default") -> its accept_ra then, for those set to 2
+    fenced: bool  # forwarding was off, so nothing but the hotspot's traffic may be forwarded
 
 
 class LimitRecord(TypedDict):
@@ -124,6 +138,7 @@ class HotspotJson(TypedDict):
     profile: Optional[str]
     metered: bool  # Android devices are told the connection is metered
     isolated: bool  # devices can't reach each other
+    ipv6: Ipv6Record  # {} without IPv6 for devices
     capped: List[str]  # devices slowed for passing the data_cap
 
 

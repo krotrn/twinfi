@@ -6,7 +6,7 @@ Shape on disk (config.json, world-readable)::
       "active_profile": "default",
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
-                               "isolate": false, "idle_stop": null, "data_cap": null,
+                               "isolate": false, "ipv6": false, "idle_stop": null, "data_cap": null,
                                "data_cap_period": "session",
                                "allowed_macs": null, "blocked_macs": null,
                                "client_limits": null, "client_caps": null, "guest_passes": null}},
@@ -41,6 +41,7 @@ PROFILE_KEYS = (
     "interface",
     "hidden",
     "isolate",
+    "ipv6",
     "idle_stop",
     "data_cap",
     "data_cap_period",
@@ -65,6 +66,7 @@ DEFAULT_PROFILE: Profile = {
     "interface": None,  # auto-detect
     "hidden": False,  # don't broadcast the network name
     "isolate": False,  # keep devices on the hotspot from reaching each other
+    "ipv6": False,  # give devices IPv6 too: a unique local prefix, NAT66 to the uplink (hostapd, p2p)
     "idle_stop": None,  # minutes with no device connected before the watcher stops the hotspot; None: never
     "data_cap": None,  # MB each device may use before the watcher slows it; None: no cap
     "data_cap_period": "session",  # data_cap counts since the start; "daily": since midnight
@@ -105,7 +107,7 @@ def _flag(val: object) -> bool:
     try:
         return validate.flag(str(val))
     except UsageError:
-        return False  # hidden and isolate are off unless asked for
+        return False  # hidden, isolate and ipv6 are off unless asked for
 
 
 def _idle_stop(val: object) -> Optional[int]:
@@ -208,6 +210,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "interface": interface,
         "hidden": _flag(raw("hidden")),
         "isolate": _flag(raw("isolate")),
+        "ipv6": _flag(raw("ipv6")),
         "idle_stop": _idle_stop(raw("idle_stop")),
         "data_cap": _data_cap(raw("data_cap")),
         "data_cap_period": _choice("data_cap_period", raw("data_cap_period"), DEFAULT_PROFILE["data_cap_period"]),
@@ -289,6 +292,7 @@ def settings_of(profile: Settings) -> Settings:
         "interface": profile["interface"],
         "hidden": profile["hidden"],
         "isolate": profile["isolate"],
+        "ipv6": profile["ipv6"],
         "idle_stop": profile["idle_stop"],
         "data_cap": profile["data_cap"],
         "data_cap_period": profile["data_cap_period"],

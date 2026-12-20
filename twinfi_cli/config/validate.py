@@ -286,6 +286,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "interface": interface,
     "hidden": flag,
     "isolate": flag,
+    "ipv6": flag,
     "idle_stop": idle_stop,
     "data_cap": data_cap,
     "data_cap_period": data_cap_period,
@@ -301,6 +302,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
 _UNSET: Dict[str, Value] = {
     "hidden": False,
     "isolate": False,
+    "ipv6": False,
     "band": "auto",
     "channel": "auto",
     "method": "auto",
