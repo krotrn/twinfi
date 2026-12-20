@@ -119,6 +119,16 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(model.normalize({"metered": "bogus"})["metered"], "auto")
         self.assertEqual(model.settings_of(model.normalize({"metered": "yes"}))["metered"], "yes")
 
+    def test_data_cap_period(self) -> None:
+        for value, expected in (("session", "session"), ("Daily", "daily"), ("", "session")):
+            self.assertEqual(validate.profile_value("data_cap_period", value), expected)
+        with self.assertRaises(UsageError):
+            validate.profile_value("data_cap_period", "weekly")
+        self.assertEqual(model.normalize({"ssid": "Old"})["data_cap_period"], "session")
+        self.assertEqual(model.normalize({"data_cap_period": "hourly"})["data_cap_period"], "session")
+        settings = model.settings_of(model.normalize({"data_cap_period": "daily"}))
+        self.assertEqual(settings["data_cap_period"], "daily")
+
     def test_client_limits(self) -> None:
         value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 8000, "11:22:33:44:55:66": 500})

@@ -7,6 +7,7 @@ Shape on disk (config.json, world-readable)::
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
                                "isolate": false, "idle_stop": null, "data_cap": null,
+                               "data_cap_period": "session",
                                "allowed_macs": null, "blocked_macs": null,
                                "client_limits": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
@@ -41,6 +42,7 @@ PROFILE_KEYS = (
     "isolate",
     "idle_stop",
     "data_cap",
+    "data_cap_period",
     "allowed_macs",
     "blocked_macs",
     "client_limits",
@@ -62,6 +64,7 @@ DEFAULT_PROFILE: Profile = {
     "isolate": False,  # keep devices on the hotspot from reaching each other
     "idle_stop": None,  # minutes with no device connected before the watcher stops the hotspot; None: never
     "data_cap": None,  # MB each device may use before the watcher slows it; None: no cap
+    "data_cap_period": "session",  # data_cap counts since the start; "daily": since midnight
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
@@ -119,7 +122,7 @@ def _data_cap(val: object) -> Optional[int]:
 
 
 def _choice(key: str, val: object, default: str) -> str:
-    """band, channel, width, security, metered or method."""
+    """band, channel, width, security, metered, data_cap_period or method."""
     if val is None or val == "":
         return default
     try:
@@ -178,6 +181,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "isolate": _flag(raw("isolate")),
         "idle_stop": _idle_stop(raw("idle_stop")),
         "data_cap": _data_cap(raw("data_cap")),
+        "data_cap_period": _choice("data_cap_period", raw("data_cap_period"), DEFAULT_PROFILE["data_cap_period"]),
         "allowed_macs": _mac_list(raw("allowed_macs")),
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
@@ -256,6 +260,7 @@ def settings_of(profile: Settings) -> Settings:
         "isolate": profile["isolate"],
         "idle_stop": profile["idle_stop"],
         "data_cap": profile["data_cap"],
+        "data_cap_period": profile["data_cap_period"],
         "allowed_macs": profile["allowed_macs"],
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],

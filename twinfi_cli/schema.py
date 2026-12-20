@@ -27,6 +27,7 @@ class Settings(TypedDict):
     metered: str  # "auto" (like the computer's own connection), "yes" or "no"
     idle_stop: Optional[int]  # minutes with no device before the hotspot stops; None: never
     data_cap: Optional[int]  # MB each device may use before it is slowed; None: no cap
+    data_cap_period: str  # "session" (until the hotspot stops) or "daily" (from midnight)
     isolate: bool  # devices on the hotspot can't reach each other
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
     interface: Optional[str]  # None: detect
@@ -130,6 +131,13 @@ class UsageRecord(TypedDict):
     counted: int  # bytes of its earlier connections
     last: int  # bytes of its latest connection, as last read
     seconds: Optional[int]  # how long that connection had lasted then; None if the driver doesn't say
+
+
+class CapDay(TypedDict):
+    """The day data_cap_period=daily counts from (the watcher's paths.CAP_DAY)."""
+
+    day: str  # the local date, as YYYY-MM-DD
+    base: Dict[str, int]  # MAC -> bytes it had used since the start when the day began
 
 
 class ClientJson(TypedDict):

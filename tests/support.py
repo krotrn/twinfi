@@ -55,6 +55,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "KEEP_MARKER": run / "keep-hotspot",
         "IDLE_SINCE": run / "idle-since",
         "USAGE": run / "usage.json",
+        "CAP_DAY": run / "cap-day.json",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
         "STOP_REQUEST": run / "stop-requested",
@@ -76,6 +77,11 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "IP_FORWARD": root / "ip_forward",
         "RESOLV_CONF": etc / "resolv.conf",
     }
+    # A path added to core/paths.py but not here would be the real one: tests would write /run.
+    for name in dir(paths):
+        value = getattr(paths, name)
+        if isinstance(value, Path) and value.is_relative_to(paths.RUN_DIR) and name not in values:
+            raise AssertionError(f"isolate_paths doesn't move paths.{name}")
     values["SYSFS_NET"].mkdir(parents=True, exist_ok=True)
     values["IP_FORWARD"].write_text("0\n")
     for name, value in values.items():

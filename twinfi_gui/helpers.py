@@ -126,6 +126,14 @@ METERED = Choices.of(
     },
 )
 
+DATA_CAP_PERIOD = Choices.of(
+    validate.DATA_CAP_PERIODS,
+    {
+        "session": ("While the hotspot runs", "A device past the cap stays slow until the hotspot stops"),
+        "daily": ("Every day", "The cap starts again at midnight"),
+    },
+)
+
 
 def security_note(security: str, method: str) -> str:
     """The Security row's subtitle: what the choice means with the chosen method."""
@@ -181,7 +189,7 @@ def data_cap_options(mb: Optional[int]) -> Choices:
     sizes = sorted(set(DATA_CAP_PRESETS) | ({mb} if mb else set()))
     return Choices(
         [Choice("off", "No cap", "Devices use as much as they like")]
-        + [Choice(str(s), units.megabytes(s), "Then that device is slowed until the hotspot stops") for s in sizes]
+        + [Choice(str(s), units.megabytes(s), "Then that device is slowed") for s in sizes]
     )
 
 
@@ -202,6 +210,7 @@ class NetworkForm:
     allowed_macs: List[str]  # empty: anyone with the password
     idle_stop: str  # "off" or minutes
     data_cap: str  # "off" or MB per device
+    data_cap_period: str  # "session" or "daily"
 
     def unwatched_note(self, autostart: Optional[AutostartJson]) -> Optional[str]:
         """What to say when this form asks for what only the watcher does, on a system where a
@@ -237,6 +246,7 @@ class NetworkForm:
             "allowed_macs": ",".join(self.allowed_macs),
             "idle_stop": self.idle_stop,
             "data_cap": self.data_cap,
+            "data_cap_period": self.data_cap_period,
         }
 
 

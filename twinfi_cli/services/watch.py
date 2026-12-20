@@ -36,7 +36,7 @@ import threading
 import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional, Set
 
 from .. import state as state_store
@@ -45,6 +45,7 @@ from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
 from ..net import channels, clients, nm, usage
+from ..schema import CapDay
 from ..state import HotspotState
 from . import hotspot
 
@@ -78,6 +79,7 @@ class Memory:
     # What each device used (paths.USAGE). Kept across the watcher's restarts of the
     # hotspot, so a restart doesn't reset anyone's data_cap.
     usage: Optional[usage.Usage] = None
+    cap_day: Optional[CapDay] = None  # where today began in ``usage`` (data_cap_period=daily)
     hotspot: Optional[str] = None  # the started_at of the hotspot watched; see follow_hotspot
 
 
@@ -155,6 +157,16 @@ def data_cap(st: HotspotState) -> Optional[int]:
     return model.profile_or_active(store.load(), st.profile)["data_cap"]
 
 
+def data_cap_period(st: HotspotState) -> str:
+    """The data_cap_period of the profile ``st`` runs, read now, like :func:`data_cap`."""
+    return model.profile_or_active(store.load(), st.profile)["data_cap_period"]
+
+
+def today() -> date:
+    """The local date: data_cap_period=daily starts again at midnight here."""
+    return datetime.now().astimezone().date()
+
+
 def _slow(st: HotspotState, over: Set[str]) -> None:
     """Bring the devices slowed for the data_cap in line with ``over``, saying who changed.
     Nothing if ``st`` is no longer the recorded hotspot: ``over`` was counted on another."""
@@ -163,8 +175,9 @@ def _slow(st: HotspotState, over: Set[str]) -> None:
         if current is None or current.started_at != st.started_at:
             return
         slowed, released = hotspot.apply_data_cap(over)
+    until = usage.slowed_until(data_cap_period(st))
     for mac in slowed:
-        output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps until the hotspot stops.")
+        output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps {until}.")
     for mac in released:
         output.info(f"{mac} is under the data_cap now; no longer slowed.")
 
@@ -188,6 +201,7 @@ def follow_hotspot(mem: Memory, started_at: str, own: Optional[str]) -> None:
     no count and no idle time of the last one's; the watcher's own restart keeps them."""
     if mem.hotspot is not None and mem.hotspot != started_at and started_at != own:
         mem.usage = None
+        mem.cap_day = None
         mem.idle_since = None
     mem.hotspot = started_at
 
@@ -205,6 +219,21 @@ def _for_hotspot(st: HotspotState, write: Callable[[], None]) -> bool:
             return True
     except TwinfiError:  # another action holds the lock: the next look writes it
         return False
+
+
+def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
+    """Where today began in ``counted``, the count before this look: what each device had
+    used then. Noted whatever data_cap_period is, so a switch to daily counts from midnight.
+    Kept in paths.CAP_DAY for the next watcher, which without it counts from its first look."""
+    day = today().isoformat()
+    noted: Optional[CapDay] = mem.cap_day or state_store.load_cap_day()  # else an earlier watcher's
+    if noted is None or noted["day"] < day:  # ISO dates; a clock put back isn't a new day
+        noted = {"day": day, "base": usage.by_device(counted)}
+    if noted is not mem.cap_day or not paths.CAP_DAY.exists():  # new, or a restart removed it
+        current = noted
+        _for_hotspot(st, lambda: state_store.save_cap_day(current))
+    mem.cap_day = noted
+    return noted
 
 
 def _record_idle(st: HotspotState, mem: Memory, now: float) -> None:
@@ -364,10 +393,12 @@ class Watcher:
             if mem.usage is None:
                 mem.usage = state_store.load_usage()  # an earlier watcher's count
             counted = mem.usage
+            day = _note_day(st, mem, counted)
             changed = usage.tally(counted, clients.stations(st))
             if changed or (counted and not paths.USAGE.exists()):  # also after a restart removed it
                 _for_hotspot(st, lambda: state_store.save_usage(counted))
-            over = usage.over_cap(mem.usage, data_cap(st))
+            base = day["base"] if data_cap_period(st) == "daily" else None
+            over = usage.over_cap(counted, data_cap(st), base)
             if over != set(st.capped):
                 _slow(st, over)
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next time

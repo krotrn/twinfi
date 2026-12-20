@@ -26,6 +26,8 @@ SECURITY = ("auto", "wpa2")
 # Whether Android devices are told the connection is metered, so they save data.
 # "auto": when the computer's own connection is metered, as NetworkManager judges it.
 METERED = ("auto", "yes", "no")
+# What data_cap counts: "session", since the hotspot started; "daily", since midnight.
+DATA_CAP_PERIODS = ("session", "daily")
 # The longest name you can give a device.
 DEVICE_NAME_MAX = 40
 # The longest idle_stop, in minutes: a day.
@@ -204,6 +206,13 @@ def data_cap(value: str) -> Optional[int]:
     return mb
 
 
+def data_cap_period(value: str) -> str:
+    value = value.strip().lower()
+    if value not in DATA_CAP_PERIODS:
+        raise UsageError("data_cap_period must be 'session' (until the hotspot stops) or 'daily' (from midnight).")
+    return value
+
+
 # A profile setting's value, as the validators return it.
 Value = Union[str, bool, int, List[str], Dict[str, int], None]
 
@@ -221,6 +230,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "isolate": flag,
     "idle_stop": idle_stop,
     "data_cap": data_cap,
+    "data_cap_period": data_cap_period,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
     "client_limits": limit_map,
@@ -237,6 +247,7 @@ _UNSET: Dict[str, Value] = {
     "width": "auto",
     "security": "auto",
     "metered": "auto",
+    "data_cap_period": "session",
 }
 
 

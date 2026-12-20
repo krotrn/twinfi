@@ -200,6 +200,12 @@ it lists them in the state's `capped` and gives them a `clients.CAPPED_KBPS`
 limit. `clients.effective_kbps()` is the one rule for a device's speed, so
 `clients limit`, a profile's new `client_limits` and the cap agree: a capped
 device runs no faster than the cap's speed until the cap is raised or off.
+With `data_cap_period=daily` the cap counts `usage.since()` a baseline: what
+each device had used when the local day began (`_note_day()`, kept in
+`/run/twinfi/cap-day.json` for the next watcher). The baseline is noted every
+day whatever the period, so switching to `daily` counts from midnight. The records themselves still
+count from the start, so `status` and the app show the same totals either way;
+at midnight the baseline moves up to them and capped devices are let go.
 
 The watcher's records for `status` (`idle-since`, `usage.json`) belong to
 one hotspot. It writes them under the command lock, and only while the
