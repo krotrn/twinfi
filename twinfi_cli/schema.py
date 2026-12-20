@@ -36,6 +36,7 @@ class Settings(TypedDict):
     blocked_macs: Optional[List[str]]
     client_limits: Optional[Dict[str, int]]  # MAC -> kbit/s
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
+    guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
 
 class Profile(Settings):

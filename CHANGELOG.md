@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Guest passes: `sudo twinfi clients guest phone 3h` lets a device join for
+  three hours (also `90m`, `1h30m`, `2d`), then the watcher blocks it.
+  `twinfi clients guest` lists the passes, and `guest phone off` calls one
+  off. Saved in the profile as `guest_passes`; needs hostapd mode, like
+  blocking.
 - A data cap per device: `sudo twinfi clients cap phone 500MB` gives a
   device its own cap instead of `data_cap` (`off`: none for it), and
   `twinfi clients uncap phone` the profile's again. Saved in the profile as

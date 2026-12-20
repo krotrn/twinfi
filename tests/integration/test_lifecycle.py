@@ -5,7 +5,7 @@ import itertools
 import json
 import stat
 import unittest.mock as mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from tests.integration import fakeworld
 from tests.integration.base import PHONE, FakeWorldTestCase, alive
@@ -174,6 +174,52 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual((profiles["default"]["blocked_macs"], profiles["travel"]["blocked_macs"]), ([PHONE], [PHONE]))
 
         self.twinfi("stop")
+
+    def test_guest_passes(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertEqual(self.twinfi("clients", "disconnect", PHONE, "--block")[0], 0)
+        code, out, err = self.twinfi("clients", "guest", PHONE, "2h")
+        self.assertEqual(code, 0, err)
+        self.assertIn("until", out)
+        self.assertEqual(self.running().blocked, [])  # a guest may join again
+        self.assertIsNone(store.load()["blocked_macs"])
+        until = datetime.fromisoformat((store.load()["guest_passes"] or {})[PHONE])
+        self.assertAlmostEqual((until - datetime.now(timezone.utc)).total_seconds(), 7200, delta=60)
+        self.assertIn(PHONE, self.twinfi("clients", "guest")[1])  # the passes
+        self.assertEqual(self.twinfi("clients", "guest", PHONE, "off")[0], 0)
+        self.assertIsNone(store.load()["guest_passes"])
+        self.assertIn("No guest passes", self.twinfi("clients", "guest")[1])
+        self.assertEqual(self.twinfi("clients", "guest", PHONE, "soon")[0], 2)
+        self.twinfi("stop")
+
+    def test_a_pass_that_ended_meanwhile_is_a_block_at_start(self) -> None:
+        config = store.load()
+        config["guest_passes"] = {PHONE: "2026-01-01T00:00:00+00:00"}
+        config["profiles"]["default"]["guest_passes"] = config["guest_passes"]
+        store.save(config)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.running().blocked, [PHONE])
+        # Saved as a block, so unblocking it works as for any block.
+        self.assertEqual((store.load()["blocked_macs"], store.load()["guest_passes"]), ([PHONE], None))
+        self.twinfi("stop")
+
+    def test_a_pass_set_as_a_setting_unblocks_too(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        self.assertEqual(self.twinfi("clients", "disconnect", PHONE, "--block")[0], 0)
+        later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        code, _, err = self.twinfi("config", "--set", f"guest_passes={PHONE}={later}")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.running().blocked, store.load()["blocked_macs"]), ([], None))
+        self.twinfi("stop")
+
+    def test_an_allowlist_keeps_a_guest_out(self) -> None:
+        self.assertEqual(self.twinfi("config", "--set", "allowed_macs=11:22:33:44:55:66")[0], 0)
+        code, _, err = self.twinfi("clients", "guest", PHONE, "2h")
+        self.assertEqual(code, 2)
+        self.assertIn("allowed_macs", err)
+        self.assertIsNone(store.load()["guest_passes"])
 
     def test_the_running_hotspots_profile_cant_be_deleted(self) -> None:
         self.assertEqual(self.twinfi("profile", "create", "travel")[0], 0)

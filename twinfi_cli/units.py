@@ -58,6 +58,17 @@ def signal_quality(dbm: Optional[int]) -> str:
     return "fair" if dbm >= FAIR_SIGNAL_DBM else "weak"
 
 
+def moment(iso: Optional[str]) -> str:
+    """Like :func:`clock`, with the day when it isn't today ("Sat 03 Jan 14:32")."""
+    try:
+        when = datetime.fromisoformat(iso).astimezone() if iso else None
+    except ValueError:
+        return ""
+    if when is None:
+        return ""
+    return when.strftime("%H:%M" if when.date() == datetime.now().astimezone().date() else "%a %d %b %H:%M")
+
+
 def clock(iso: Optional[str]) -> str:
     """An ISO 8601 time as this computer's hours and minutes ("14:32"); "" if it isn't one."""
     try:

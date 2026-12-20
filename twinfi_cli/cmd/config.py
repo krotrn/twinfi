@@ -6,7 +6,8 @@ import copy
 import getpass
 import json
 import sys
-from typing import Dict, List, Mapping, Optional, Tuple
+from datetime import datetime, timezone
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from .. import units
 from ..config import model, store
@@ -19,7 +20,7 @@ from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
-LIVE_KEYS = {"blocked_macs", "client_limits"}
+LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"}
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "client_caps"}
 
@@ -44,24 +45,40 @@ def parse_assignment(text: str) -> Tuple[str, str]:
     return key, value
 
 
+def _per_device(value: object, show: Callable[[object], str]) -> Optional[str]:
+    """``{mac: x}`` as "mac: x, ..." with ``show(x)``; None when empty or not a mapping."""
+    if not isinstance(value, dict):
+        return None
+    return ", ".join(f"{mac}: {show(x)}" for mac, x in value.items()) or None
+
+
+def _count(value: object, show: Callable[[int], str]) -> Optional[str]:
+    """A number of minutes or MB with ``show``; None when off."""
+    return show(value) if isinstance(value, int) and value else None
+
+
+# How the settings that need more than their value read, in words; None for "not set".
+_DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
+    "hidden": lambda v: "yes" if v else "no",
+    "isolate": lambda v: "yes" if v else "no",
+    "client_limits": lambda v: _per_device(v, lambda kbps: f"{kbps} Kbps"),
+    "client_caps": lambda v: _per_device(v, lambda mb: units.megabytes(mb) if isinstance(mb, int) and mb else "no cap"),
+    "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
+    "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
+    "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
+    "data_cap_period": lambda v: (
+        f"{v} (data_cap {'starts again at midnight' if v == 'daily' else 'lasts until the hotspot stops'})"
+    ),
+}
+
+
 def display(key: str, value: object) -> Optional[str]:
     """A profile value as text, or None for "not set"."""
-    if key in ("hidden", "isolate"):
-        return "yes" if value else "no"
+    shown = _DISPLAY.get(key)
+    if shown is not None:
+        return shown(value)
     if isinstance(value, list):  # allowed_macs, blocked_macs
         return ", ".join(value) or None
-    if key == "client_caps" and isinstance(value, dict):
-        return ", ".join(f"{mac}: {units.megabytes(mb) if mb else 'no cap'}" for mac, mb in value.items()) or None
-    if isinstance(value, dict):  # client_limits
-        return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
-    if key == "idle_stop":
-        return f"after {units.duration(value * 60)} with no device" if isinstance(value, int) and value else None
-    if key == "data_cap":
-        return f"{units.megabytes(value)} per device, then slowed" if isinstance(value, int) and value else None
-    if key == "data_cap_period":
-        return (
-            f"{value} (data_cap {'starts again at midnight' if value == 'daily' else 'lasts until the hotspot stops'})"
-        )
     if key == "metered" and value == "auto":
         return "auto (like this computer's connection)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
@@ -76,6 +93,7 @@ def unset_text(key: str) -> str:
         "blocked_macs": "(none)",
         "client_limits": "(none)",
         "client_caps": "(none)",
+        "guest_passes": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
     }.get(key, "(auto)")
@@ -100,10 +118,20 @@ def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
         if not name:
             raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
         model.use_profile(config, name)
+    passes = dict(config["guest_passes"] or {})
     for key, value in settings.items():
         model.set_field(config, key, value)
+    for mac in _new_passes(passes, config["guest_passes"] or {}):
+        model.set_blocked(config, mac, False)  # a guest may join until its pass ends
     store.save(config)
     return switched
+
+
+def _new_passes(before: Mapping[str, str], after: Mapping[str, str]) -> List[str]:
+    """The devices given a pass, or a new end to theirs, that hasn't ended: they are guests now.
+    The others keep what they have, such as a block made before their pass ends."""
+    now = datetime.now(timezone.utc)
+    return [mac for mac, when in after.items() if before.get(mac) != when and datetime.fromisoformat(when) > now]
 
 
 def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[str]:
@@ -116,7 +144,7 @@ def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[st
             f"The running hotspot uses profile '{other}', so this applies when '{model.active_name(config)}' starts."
         ]
     applied = []
-    if "blocked_macs" in settings:
+    if "blocked_macs" in settings or "guest_passes" in settings:
         applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
     if "client_limits" in settings:
         applied.append(hotspot.apply_limits(config["client_limits"]))
@@ -132,6 +160,8 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
     watched = [key for key in ("idle_stop", "data_cap") if config.get(key) and key in settings]
     if "client_caps" in settings and any((config["client_caps"] or {}).values()):
         watched.append("client_caps")
+    if "guest_passes" in settings and config["guest_passes"]:
+        watched.append("guest_passes")
     warn_unwatched(watched)
 
 

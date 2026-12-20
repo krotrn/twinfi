@@ -37,7 +37,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, Optional, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -56,6 +56,7 @@ RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
+PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
 RECORD_LOCK_SECONDS = 2.0  # how long a record for `twinfi status` waits for the command lock
 
 
@@ -79,6 +80,8 @@ class Memory:
     # What each device used (paths.USAGE). Kept across the watcher's restarts of the
     # hotspot, so a restart doesn't reset anyone's data_cap.
     usage: Optional[usage.Usage] = None
+    passes_checked: float = float("-inf")  # when the guest passes were last checked
+    unblocked: Set[str] = dataclasses.field(default_factory=set)  # pass ended, block failed: tried again
     cap_day: Optional[CapDay] = None  # where today began in ``usage`` (data_cap_period=daily)
     hotspot: Optional[str] = None  # the started_at of the hotspot watched; see follow_hotspot
 
@@ -167,6 +170,10 @@ def data_cap_period(st: HotspotState) -> str:
     return model.profile_or_active(store.load(), st.profile)["data_cap_period"]
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def today() -> date:
     """The local date: data_cap_period=daily starts again at midnight here."""
     return datetime.now().astimezone().date()
@@ -239,6 +246,33 @@ def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
         _for_hotspot(st, lambda: state_store.save_cap_day(current))
     mem.cap_day = noted
     return noted
+
+
+def _block_ended_passes(st: HotspotState, mem: Memory) -> Tuple[List[str], Optional[str]]:
+    """Move the ended passes of ``st``'s profile to its blocklist and block them on the air, if
+    ``st`` is still the recorded hotspot; the devices, and what happened in words. Under the lock.
+    The devices are kept in ``mem.unblocked`` until hostapd blocks them, to try again."""
+    current = state_store.load()
+    if current is None or current.started_at != st.started_at:
+        return [], None
+    config = store.load()
+    ended = model.end_passes(config, _now(), st.profile)
+    if ended:
+        store.save(config)
+        mem.unblocked |= set(ended)  # before blocking: a failure below is tried again
+    blocked = model.profile_or_active(config, st.profile)["blocked_macs"] or []
+    message = hotspot.apply_blocklist(blocked)
+    mem.unblocked = _not_blocked_yet(mem.unblocked, blocked)
+    return ended, message
+
+
+def _not_blocked_yet(macs: Set[str], blocked: List[str]) -> Set[str]:
+    """Of ``macs``, still in the profile's ``blocked``, those the running hostapd doesn't block
+    yet; none for another method, which can't (it blocks them at its next start)."""
+    current = state_store.load()
+    if current is None or current.method != "hostapd":
+        return set()
+    return {mac for mac in macs if mac in blocked and mac not in current.blocked}
 
 
 def _record_idle(st: HotspotState, mem: Memory, now: float) -> None:
@@ -343,6 +377,7 @@ class Watcher:
                 break
             if not action and st is not None:
                 self._count_usage(st, mem)
+                self._end_passes(st, mem)
             idle = self._idle(st, mem) if not action and st is not None else None
             if idle and self._stop_idle(idle):
                 return 0
@@ -410,6 +445,29 @@ class Watcher:
             output.warn(f"Could not apply the data_cap: {exc.message}")
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("counting the data devices used", exc)
+
+    def _end_passes(self, st: HotspotState, mem: Memory) -> None:
+        """Block the devices whose guest pass ended, in the profile ``st`` runs and on the air.
+        Every PASS_CHECK_SECONDS; a block that failed (the lock busy, hostapd refused) is tried again."""
+        now = time.monotonic()
+        if now - mem.passes_checked < PASS_CHECK_SECONDS:
+            return
+        mem.passes_checked = now
+        try:
+            passes = model.profile_or_active(store.load(), st.profile)["guest_passes"]
+            if not model.ended_passes(passes, _now()) and not mem.unblocked:
+                return
+            with lock.command_lock("guest pass", wait_seconds=RECORD_LOCK_SECONDS):
+                ended, message = _block_ended_passes(st, mem)
+            for mac in ended:
+                output.info(f"The guest pass of {mac} ended.")
+            if message:
+                output.info(message)
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not end a guest pass: {exc.message}")
+            mem.passes_checked = float("-inf")
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("ending guest passes", exc)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

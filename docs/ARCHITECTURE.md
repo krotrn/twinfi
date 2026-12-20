@@ -205,7 +205,14 @@ each device had used when the local day began (`_note_day()`, kept in
 `/run/twinfi/cap-day.json` for the next watcher). The baseline is noted every
 day whatever the period, so switching to `daily` counts from midnight. A
 device's own cap (`client_caps`, 0 for none) comes before `data_cap` in
-`over_cap()`. The records themselves still
+`over_cap()`.
+
+Every `watch.PASS_CHECK_SECONDS` the watcher also ends guest passes:
+`model.end_passes()` moves the devices whose pass ended from the profile's
+`guest_passes` to its `blocked_macs`, and `live.apply_blocklist()` blocks
+them on the air, under the command lock. A start blocks them too
+(`starting._blocked()`), so a pass that ended while nothing watched still
+ends. The records themselves still
 count from the start, so `status` and the app show the same totals either way;
 at midnight the baseline moves up to them and capped devices are let go.
 

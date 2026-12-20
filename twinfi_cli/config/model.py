@@ -9,7 +9,7 @@ Shape on disk (config.json, world-readable)::
                                "isolate": false, "idle_stop": null, "data_cap": null,
                                "data_cap_period": "session",
                                "allowed_macs": null, "blocked_macs": null,
-                               "client_limits": null, "client_caps": null}},
+                               "client_limits": null, "client_caps": null, "guest_passes": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
@@ -22,6 +22,7 @@ readers don't need to understand profiles.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 from typing import Dict, List, Mapping, Optional
 
 from ..core.errors import UsageError
@@ -47,6 +48,7 @@ PROFILE_KEYS = (
     "blocked_macs",
     "client_limits",
     "client_caps",
+    "guest_passes",
 )
 
 DEFAULT_PROFILE: Profile = {
@@ -70,6 +72,7 @@ DEFAULT_PROFILE: Profile = {
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
+    "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -166,6 +169,16 @@ def _caps(val: object) -> Optional[Dict[str, int]]:
     return caps or None
 
 
+def _passes(val: object) -> Optional[Dict[str, str]]:
+    passes: Dict[str, str] = {}
+    for mac, when in val.items() if isinstance(val, dict) else ():
+        try:
+            passes[validate.mac(str(mac))] = validate.pass_end(str(when))
+        except UsageError:
+            continue
+    return passes or None
+
+
 def _normalize_profile(values: Mapping[str, object]) -> Profile:
     defaults: Mapping[str, object] = DEFAULT_PROFILE
 
@@ -202,6 +215,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
         "client_caps": _caps(raw("client_caps")),
+        "guest_passes": _passes(raw("guest_passes")),
     }
 
 
@@ -282,6 +296,7 @@ def settings_of(profile: Settings) -> Settings:
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],
         "client_caps": profile["client_caps"],
+        "guest_passes": profile["guest_passes"],
     }
 
 
@@ -393,6 +408,39 @@ def set_cap(config: Config, mac: str, mb: Optional[int], profile_name: Optional[
     profile["client_caps"] = current or None
     _resync(config)
     return True
+
+
+def set_pass(config: Config, mac: str, until: Optional[datetime], profile_name: Optional[str] = None) -> bool:
+    """Give a device a guest pass until ``until`` (None: call it off), in ``profile_name`` if
+    it exists, else the active profile; True if that changed it. The caller unblocks it."""
+    mac = validate.mac(mac)
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("guest_passes") or {})
+    when = until.isoformat() if until is not None else None
+    if current.get(mac) == when:
+        return False
+    if when is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = when
+    profile["guest_passes"] = current or None
+    _resync(config)
+    return True
+
+
+def ended_passes(passes: Optional[Mapping[str, str]], now: datetime) -> List[str]:
+    """The devices whose guest pass ended by ``now``."""
+    return [mac for mac, when in (passes or {}).items() if datetime.fromisoformat(when) <= now]
+
+
+def end_passes(config: Config, now: datetime, profile_name: Optional[str] = None) -> List[str]:
+    """Block the devices whose guest pass ended by ``now``, and drop those passes; the devices."""
+    profile = _profile_named(config, profile_name)
+    ended = ended_passes(profile.get("guest_passes"), now)
+    for mac in ended:
+        set_pass(config, mac, None, profile_name)
+        set_blocked(config, mac, True, profile_name)
+    return ended
 
 
 def delete_profile(config: Config, name: str, running: Optional[str] = None) -> None:
