@@ -25,17 +25,21 @@ def print_clients(items: List[ClientJson], active: bool) -> None:
     elif not items:
         output.info("No clients connected.")
     else:
-        output.detail(f"{'DEVICE':<20} {'MAC':<18} {'IP':<16} {'DOWN':>9} {'UP':>9} {'SIGNAL':<7} {'TIME':<10} LIMIT")
+        output.detail(
+            f"{'DEVICE':<20} {'MAC':<18} {'IP':<16} {'DOWN':>9} {'UP':>9} {'USED':>9} {'SIGNAL':<7} {'TIME':<10} LIMIT"
+        )
         for c in items:
             output.detail(_client_row(c))
     output.blank()
 
 
 def _client_row(c: ClientJson) -> str:
+    """DOWN and UP: this connection's; USED: both ways since the hotspot started (see ClientJson)."""
     limit = f"{c['limit_kbps']} Kbps" if c["limit_kbps"] else "-"
     return (
         f"{(c['name'] or c['hostname'] or '-')[:20]:<20} {c['mac']:<18} {c['ip'] or '-':<16} "
         f"{units.data_size(c['download_bytes']) or '-':>9} {units.data_size(c['upload_bytes']) or '-':>9} "
+        f"{units.data_size(c['used_bytes']) or '-':>9} "
         f"{units.signal_quality(c['signal_dbm']) or '-':<7} {units.duration(c['connected_seconds']) or '-':<10} {limit}"
         + (" (data cap)" if c["capped"] else "")
     )
