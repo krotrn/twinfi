@@ -333,9 +333,27 @@ The stop works like `twinfi stop`, so nothing restarts the hotspot until the
 next start. Removing twinfi (`twinfi uninstall`, or the package) removes the
 timers.
 
+### Usage history
+
+While the hotspot runs, its watcher (`twinfi enable` or `twinfi start`) also
+keeps what each device used, day by day, in `/var/lib/twinfi/history.json`
+(saved every few minutes; `twinfi usage` also shows what is counted since):
+the last 90 days, across restarts and reboots.
+
+```bash
+twinfi usage          # today, the last 7 and the last 30 days, per device
+twinfi usage --json   # every day kept
+```
+
+`twinfi uninstall` removes the history too, unless `--keep-config` keeps the
+settings; removing only the package keeps both. When no watcher ran for a while on a hotspot that did, what
+devices used meanwhile counts on the day the watcher is back. A damaged
+history file is moved aside (`history.json.corrupt-…`)
+and a new one started.
+
 ### Scripting
 
-`status`, `detect`, `config`, `clients`, `schedule` and `start` accept `--json`. See
+`status`, `detect`, `config`, `clients`, `schedule`, `usage` and `start` accept `--json`. See
 [docs/json-output.md](https://github.com/krotrn/twinfi/blob/main/docs/json-output.md) for the keys and exit codes.
 
 ```bash

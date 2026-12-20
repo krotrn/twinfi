@@ -180,7 +180,7 @@ def remove_leftovers(keep_config: bool) -> List[Path]:
     """Delete what twinfi created outside its package; returns what was there."""
     targets = [paths.RUN_DIR, paths.LOG_PATH, paths.LOG_PATH.with_name(paths.LOG_PATH.name + ".1"), *EXTRA_FILES]
     if not keep_config:
-        targets.append(paths.CONFIG_DIR)
+        targets += [paths.CONFIG_DIR, paths.DATA_DIR]  # the usage history goes with the settings
     removed = []
     for path in targets:
         if path.is_dir() and not path.is_symlink():

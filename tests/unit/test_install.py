@@ -251,6 +251,16 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(self.visible.call_args.args[0], ["apt-get", "purge", "-y", "twinfi"])
         self.assertTrue(paths.CONFIG_PATH.exists())
         self.assertFalse(paths.LOG_PATH.exists())
+        self.assertIn(f"usage history in {paths.DATA_DIR}", out)
+
+    def test_asks_about_the_history_too(self) -> None:
+        self.installed("deb")
+        with (
+            mock.patch("builtins.input", return_value="n") as asked,
+            mock.patch("sys.stdin.isatty", return_value=True),
+        ):
+            self.assertEqual(run_cli("uninstall")[0], 1)
+        self.assertIn(f"usage history ({paths.DATA_DIR})", asked.call_args.args[0])
 
     def test_the_schedule_goes_too(self) -> None:
         self.installed("deb")

@@ -30,6 +30,7 @@ decision logic is the pure function :func:`decide`.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import signal
 import threading
@@ -37,7 +38,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import IO, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -45,7 +46,7 @@ from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
 from ..net import channels, clients, nm, usage
-from ..schema import CapDay
+from ..schema import CapDay, PendingHistory
 from ..state import HotspotState
 from . import hotspot
 
@@ -57,6 +58,7 @@ IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
 PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
+HISTORY_SAVE_SECONDS = 300.0  # how often the history is written to disk (and when the watcher ends)
 RECORD_LOCK_SECONDS = 2.0  # how long a record for `twinfi status` waits for the command lock
 
 
@@ -82,6 +84,10 @@ class Memory:
     usage: Optional[usage.Usage] = None
     passes_checked: float = float("-inf")  # when the guest passes were last checked
     unblocked: Set[str] = dataclasses.field(default_factory=set)  # pass ended, block failed: tried again
+    pending: Optional[PendingHistory] = None  # counted since the history was saved (None: not kept yet)
+    history_lock: Optional[IO[str]] = None  # held while this watcher keeps the history
+    history_elsewhere: bool = False  # another watcher keeps it (said once)
+    history_saved: Optional[float] = None  # when the history was last saved
     cap_day: Optional[CapDay] = None  # where today began in ``usage`` (data_cap_period=daily)
     hotspot: Optional[str] = None  # the started_at of the hotspot watched; see follow_hotspot
 
@@ -233,6 +239,53 @@ def _for_hotspot(st: HotspotState, write: Callable[[], None]) -> bool:
         return False
 
 
+def _keep_history(st: HotspotState, mem: Memory, counted: usage.Usage) -> None:
+    """Keep the usage history, unless another watcher does (then try again next time): carry on
+    from where the last one stopped noting it; without its notes, from what ``st``'s devices had
+    used already (counted before the history was, not again as today's)."""
+    if not paths.RUN_DIR.is_dir():
+        return
+    mem.history_lock = lock.try_hold(paths.HISTORY_LOCK)
+    if mem.history_lock is None:
+        if not mem.history_elsewhere:
+            output.info("Another watcher keeps the usage history.")
+            mem.history_elsewhere = True
+        return
+    try:
+        mem.pending = _carry_on(st, counted)
+    finally:
+        if mem.pending is None:  # let another watcher, or this one next time, try
+            release_history(mem)
+
+
+def _carry_on(st: HotspotState, counted: usage.Usage) -> Optional[PendingHistory]:
+    """The notes the last watcher left, for ``st``; None until the history can be read."""
+    pending = state_store.load_pending_history()
+    try:
+        saved = state_store.load_history()
+    except OSError as exc:  # which pending days are saved isn't known: next time
+        output.warn(f"Could not read the usage history: {exc}")
+        if pending["hotspot"] is None:  # no notes at all: counted from here
+            pending["hotspot"], pending["devices"] = st.started_at, copy.deepcopy(counted)
+            state_store.save_pending_history(pending)
+        return None
+    usage.settle(saved, pending)
+    if pending["hotspot"] != st.started_at:  # no one kept this hotspot's history yet
+        # What it used so far is today's. With no notes at all (twinfi was just installed or
+        # updated), what it used before the history was kept doesn't count.
+        if pending["hotspot"] is not None:
+            usage.add_history(pending["days"], today(), usage.by_device(counted))
+        pending["hotspot"], pending["devices"] = st.started_at, copy.deepcopy(counted)
+    return pending
+
+
+def release_history(mem: Memory) -> None:
+    """Let another watcher keep the history (this one ends, having saved it)."""
+    if mem.history_lock is not None:
+        mem.history_lock.close()
+    mem.history_lock, mem.pending = None, None
+
+
 def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
     """Where today began in ``counted``, the count before this look: what each device had
     used then. Noted whatever data_cap_period is, so a switch to daily counts from midnight.
@@ -362,6 +415,13 @@ class Watcher:
         if not self._start_with_retry():
             return 0
         mem = Memory()
+        try:
+            return self._watch(mem)
+        finally:
+            self._save_history(mem)  # what the last minutes added
+            release_history(mem)
+
+    def _watch(self, mem: Memory) -> int:
         while not self.stop_event.wait(self.poll):
             st = state_store.load()
             if st is not None:
@@ -434,7 +494,11 @@ class Watcher:
                 mem.usage = state_store.load_usage()  # an earlier watcher's count
             counted = mem.usage
             day = _note_day(st, mem, counted)
-            changed = usage.tally(counted, clients.stations(st))
+            if mem.pending is None:
+                _keep_history(st, mem, counted)
+            stations = clients.stations(st)
+            changed = usage.tally(counted, stations)
+            self._note_history(st, mem, stations)
             if changed or (counted and not paths.USAGE.exists()):  # also after a restart removed it
                 _for_hotspot(st, lambda: state_store.save_usage(counted))
             base = day["base"] if data_cap_period(st) == "daily" else None
@@ -445,6 +509,37 @@ class Watcher:
             output.warn(f"Could not apply the data_cap: {exc.message}")
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("counting the data devices used", exc)
+
+    def _note_history(self, st: HotspotState, mem: Memory, stations: Mapping[str, clients.StationStats]) -> None:
+        """Add what devices used since the last count to today's history: noted in /run at once
+        (a killed watcher's counts carry over), saved to disk every HISTORY_SAVE_SECONDS."""
+        if mem.pending is None or not paths.RUN_DIR.is_dir():  # another watcher keeps it; or uninstalled
+            return
+        try:
+            if usage.note(mem.pending, st.started_at, stations, today()):
+                state_store.save_pending_history(mem.pending)
+        except OSError as exc:
+            output.warn(f"Could not note the usage history: {exc}")
+        now = time.monotonic()
+        if mem.history_saved is None:
+            mem.history_saved = now
+        elif now - mem.history_saved >= HISTORY_SAVE_SECONDS:
+            self._save_history(mem)
+
+    def _save_history(self, mem: Memory) -> None:
+        """Fold what was counted into the history on disk. Every few minutes, and when the watcher ends."""
+        mem.history_saved = time.monotonic()
+        # `twinfi uninstall` removes the run directory first: a watcher ending then normally brings back neither.
+        if mem.pending is None or not mem.pending["days"] or not paths.RUN_DIR.is_dir():
+            return
+        try:
+            history = state_store.load_history(for_update=True)
+            usage.fold(history, mem.pending, today())
+            state_store.save_history(history)
+            mem.pending["saves"], mem.pending["days"] = history["saves"], {}
+            state_store.save_pending_history(mem.pending)
+        except OSError as exc:  # a full disk: the counts stay noted, for the next try
+            output.warn(f"Could not save the usage history: {exc}")
 
     def _end_passes(self, st: HotspotState, mem: Memory) -> None:
         """Block the devices whose guest pass ended, in the profile ``st`` runs and on the air.

@@ -1,10 +1,12 @@
 """Counting the data each device used, across reconnects (data_cap and status)."""
 
 import unittest
+from datetime import date, timedelta
 from typing import Optional
 
 from twinfi_cli.net import usage
 from twinfi_cli.net.clients import StationStats
+from twinfi_cli.schema import HistoryFile, PendingHistory
 
 PHONE, LAPTOP = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
 
@@ -79,3 +81,61 @@ class OverCapTests(unittest.TestCase):
         records: usage.Usage = {}
         usage.tally(records, {PHONE: radio(10**12)})
         self.assertEqual(usage.over_cap(records, None), set())
+
+
+def pending(saves: int = 0, days: Optional[usage.History] = None) -> PendingHistory:
+    return {"saves": saves, "hotspot": "A", "devices": {}, "days": days or {}}
+
+
+class HistoryTests(unittest.TestCase):
+    def test_notes_what_each_device_used_each_day(self) -> None:
+        noted = pending()
+        self.assertTrue(usage.note(noted, "A", {PHONE: radio(500)}, date(2026, 1, 1)))
+        usage.note(noted, "A", {PHONE: radio(800), LAPTOP: radio(7)}, date(2026, 1, 1))
+        usage.note(noted, "A", {PHONE: radio(100)}, date(2026, 1, 2))  # reconnected
+        self.assertFalse(usage.note(noted, "A", {PHONE: radio(100)}, date(2026, 1, 2)))
+        self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 800, LAPTOP: 7}, "2026-01-02": {PHONE: 100}})
+
+    def test_a_new_hotspot_means_new_connections(self) -> None:
+        noted = pending()
+        usage.note(noted, "A", {PHONE: radio(200)}, date(2026, 1, 1))
+        usage.note(noted, "B", {PHONE: radio(300)}, date(2026, 1, 1))  # more than before, but from 0 again
+        self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 500}})
+        self.assertEqual(noted["hotspot"], "B")
+
+    def test_folds_pending_days_in_once(self) -> None:
+        history: HistoryFile = {"saves": 3, "days": {"2026-01-01": {PHONE: 5}}}
+        noted = pending(3, {"2026-01-01": {PHONE: 1}, "2026-01-02": {LAPTOP: 2}})
+        usage.fold(history, noted, date(2026, 1, 2))
+        self.assertEqual(history, {"saves": 4, "days": {"2026-01-01": {PHONE: 6}, "2026-01-02": {LAPTOP: 2}}})
+        usage.settle(history, noted)  # saved, but not yet marked as such: a new watcher's first look
+        self.assertEqual((noted["saves"], noted["days"]), (4, {}))
+        noted["days"], history["saves"] = {"2026-01-03": {PHONE: 1}}, 7  # the history was put back by hand
+        usage.fold(history, noted, date(2026, 1, 3))
+        self.assertEqual((history["saves"], history["days"]["2026-01-03"]), (8, {PHONE: 1}))  # kept all the same
+
+    def test_settles_a_pending_record_already_saved(self) -> None:
+        history: HistoryFile = {"saves": 4, "days": {}}
+        noted = pending(3, {"2026-01-01": {PHONE: 1}})
+        usage.settle(history, noted)
+        self.assertEqual((noted["saves"], noted["days"]), (4, {}))
+        noted = pending(9, {"2026-01-01": {PHONE: 1}})  # the history went (removed by hand): keep the days
+        usage.settle(history, noted)
+        self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 1}})
+        usage.fold(history, noted, date(2026, 1, 1))
+        self.assertEqual(history, {"saves": 10, "days": {"2026-01-01": {PHONE: 1}}})
+
+    def test_days_add_up_and_old_ones_go(self) -> None:
+        history: usage.History = {}
+        usage.add_history(history, date(2026, 1, 1), {PHONE: 100})
+        usage.add_history(history, date(2026, 1, 1), {PHONE: 50, LAPTOP: 5})
+        usage.add_history(history, date(2026, 1, 20), {PHONE: 1})
+        self.assertEqual(history["2026-01-01"], {PHONE: 150, LAPTOP: 5})
+        self.assertEqual(usage.history_totals(history, date(2026, 1, 20), 1), {PHONE: 1})
+        self.assertEqual(usage.history_totals(history, date(2026, 1, 20), 20), {PHONE: 151, LAPTOP: 5})
+        self.assertEqual(usage.history_totals(history, date(2026, 1, 20), 19), {PHONE: 1})
+        usage.merge(history, {"2026-01-20": {PHONE: 2}, "2026-01-21": {LAPTOP: 3}})
+        self.assertEqual((history["2026-01-20"], history["2026-01-21"]), ({PHONE: 3}, {LAPTOP: 3}))
+        del history["2026-01-21"]
+        usage.prune(history, date(2026, 1, 20) + timedelta(days=usage.HISTORY_DAYS - 1))  # 90 days kept
+        self.assertEqual(list(history), ["2026-01-20"])

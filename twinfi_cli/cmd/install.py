@@ -156,7 +156,8 @@ def cmd_uninstall(args: Args) -> int:
     inst = installation.detect()
     output.head("twinfi — Uninstall")
     what = "twinfi, its boot service and schedule, its log"
-    what += "" if args.keep_config else f" and its settings and passwords ({paths.CONFIG_DIR})"
+    if not args.keep_config:
+        what += f", its settings and passwords ({paths.CONFIG_DIR}) and its usage history ({paths.DATA_DIR})"
     output.info(f"twinfi {__version__}, installed {HOW[inst.method]}")
     if not args.yes and not _confirm(what):
         output.info("Nothing removed.")
@@ -181,7 +182,9 @@ def cmd_uninstall(args: Args) -> int:
 
     output.blank()
     if args.keep_config:
-        output.ok(f"twinfi removed. Your settings are still in {paths.CONFIG_DIR}.")
+        output.ok(
+            f"twinfi removed. Your settings are still in {paths.CONFIG_DIR}, the usage history in {paths.DATA_DIR}."
+        )
     else:
         output.ok("twinfi removed completely.")
     output.blank()

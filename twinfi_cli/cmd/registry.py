@@ -187,6 +187,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command(
         "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
     ),
+    Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _json_option),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
     Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
     Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),

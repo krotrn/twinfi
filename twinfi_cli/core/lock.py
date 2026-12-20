@@ -7,7 +7,8 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
-from typing import Iterator
+from pathlib import Path
+from typing import IO, Iterator, Optional
 
 from . import paths
 from .errors import TwinfiError
@@ -43,3 +44,15 @@ def command_lock(action: str, wait_seconds: float = 10.0) -> Iterator[None]:
             yield
         finally:
             flock(f.fileno(), LOCK_UN)
+
+
+def try_hold(path: Path) -> Optional[IO[str]]:
+    """Take ``path``'s lock if no other process holds it: the open file, which holds it until
+    closed (or the process ends); None if another has it."""
+    f = open(path, "a+", encoding="utf-8")  # noqa: SIM115 - returned open, to hold the lock
+    try:
+        flock(f.fileno(), LOCK_EX | LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
