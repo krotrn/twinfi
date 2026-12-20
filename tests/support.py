@@ -56,6 +56,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "IDLE_SINCE": run / "idle-since",
         "USAGE": run / "usage.json",
         "CAP_DAY": run / "cap-day.json",
+        "SYSTEMD_UNIT_DIR": root / "systemd",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",
         "STOP_REQUEST": run / "stop-requested",

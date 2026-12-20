@@ -21,5 +21,6 @@ post_upgrade() {
 }
 
 pre_remove() {
+  twinfi schedule off >/dev/null 2>&1 || true  # its timers would run a binary that is gone
   twinfi stop >/dev/null 2>&1 || true
 }

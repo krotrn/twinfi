@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 from .. import __version__
 from ..core import log, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
-from ..services import guard, hotspot, installation
+from ..services import guard, hotspot, installation, schedule
 from ..services.installation import Installation, Release
 from .args import Args
 from .service import boot_service_present, disable_boot_service, twinfi_binary
@@ -155,7 +155,7 @@ def cmd_uninstall(args: Args) -> int:
     hotspot.require_root("Uninstalling twinfi")
     inst = installation.detect()
     output.head("twinfi — Uninstall")
-    what = "twinfi, its boot service, its log"
+    what = "twinfi, its boot service and schedule, its log"
     what += "" if args.keep_config else f" and its settings and passwords ({paths.CONFIG_DIR})"
     output.info(f"twinfi {__version__}, installed {HOW[inst.method]}")
     if not args.yes and not _confirm(what):
@@ -163,6 +163,8 @@ def cmd_uninstall(args: Args) -> int:
         return 1
     output.blank()
 
+    if schedule.remove():  # first, so its timer can't start the hotspot again
+        output.ok("Removed the hotspot's schedule.")
     hotspot.request_stop()  # twinfi.service's watcher must not restart it meanwhile
     guard.stop()  # first, so it can't restart what is being stopped
     st = hotspot.stop()
