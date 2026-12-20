@@ -84,12 +84,14 @@ def cmd_start(args: Args) -> int:
 
 def _warn_unwatched(st: HotspotState) -> None:
     """idle_stop and data_cap are the watcher's job: say so when nothing watches this hotspot."""
-    minutes, cap = watch.idle_minutes(st), watch.data_cap(st)
+    minutes, cap, own = watch.idle_minutes(st), watch.data_cap(st), any(watch.device_caps(st).values())
     if minutes:
         output.warn(f"idle_stop is {minutes} min, but nothing watches this hotspot, so it won't stop by itself.")
     if cap:
         output.warn(f"data_cap is {units.megabytes(cap)}, but nothing watches this hotspot, so no device is slowed.")
-    if minutes or cap:
+    elif own:
+        output.warn("Devices have their own data caps, but nothing watches this hotspot, so none is slowed.")
+    if minutes or cap or own:
         output.hint("Start it with the watcher instead: sudo twinfi run (or sudo twinfi enable, at boot)")
 
 

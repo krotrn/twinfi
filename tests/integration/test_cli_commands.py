@@ -143,6 +143,27 @@ class StatusOutputTests(FakeWorldTestCase):
         self.assertEqual(self.status_json()["config"]["device_names"], {})
         self.twinfi("stop")
 
+    def test_device_caps(self) -> None:
+        code, out, err = self.twinfi("clients", "cap", PHONE, "500MB")
+        self.assertEqual(code, 0, err)
+        self.assertIn("500 MB", out)
+        self.assertEqual(self.status_json()["config"]["client_caps"], {PHONE: 500})
+        self.assertEqual(self.twinfi("clients", "cap", PHONE, "off")[0], 0)
+        self.assertEqual(self.status_json()["config"]["client_caps"], {PHONE: 0})  # no cap for it
+        code, out, _ = self.twinfi("clients", "uncap", PHONE)
+        self.assertIn("data_cap", out)  # back to the profile's
+        self.assertIsNone(self.status_json()["config"]["client_caps"])
+        self.assertIn("had no cap of its own", self.twinfi("clients", "uncap", PHONE)[1])
+        code, _, err = self.twinfi("clients", "cap", PHONE, "lots")
+        self.assertEqual(code, 2, err)
+
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 phone *\n")
+        self.assertEqual(self.twinfi("clients", "cap", "phone", "1GB")[0], 0)  # running: by name too
+        self.assertEqual(self.status_json()["config"]["client_caps"], {PHONE: 1000})
+        self.twinfi("stop")
+
     def test_stale_hotspot_is_reported(self) -> None:
         self.twinfi("start")
         self._kill_daemons()

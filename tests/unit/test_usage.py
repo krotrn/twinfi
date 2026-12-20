@@ -66,6 +66,15 @@ class OverCapTests(unittest.TestCase):
         self.assertEqual(usage.since(records, base), {PHONE: 500_000, LAPTOP: 1_000_000})
         self.assertEqual(usage.since(records, {PHONE: 9_000_000}), {PHONE: 0, LAPTOP: 1_000_000})
 
+    def test_a_devices_own_cap_comes_first(self) -> None:
+        records: usage.Usage = {}
+        usage.tally(records, {PHONE: radio(600_000), LAPTOP: radio(5_000_000)})
+        self.assertEqual(usage.over_cap(records, 2, None, {PHONE: 1, LAPTOP: 0}), set())
+        self.assertEqual(usage.over_cap(records, 2, None, {}), {LAPTOP})
+        self.assertEqual(usage.over_cap(records, None, None, {PHONE: 1}), set())
+        self.assertEqual(usage.over_cap(records, None, None, {LAPTOP: 3}), {LAPTOP})
+        self.assertEqual(usage.over_cap(records, 1, {LAPTOP: 4_500_000}, {LAPTOP: 1}), set())
+
     def test_no_cap(self) -> None:
         records: usage.Usage = {}
         usage.tally(records, {PHONE: radio(10**12)})

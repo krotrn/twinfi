@@ -117,6 +117,7 @@ def status_config(
     allowed_macs: Optional[List[str]] = None,
     blocked_macs: Optional[List[str]] = None,
     client_limits: Optional[Dict[str, int]] = None,
+    client_caps: Optional[Dict[str, int]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
     """``status.config``: the active profile's settings, defaults unless given."""
@@ -139,6 +140,7 @@ def status_config(
         "allowed_macs": allowed_macs,
         "blocked_macs": blocked_macs,
         "client_limits": client_limits,
+        "client_caps": client_caps,
         "device_names": dict(device_names or {}),
     }
 
@@ -162,6 +164,7 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "allowed_macs": config["allowed_macs"],
         "blocked_macs": config["blocked_macs"],
         "client_limits": config["client_limits"],
+        "client_caps": config["client_caps"],
     }
     return {
         "active_profile": config["active_profile"],

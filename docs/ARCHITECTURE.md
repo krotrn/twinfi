@@ -203,7 +203,9 @@ device runs no faster than the cap's speed until the cap is raised or off.
 With `data_cap_period=daily` the cap counts `usage.since()` a baseline: what
 each device had used when the local day began (`_note_day()`, kept in
 `/run/twinfi/cap-day.json` for the next watcher). The baseline is noted every
-day whatever the period, so switching to `daily` counts from midnight. The records themselves still
+day whatever the period, so switching to `daily` counts from midnight. A
+device's own cap (`client_caps`, 0 for none) comes before `data_cap` in
+`over_cap()`. The records themselves still
 count from the start, so `status` and the app show the same totals either way;
 at midnight the baseline moves up to them and capped devices are let go.
 

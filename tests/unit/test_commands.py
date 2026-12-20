@@ -155,7 +155,12 @@ class RestartHintTests(unittest.TestCase):
 
     def test_what_the_watcher_reads_needs_no_restart(self) -> None:
         # A restart would even lose the devices' counts.
-        for key, value in (("idle_stop", "30"), ("data_cap", "2GB"), ("data_cap_period", "daily")):
+        for key, value in (
+            ("idle_stop", "30"),
+            ("data_cap", "2GB"),
+            ("data_cap_period", "daily"),
+            ("client_caps", "aa:bb:cc:dd:ee:ff=1GB"),
+        ):
             self.assertFalse(self.changed(key, value), key)
 
     def test_the_network_needs_a_restart(self) -> None:
@@ -177,6 +182,21 @@ class RestartHintTests(unittest.TestCase):
             config_cmd._report(config, {"data_cap": "2GB"}, [])
         return out.getvalue()
 
+    def test_a_devices_cap_says_when_nothing_watches(self) -> None:
+        isolate_paths(self)
+        with (
+            mock.patch.object(config_cmd, "guard") as guard,
+            mock.patch.object(hotspot, "require_root"),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            mock.patch("sys.stderr", new=out),
+        ):
+            guard.available.return_value = False
+            clients_cmd.cmd_clients(Args(action="cap", client="aa:bb:cc:dd:ee:ff", size="500MB"))
+            self.assertIn("won't follow client_caps", out.getvalue())
+            out.truncate(0)
+            clients_cmd.cmd_clients(Args(action="cap", client="aa:bb:cc:dd:ee:ff", size="off"))
+            self.assertNotIn("won't follow", out.getvalue())  # nothing to follow
+
     def test_says_when_nothing_watches_the_running_hotspot(self) -> None:
         self.assertIn("won't follow data_cap", self.report(watcher=False))
         self.assertNotIn("won't follow", self.report(watcher=True))
@@ -192,6 +212,11 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(config_cmd.display("metered", "yes"), "yes")
         self.assertIn("midnight", config_cmd.display("data_cap_period", "daily") or "")
         self.assertIn("hotspot stops", config_cmd.display("data_cap_period", "session") or "")
+        caps = {"aa:bb:cc:dd:ee:ff": 1500, "11:22:33:44:55:66": 0}
+        self.assertEqual(
+            config_cmd.display("client_caps", caps), "aa:bb:cc:dd:ee:ff: 1.5 GB, 11:22:33:44:55:66: no cap"
+        )
+        self.assertEqual(config_cmd.unset_text("client_caps"), "(none)")
 
 
 STUBBORN = """#!{python}

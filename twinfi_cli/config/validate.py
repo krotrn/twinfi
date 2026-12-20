@@ -169,6 +169,21 @@ def limit_map(value: str) -> Optional[Dict[str, int]]:
     return limits or None
 
 
+def cap_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=SIZE`` pairs separated by commas or spaces, each device's own data cap in MB
+    (SIZE as data_cap takes it; "off": 0, no cap for that device); empty means none."""
+    caps: Dict[str, int] = {}
+    # Commas, or spaces before the next MAC=: a size may have one ("1.5 GB").
+    for item in (part.strip() for part in re.split(r",|\s+(?=\S+=)", value.strip())):
+        if not item:
+            continue
+        address, sep, size = item.rpartition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=SIZE, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=500MB"])
+        caps[mac(address)] = data_cap(size) or 0
+    return caps or None
+
+
 def profile_name(value: str) -> str:
     value = value.strip()
     if not _PROFILE_RE.match(value):
@@ -234,6 +249,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
     "client_limits": limit_map,
+    "client_caps": cap_map,
 }
 
 

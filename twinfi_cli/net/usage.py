@@ -61,12 +61,20 @@ def since(usage: Mapping[str, UsageRecord], base: Mapping[str, int]) -> Dict[str
 
 
 def over_cap(
-    usage: Mapping[str, UsageRecord], cap_mb: Optional[int], base: Optional[Mapping[str, int]] = None
+    usage: Mapping[str, UsageRecord],
+    cap_mb: Optional[int],
+    base: Optional[Mapping[str, int]] = None,
+    caps: Optional[Mapping[str, int]] = None,
 ) -> Set[str]:
-    """The devices that used ``cap_mb`` or more, since the start or since ``base``; none without a cap."""
-    if not cap_mb:
-        return set()
-    return {mac for mac, used in since(usage, base or {}).items() if used >= cap_mb * MB}
+    """The devices that used their cap or more, since the start or since ``base``. A device's
+    cap is its own in ``caps`` (MB; 0: none), else ``cap_mb`` (None: none)."""
+    own = caps or {}
+    over = set()
+    for mac, used in since(usage, base or {}).items():
+        cap = own.get(mac, cap_mb)
+        if cap and used >= cap * MB:
+            over.add(mac)
+    return over
 
 
 def slowed_until(period: str) -> str:

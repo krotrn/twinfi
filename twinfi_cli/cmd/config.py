@@ -21,7 +21,7 @@ SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 LIVE_KEYS = {"blocked_macs", "client_limits"}
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
-WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period"}
+WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "client_caps"}
 
 
 def read_password_stdin() -> str:
@@ -50,6 +50,8 @@ def display(key: str, value: object) -> Optional[str]:
         return "yes" if value else "no"
     if isinstance(value, list):  # allowed_macs, blocked_macs
         return ", ".join(value) or None
+    if key == "client_caps" and isinstance(value, dict):
+        return ", ".join(f"{mac}: {units.megabytes(mb) if mb else 'no cap'}" for mac, mb in value.items()) or None
     if isinstance(value, dict):  # client_limits
         return ", ".join(f"{mac}: {kbps} Kbps" for mac, kbps in value.items()) or None
     if key == "idle_stop":
@@ -73,6 +75,7 @@ def unset_text(key: str) -> str:
         "allowed_macs": "(anyone with the password)",
         "blocked_macs": "(none)",
         "client_limits": "(none)",
+        "client_caps": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
     }.get(key, "(auto)")
@@ -127,6 +130,13 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
     for message in applied:
         output.info(message)
     watched = [key for key in ("idle_stop", "data_cap") if config.get(key) and key in settings]
+    if "client_caps" in settings and any((config["client_caps"] or {}).values()):
+        watched.append("client_caps")
+    warn_unwatched(watched)
+
+
+def warn_unwatched(watched: List[str]) -> None:
+    """Say when settings only the watcher follows (``watched``, just set) won't be followed."""
     if not watched:
         return
     them = " or ".join(watched)

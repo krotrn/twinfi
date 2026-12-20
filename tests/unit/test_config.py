@@ -129,6 +129,33 @@ class ValidateTests(unittest.TestCase):
         settings = model.settings_of(model.normalize({"data_cap_period": "daily"}))
         self.assertEqual(settings["data_cap_period"], "daily")
 
+    def test_client_caps(self) -> None:
+        value = validate.profile_value("client_caps", "AA:BB:CC:DD:EE:FF=500MB, 11:22:33:44:55:66=off")
+        self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 500, "11:22:33:44:55:66": 0})
+        self.assertIsNone(validate.profile_value("client_caps", ""))
+        spaced = validate.profile_value("client_caps", "aa:bb:cc:dd:ee:ff=1.5 GB 11:22:33:44:55:66=2GB")
+        self.assertEqual(spaced, {"aa:bb:cc:dd:ee:ff": 1500, "11:22:33:44:55:66": 2000})  # as data_cap takes it
+        by_hand = model.normalize({"client_caps": "aa:bb:cc:dd:ee:ff=1.5 GB, 11:22:33:44:55:66=x"})
+        self.assertEqual(by_hand["client_caps"], {"aa:bb:cc:dd:ee:ff": 1500})
+        for bad in ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff=lots", "phone=1GB"):
+            with self.assertRaises(UsageError):
+                validate.profile_value("client_caps", bad)
+        stored = model.normalize({"client_caps": {"AA:BB:CC:DD:EE:FF": 2000, "bad": 5, "11:22:33:44:55:66": 0}})
+        self.assertEqual(stored["client_caps"], {"aa:bb:cc:dd:ee:ff": 2000, "11:22:33:44:55:66": 0})
+        self.assertIsNone(model.normalize({})["client_caps"])
+        self.assertEqual(model.settings_of(stored)["client_caps"], stored["client_caps"])
+
+    def test_set_cap(self) -> None:
+        config = model.normalize({})
+        model.create_profile(config, "travel")
+        self.assertTrue(model.set_cap(config, "AA:BB:CC:DD:EE:FF", 500, "travel"))
+        self.assertFalse(model.set_cap(config, "aa:bb:cc:dd:ee:ff", 500, "travel"))
+        self.assertEqual(config["profiles"]["travel"]["client_caps"], {"aa:bb:cc:dd:ee:ff": 500})
+        self.assertIsNone(config["client_caps"])  # not the active profile
+        self.assertTrue(model.set_cap(config, "aa:bb:cc:dd:ee:ff", 0, "travel"))  # no cap for it
+        self.assertTrue(model.set_cap(config, "aa:bb:cc:dd:ee:ff", None, "travel"))
+        self.assertIsNone(config["profiles"]["travel"]["client_caps"])
+
     def test_client_limits(self) -> None:
         value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 8000, "11:22:33:44:55:66": 500})

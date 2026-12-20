@@ -35,6 +35,7 @@ class Settings(TypedDict):
     allowed_macs: Optional[List[str]]  # None: anyone with the password
     blocked_macs: Optional[List[str]]
     client_limits: Optional[Dict[str, int]]  # MAC -> kbit/s
+    client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
 
 
 class Profile(Settings):

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A data cap per device: `sudo twinfi clients cap phone 500MB` gives a
+  device its own cap instead of `data_cap` (`off`: none for it), and
+  `twinfi clients uncap phone` the profile's again. Saved in the profile as
+  `client_caps`; the watcher follows changes while the hotspot runs.
 - A daily data cap: `sudo twinfi config --set data_cap_period=daily` (or
   *Data cap lasts: Every day* in the app's Settings) counts each device's
   data from midnight, and lets slowed devices go at midnight, so the cap
