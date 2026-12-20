@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import json
+import time
+from typing import Callable
 
 from ..core import fsutil, output, paths
 from ..core.errors import TwinfiError
 from ..schema import ScheduleJson
 from ..services import hotspot, schedule
 from ..services.autostart import detect_init
+from ..services.lifecycle import StopRequested
 from . import hotspot as hotspot_cmd
 from .args import Args
 from .service import twinfi_binary
 
 START_WAIT = 30.0  # seconds a scheduled start waits for the WiFi, which may be coming up
+TRIES = 5  # a start or stop that failed (no WiFi yet, the lock busy) is tried this many times in all
+RETRY_SECONDS = 60.0
+RETRY_STEP = 5.0  # how often a wait to retry checks it is still wanted
 
 
 def cmd_schedule(args: Args) -> int:
@@ -47,18 +53,75 @@ def _apply() -> int:
         output.info("No schedule.")
         return 0
     running = hotspot.current() is not None
-    if wanted.covers(schedule.now()):
-        if running:
-            return 0
-        output.info(f"Starting the hotspot: the schedule ({wanted}) has it on now.")
-        return hotspot_cmd.cmd_start(Args(wait_sta=START_WAIT))
+    if not wanted.covers(schedule.now()):
+        return _stop(wanted, running)
+    if running:
+        return 0
+    output.info(f"Starting the hotspot: the schedule ({wanted}) has it on now.")
+    code = _start(wanted)
+    if not wanted.covers(schedule.now()):  # the off time came meanwhile: that timer's run joined this one
+        return _stop(wanted, hotspot.current() is not None)
+    return code
+
+
+def _start(wanted: schedule.Schedule) -> int:
+    fsutil.remove(paths.STOP_REQUEST)  # an earlier stop (last night's) doesn't hold this start back
+
+    def still_wanted() -> bool:  # and not stopped meanwhile with `twinfi stop`
+        return not paths.STOP_REQUEST.exists() and wanted.covers(schedule.now()) and hotspot.current() is None
+
+    # Automatic: `twinfi stop` during a try (which can wait for the WiFi) ends it, and the tries.
+    return _tries(
+        wanted, "start", lambda: hotspot_cmd.cmd_start(Args(wait_sta=START_WAIT, automatic=True)), still_wanted
+    )
+
+
+def _stop(wanted: schedule.Schedule, running: bool) -> int:
     # A start on its way (a resume after sleep, a watcher waiting for the WiFi) gives way too.
     fsutil.remove(paths.RESUME_MARKER)
     hotspot.request_stop()
     if not running:
         return 0
     output.info(f"Stopping the hotspot: the schedule ({wanted}) has it off now.")
-    return hotspot_cmd.cmd_stop(Args())
+
+    def still_wanted() -> bool:
+        return not wanted.covers(schedule.now()) and hotspot.current() is not None
+
+    return _tries(wanted, "stop", lambda: hotspot_cmd.cmd_stop(Args()), still_wanted)
+
+
+def _tries(wanted: schedule.Schedule, what: str, attempt: Callable[[], int], still_wanted: Callable[[], bool]) -> int:
+    """``attempt`` and, if it fails (no WiFi yet, another action holds the lock), again a minute
+    later, up to TRIES times while ``still_wanted`` and the schedule is still ``wanted``.
+    Here rather than with systemd's Restart=, which oneshot units only take from systemd 244."""
+    tries = 0
+    while True:
+        tries += 1
+        try:
+            code, failure = attempt(), f"the {what} didn't work"
+        except StopRequested:
+            return 0
+        except Exception as exc:  # noqa: BLE001 - as systemd's Restart=on-failure would, whatever failed
+            if tries >= TRIES:
+                raise
+            code, failure = 1, exc.message if isinstance(exc, TwinfiError) else str(exc) or type(exc).__name__
+        if code == 0 or tries >= TRIES:
+            return code
+        output.warn(f"The scheduled {what} failed ({failure}); trying again in {RETRY_SECONDS:.0f} s.")
+        if not _wait_to_retry(wanted, still_wanted):
+            return 0
+
+
+def _wait_to_retry(wanted: schedule.Schedule, still_wanted: Callable[[], bool]) -> bool:
+    """Wait RETRY_SECONDS; False as soon as a retry isn't wanted, or the schedule was removed
+    or changed (which waits for this)."""
+    waited = 0.0
+    while waited < RETRY_SECONDS:
+        time.sleep(RETRY_STEP)
+        waited += RETRY_STEP
+        if schedule.current() != wanted or not still_wanted():
+            return False
+    return True
 
 
 def _days(days: str) -> str:

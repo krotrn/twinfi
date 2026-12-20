@@ -122,10 +122,9 @@ def units(schedule: Schedule, binary: str) -> Dict[str, str]:
     start, stop = schedule.calendars()
     files = {
         SERVICE: (
-            "[Unit]\nDescription=twinfi: start or stop the hotspot on schedule\nAfter=NetworkManager.service\n"
-            "StartLimitIntervalSec=30min\nStartLimitBurst=5\n\n"
-            # A start that failed (no WiFi yet, the card busy) is tried again a few times.
-            f"[Service]\nType=oneshot\nExecStart={binary} schedule apply\nRestart=on-failure\nRestartSec=1min\n"
+            "[Unit]\nDescription=twinfi: start or stop the hotspot on schedule\nAfter=NetworkManager.service\n\n"
+            # `schedule apply` tries a failed start again itself; oneshot units have no start timeout.
+            f"[Service]\nType=oneshot\nExecStart={binary} schedule apply\n"
         )
     }
     for timer, verb, calendar, extra in (
@@ -187,6 +186,7 @@ def remove() -> bool:
             result = shell.run(["systemctl", "disable", "--now", timer])
             if not result.ok:
                 output.warn(f"Could not stop {timer}: {result.message()}")
+        fsutil.remove(paths.SYSTEMD_UNIT_DIR / timer)  # an apply waiting to retry a start sees it gone, and ends
     _wait_for_apply()
     shell.run(["systemctl", "stop", SERVICE])  # a retry it had pending; nothing runs now
     _remove_files()
