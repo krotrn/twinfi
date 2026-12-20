@@ -13,6 +13,7 @@ from ..compat import EntryField, Toggle, button_row, esc, switch_row
 from ..helpers import (
     AUTOSTART_INITS,
     BANDS,
+    DATA_CAP_PERIOD,
     METERED,
     METHODS,
     SECURITY,
@@ -120,6 +121,7 @@ class SettingsPage:
             self.isolate_row,
             self.idle_stop,
             self.data_cap,
+            self.cap_period,
             self.allowed.widget,
         )
         for row in rows + (save_row,):
@@ -139,7 +141,11 @@ class SettingsPage:
         self.data_cap_model = Gtk.StringList.new(self._cap_choices.labels)
         self.data_cap.set_model(self.data_cap_model)
         self.data_cap.connect("notify::selected", lambda *_: self._describe_data_cap())
+        self.cap_period = Adw.ComboRow(title="Data cap lasts")
+        self.cap_period.set_model(Gtk.StringList.new(DATA_CAP_PERIOD.labels))
+        self.cap_period.connect("notify::selected", lambda *_: self._describe_cap_period())
         self._describe_data_cap()
+        self._describe_cap_period()
 
     def _build_profiles(self) -> None:
         """Creating and deleting profiles."""
@@ -241,6 +247,10 @@ class SettingsPage:
 
     def _describe_data_cap(self) -> None:
         self.data_cap.set_subtitle(self._cap_choices.at(self.data_cap.get_selected()).about)
+        self.cap_period.set_visible(self._chosen(self.data_cap, self._cap_choices) != "off")
+
+    def _describe_cap_period(self) -> None:
+        self.cap_period.set_subtitle(DATA_CAP_PERIOD.at(self.cap_period.get_selected()).about)
 
     def _describe_idle_stop(self) -> None:
         self.idle_stop.set_subtitle(self._idle_choices.at(self.idle_stop.get_selected()).about)
@@ -292,6 +302,7 @@ class SettingsPage:
             self._sync("isolate", self.isolate.get_active(), bool(config.get("isolate")), self.isolate.set_active)
             self._sync_idle_stop(config.get("idle_stop"))
             self._sync_data_cap(config.get("data_cap"))
+            self._sync_choice("data_cap_period", self.cap_period, DATA_CAP_PERIOD, config.get("data_cap_period"))
 
             hotspot = data.get("hotspot")
             deletable = deletable_profiles(config, hotspot.get("profile") if hotspot else None)
@@ -376,6 +387,7 @@ class SettingsPage:
             allowed_macs=allowed,
             idle_stop=self._chosen(self.idle_stop, self._idle_choices),
             data_cap=self._chosen(self.data_cap, self._cap_choices),
+            data_cap_period=self._chosen(self.cap_period, DATA_CAP_PERIOD),
         )
 
         def work() -> Result:

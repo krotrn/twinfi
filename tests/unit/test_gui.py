@@ -450,6 +450,7 @@ class BackendTests(unittest.TestCase):
             allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
             idle_stop="30",
             data_cap="2000",
+            data_cap_period="daily",
         )
         changes = form.changes()
         self.assertEqual(
@@ -468,6 +469,7 @@ class BackendTests(unittest.TestCase):
                 "allowed_macs": "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66",
                 "idle_stop": "30",
                 "data_cap": "2000",
+                "data_cap_period": "daily",
             },
         )
         for key, value in changes.items():  # the CLI accepts each of them
@@ -491,6 +493,10 @@ class BackendTests(unittest.TestCase):
         for value in kept.values:  # the CLI accepts each of them
             validate.profile_value("idle_stop", value)
 
+    def test_data_cap_periods(self) -> None:
+        self.assertEqual(helpers.DATA_CAP_PERIOD.values, ["session", "daily"])
+        self.assertIn("midnight", helpers.DATA_CAP_PERIOD.at(1).about)
+
     def test_unwatched_note(self) -> None:
         form = helpers.NetworkForm(
             ssid="S",
@@ -506,6 +512,7 @@ class BackendTests(unittest.TestCase):
             allowed_macs=[],
             idle_stop="off",
             data_cap="off",
+            data_cap_period="session",
         )
         openrc = documents.autostart("openrc", enabled=True)
         self.assertIsNone(form.unwatched_note(openrc))  # nothing asks for the watcher

@@ -8,8 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A daily data cap: `sudo twinfi config --set data_cap_period=daily` (or
+  *Data cap lasts: Every day* in the app's Settings) counts each device's
+  data from midnight, and lets slowed devices go at midnight, so the cap
+  works for a hotspot that runs for days. `session`, the default, counts
+  from the start as before. USED in `twinfi clients` and the totals in
+  `twinfi status` and the app still count from the start.
 - `twinfi clients` has a USED column: what each device used since the
-  hotspot started, across reconnects, as the data cap counts it.
+  hotspot started, across reconnects.
 - The app says when a device uses its data cap and is slowed, like it says
   when one joins: a toast, or a desktop notification that opens the
   *Devices* tab while the app is in the tray. The *Device news* switch in
@@ -155,6 +161,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Changing `idle_stop`, `data_cap` or `data_cap_period` while the hotspot
+  runs no longer says to restart it (in the app too): the watcher follows
+  them as they change, and a restart would reset every device's count.
 - A new hotspot could inherit an earlier one's data count and idle time.
   When no hotspot is recorded, `start` now clears what an earlier one left in
   `/run/twinfi` (a watcher could write there just after a stop), so no device

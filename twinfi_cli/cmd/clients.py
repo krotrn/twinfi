@@ -10,9 +10,9 @@ from .. import units
 from ..config import store, validate
 from ..core import lock, output
 from ..core.errors import UsageError
-from ..net import clients
+from ..net import clients, usage
 from ..schema import ClientJson
-from ..services import hotspot
+from ..services import hotspot, watch
 from ..state import HotspotState
 from .args import Args, required
 
@@ -141,7 +141,7 @@ def _limit(st: HotspotState, mac: str, args: Args) -> None:
     state_store.save(st)
     hotspot.remember_limit(mac, kbps, st.profile)
     output.ok(f"Limited {mac} to {kbps} Kbps")
-    _say_capped(mac, speed if speed != kbps else None)
+    _say_capped(st, mac, speed if speed != kbps else None)
 
 
 def _unlimit(st: HotspotState, mac: str, args: Args) -> None:
@@ -152,13 +152,14 @@ def _unlimit(st: HotspotState, mac: str, args: Args) -> None:
         output.ok(f"Removed the limit for {mac}")
     else:
         output.info(f"{mac} had no limit.")
-    _say_capped(mac, speed)
+    _say_capped(st, mac, speed)
 
 
-def _say_capped(mac: str, speed: Optional[int]) -> None:
+def _say_capped(st: HotspotState, mac: str, speed: Optional[int]) -> None:
     """``speed``: what ``mac`` runs at instead of its own limit, because of the data_cap."""
     if speed is not None:
-        output.info(f"{mac} used its data_cap, so it stays at {speed} Kbps until the hotspot stops.")
+        until = usage.slowed_until(watch.data_cap_period(st))
+        output.info(f"{mac} used its data_cap, so it stays at {speed} Kbps {until}.")
 
 
 _CHANGES: Dict[str, Callable[[HotspotState, str, Args], None]] = {

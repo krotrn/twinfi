@@ -109,6 +109,7 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         isolate=True,
         idle_stop=45,  # not one of the app's presets
         data_cap=1500,  # nor this
+        data_cap_period="daily",
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
@@ -590,6 +591,19 @@ def check_profile_delete(page: SettingsPage, backend: FakeBackend) -> None:
     assert page.delete_btn.get_label() == "Delete"
 
 
+def check_data_cap_rows(page: SettingsPage) -> None:
+    """The profile's cap and its period are shown; the period only with a cap. Leaves 2 GB a session chosen."""
+    from twinfi_gui.helpers import DATA_CAP_PERIOD
+
+    assert page._cap_choices.at(page.data_cap.get_selected()).label == "1.5 GB", page._cap_choices.labels
+    assert DATA_CAP_PERIOD.at(page.cap_period.get_selected()).value == "daily", page.cap_period.get_selected()
+    assert page.cap_period.get_visible(), "the cap's period hidden though a cap is set"
+    page.data_cap.set_selected(page._cap_choices.index("off"))
+    assert not page.cap_period.get_visible(), "the cap's period shown without a cap"
+    page.data_cap.set_selected(page._cap_choices.index("2000"))
+    page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -605,7 +619,6 @@ def check_settings(app: Adw.Application) -> None:
     assert page._idle_choices.at(page.idle_stop.get_selected()).label == "After 45 min", page._idle_choices.labels
     assert page.allowed.get_text() == "aa:bb:cc:dd:ee:ff", page.allowed.get_text()
     assert page.isolate.get_active(), "isolate not shown from the profile"
-    assert page._cap_choices.at(page.data_cap.get_selected()).label == "1.5 GB", page._cap_choices.labels
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
@@ -617,7 +630,7 @@ def check_settings(app: Adw.Application) -> None:
     page.metered.set_selected(METERED.index("yes"))
     page.idle_stop.set_selected(page._idle_choices.index("off"))
     page.isolate.set_active(False)
-    page.data_cap.set_selected(page._cap_choices.index("2000"))
+    check_data_cap_rows(page)
     page._on_save()
     pump(0.5)
     saved = backend.ran("config", "--set")
@@ -626,6 +639,7 @@ def check_settings(app: Adw.Application) -> None:
     assert "idle_stop=off" in saved, saved
     assert "isolate=no" in saved, saved
     assert "data_cap=2000" in saved, saved
+    assert "data_cap_period=session" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
 
     page._on_generate_password()

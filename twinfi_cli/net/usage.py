@@ -4,7 +4,9 @@ The radio counts a device's bytes per connection: when the device reconnects,
 its counters start again at 0. The watcher reads them every so often and
 :func:`tally` adds each finished connection to the device's record, so the
 records (``paths.USAGE``) hold what every device used, connected or not, until
-the hotspot stops. The data_cap setting is enforced from them.
+the hotspot stops. The data_cap setting is enforced from them: from the start,
+or with data_cap_period=daily :func:`since` the day's ``base``, what each
+device had used when the day began.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from ..schema import UsageRecord
 from .clients import StationStats
 
 Usage = Dict[str, UsageRecord]  # MAC -> its record
+Base = Dict[str, int]  # MAC -> bytes it had used when the day began (data_cap_period=daily)
 
 MB = 1_000_000
 
@@ -52,8 +55,20 @@ def by_device(usage: Mapping[str, UsageRecord]) -> Dict[str, int]:
     return {mac: record["counted"] + record["last"] for mac, record in usage.items()}
 
 
-def over_cap(usage: Mapping[str, UsageRecord], cap_mb: Optional[int]) -> Set[str]:
-    """The devices that used ``cap_mb`` or more; none without a cap."""
+def since(usage: Mapping[str, UsageRecord], base: Mapping[str, int]) -> Dict[str, int]:
+    """MAC -> bytes it used since it had used ``base[mac]`` (none: since the start)."""
+    return {mac: max(used - base.get(mac, 0), 0) for mac, used in by_device(usage).items()}
+
+
+def over_cap(
+    usage: Mapping[str, UsageRecord], cap_mb: Optional[int], base: Optional[Mapping[str, int]] = None
+) -> Set[str]:
+    """The devices that used ``cap_mb`` or more, since the start or since ``base``; none without a cap."""
     if not cap_mb:
         return set()
-    return {mac for mac, used in by_device(usage).items() if used >= cap_mb * MB}
+    return {mac for mac, used in since(usage, base or {}).items() if used >= cap_mb * MB}
+
+
+def slowed_until(period: str) -> str:
+    """How long a device past the data_cap stays slowed, with data_cap_period ``period``."""
+    return "until midnight" if period == "daily" else "until the hotspot stops"

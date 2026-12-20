@@ -15,7 +15,17 @@ from datetime import datetime
 from typing import Dict, List, Optional, cast
 
 from .core import fsutil, paths
-from .schema import FirewallRecord, HotspotJson, Join, LimitRecord, ResumeOptions, UsageRecord, conforms, problems
+from .schema import (
+    CapDay,
+    FirewallRecord,
+    HotspotJson,
+    Join,
+    LimitRecord,
+    ResumeOptions,
+    UsageRecord,
+    conforms,
+    problems,
+)
 
 
 @dataclass
@@ -133,6 +143,7 @@ def clear() -> None:
     fsutil.remove(paths.JOIN_PATH)
     fsutil.remove(paths.IDLE_SINCE)
     fsutil.remove(paths.USAGE)
+    fsutil.remove(paths.CAP_DAY)
 
 
 def save_idle_since(when: datetime) -> None:
@@ -165,6 +176,21 @@ def load_usage() -> Dict[str, UsageRecord]:
         return {}
     records: Dict[str, object] = {str(k): v for k, v in data.items()}
     return {mac: record for mac, record in records.items() if conforms(record, UsageRecord)}
+
+
+def save_cap_day(day: CapDay) -> None:
+    """Where the day data_cap_period=daily counts from began (the watcher)."""
+    paths.ensure_run_dir()
+    fsutil.atomic_write(paths.CAP_DAY, json.dumps(day, indent=2, sort_keys=True) + "\n", mode=0o644)
+
+
+def load_cap_day() -> Optional[CapDay]:
+    """The watcher's record of the day's start; None without one, or if it's unreadable."""
+    try:
+        data: object = json.loads(paths.CAP_DAY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if conforms(data, CapDay) else None
 
 
 def save_join(ssid: str, password: str, hidden: bool) -> None:

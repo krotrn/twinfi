@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 import unittest.mock as mock
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import List, NoReturn, Optional, Tuple
 
@@ -419,7 +419,9 @@ class IdleStopTests(unittest.TestCase):
         self.assertIsNotNone(mem.usage)  # the first one it sees: its own
         watch.follow_hotspot(mem, "B", "B")  # its own restart: counts carry over
         self.assertIsNotNone(mem.usage)
+        mem.cap_day = {"day": "2026-01-01", "base": {}}
         watch.follow_hotspot(mem, "C", "B")  # stopped and started by someone else between two looks
+        self.assertIsNone(mem.cap_day)
         self.assertIsNone(mem.usage)
         self.assertIsNone(mem.idle_since)
 
@@ -619,9 +621,11 @@ class DataCapTests(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         self.slow = mock.patch.object(watch, "_slow").start()
         self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+        self.period, self.day = "session", date(2026, 1, 1)
 
     def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int], record: bool = True) -> None:
-        """One count, with these devices connected (MAC, bytes this connection) and a cap in MB."""
+        """One count, with these devices connected (MAC, bytes this connection) and a cap in MB,
+        on ``self.day`` with ``self.period`` as the data_cap_period."""
         radio = {mac: clients.StationStats(download_bytes=used, upload_bytes=0) for mac, used in stations}
         if record:
             state_store.save(st)  # the hotspot the watcher watches is the one recorded
@@ -629,8 +633,96 @@ class DataCapTests(unittest.TestCase):
         with (
             mock.patch.object(clients, "stations", return_value=radio),
             mock.patch.object(watch, "data_cap", return_value=cap),
+            mock.patch.object(watch, "data_cap_period", return_value=self.period),
+            mock.patch.object(watch, "today", return_value=self.day),
         ):
             self.watcher._count_usage(st, self.mem)
+
+    # Noon UTC: the same day in any time zone the tests run in.
+    YESTERDAY = "2026-01-01T12:00:00+00:00"
+
+    def test_a_daily_cap_counts_from_midnight(self) -> None:
+        self.period, st = "daily", make_state(started_at=self.YESTERDAY)
+        self.count(st, 1, (self.PHONE, 900_000))  # the day the hotspot started: counted from the start
+        self.assertEqual(state_store.load_cap_day(), {"day": "2026-01-01", "base": {}})
+        self.day = date(2026, 1, 2)
+        self.count(st, 1, (self.PHONE, 1_500_000))  # what it had used at the last look was yesterday's
+        self.slow.assert_not_called()
+        self.assertEqual(state_store.load_cap_day(), {"day": "2026-01-02", "base": {self.PHONE: 900_000}})
+        self.count(st, 1, (self.PHONE, 1_900_000))
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+
+    def test_midnight_lets_a_capped_device_go(self) -> None:
+        self.period, st = "daily", make_state(started_at=self.YESTERDAY, capped=[self.PHONE])
+        state_store.save_usage({self.PHONE: {"counted": 0, "last": 2_000_000, "seconds": None}})  # yesterday's
+        state_store.save_cap_day({"day": "2026-01-01", "base": {}})
+        self.day = date(2026, 1, 2)
+        self.count(st, 1, (self.PHONE, 2_000_000))
+        self.slow.assert_called_once_with(mock.ANY, set())
+
+    def test_a_clock_put_back_doesnt_start_a_new_day(self) -> None:
+        self.period, st = "daily", make_state(started_at=self.YESTERDAY)
+        self.day = date(2026, 1, 2)  # a clock running a day ahead
+        self.count(st, 1, (self.PHONE, 900_000))
+        self.day = date(2026, 1, 1)  # put right
+        self.count(st, 1, (self.PHONE, 1_000_000))
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+        self.assertEqual(state_store.load_cap_day(), {"day": "2026-01-02", "base": {}})
+
+    def test_a_new_watcher_keeps_the_days_start(self) -> None:
+        self.period, self.day = "daily", date(2026, 1, 2)
+        state_store.save_cap_day({"day": "2026-01-02", "base": {self.PHONE: 0}})
+        self.count(make_state(started_at=self.YESTERDAY), 1, (self.PHONE, 1_500_000))
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+
+    def test_turned_on_mid_day_counts_from_midnight(self) -> None:
+        st = make_state(started_at=self.YESTERDAY)
+        self.count(st, None, (self.PHONE, 900_000))
+        self.day = date(2026, 1, 2)
+        self.count(st, None, (self.PHONE, 1_200_000))
+        self.period = "daily"
+        self.count(st, 1, (self.PHONE, 1_950_000))  # 1.05 MB since midnight, not since the switch
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+
+    def test_a_restart_doesnt_charge_earlier_days(self) -> None:
+        self.count(make_state(started_at=self.YESTERDAY), None, (self.PHONE, 1_500_000))
+        self.day = date(2026, 1, 2)
+        self.count(make_state(started_at=self.YESTERDAY), None, (self.PHONE, 1_500_000))
+        state_store.clear()  # the watcher restarted the hotspot today; the count carries on
+        self.period, st = "daily", make_state(started_at="2026-01-02T12:00:00+00:00")
+        self.count(st, 1, (self.PHONE, 1_600_000))
+        self.slow.assert_not_called()
+
+    def test_without_a_record_a_new_watcher_counts_from_its_first_look(self) -> None:
+        state_store.save_usage({self.PHONE: {"counted": 1_500_000, "last": 0, "seconds": None}})
+        self.period, self.day = "daily", date(2026, 1, 3)
+        self.count(make_state(started_at=self.YESTERDAY), 1, (self.PHONE, 100_000))
+        self.slow.assert_not_called()
+
+    def test_writes_the_days_start_again_after_a_restart(self) -> None:
+        self.period, st = "daily", make_state(started_at=self.YESTERDAY)
+        self.count(st, None, (self.PHONE, 1000))
+        state_store.clear()  # the watcher's restart stopped the hotspot
+        self.count(st, None, (self.PHONE, 1000))
+        self.assertEqual(state_store.load_cap_day(), {"day": "2026-01-01", "base": {}})
+
+    def test_a_session_cap_ignores_the_day(self) -> None:
+        st = make_state(started_at=self.YESTERDAY)
+        self.count(st, 1, (self.PHONE, 900_000))
+        self.day = date(2026, 1, 2)
+        self.count(st, 1, (self.PHONE, 1_500_000))
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+        # Midnight is noted all the same, for a switch to a daily cap.
+        self.assertEqual(state_store.load_cap_day(), {"day": "2026-01-02", "base": {self.PHONE: 900_000}})
+
+    def test_an_unreadable_days_start_is_none(self) -> None:
+        paths.CAP_DAY.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("{not json", '{"day": 5, "base": {}}', "[]"):
+            paths.CAP_DAY.write_text(text)
+            self.assertIsNone(state_store.load_cap_day())
+        state_store.save_cap_day({"day": "2026-01-01", "base": {}})
+        state_store.clear()
+        self.assertFalse(paths.CAP_DAY.exists())  # it belongs to the hotspot that stopped
 
     def test_writes_nothing_once_its_hotspot_stopped(self) -> None:
         st = make_state(started_at="2026-01-02T10:00:00+00:00")

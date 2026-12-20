@@ -1,5 +1,6 @@
 """Command-layer paths not reached by the integration tests."""
 
+import copy
 import getpass
 import io
 import subprocess
@@ -13,15 +14,17 @@ from typing import List
 
 from tests import documents
 from tests.support import FakeShell, as_root, isolate_paths
+from tests.unit.service_helpers import make_state
 from twinfi_cli.cmd import clients as clients_cmd
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
 from twinfi_cli.cmd.args import Args
+from twinfi_cli.config import model
 from twinfi_cli.core import output, shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import iface, supervisor
 from twinfi_cli.schema import ClientJson
-from twinfi_cli.services import watch
+from twinfi_cli.services import hotspot, watch
 
 
 class RunCommandTests(unittest.TestCase):
@@ -143,6 +146,42 @@ class ApplySettingsTests(unittest.TestCase):
             config_cmd.apply_settings({"active_profile": None})
 
 
+class RestartHintTests(unittest.TestCase):
+    def changed(self, key: str, value: str) -> bool:
+        before = model.normalize({})
+        after = copy.deepcopy(before)
+        model.set_field(after, key, value)
+        return config_cmd._needs_restart(before, after)
+
+    def test_what_the_watcher_reads_needs_no_restart(self) -> None:
+        # A restart would even lose the devices' counts.
+        for key, value in (("idle_stop", "30"), ("data_cap", "2GB"), ("data_cap_period", "daily")):
+            self.assertFalse(self.changed(key, value), key)
+
+    def test_the_network_needs_a_restart(self) -> None:
+        self.assertTrue(self.changed("band", "a"))
+
+    def report(self, watcher: bool) -> str:
+        """What setting data_cap says, with a hotspot running on systemd, watched or not."""
+        config = model.normalize({})
+        model.set_field(config, "data_cap", "2GB")
+        with (
+            mock.patch.object(config_cmd, "guard") as guard,
+            mock.patch.object(hotspot, "current", return_value=make_state()),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            mock.patch("sys.stderr", new=out),
+        ):
+            guard.available.return_value = True
+            guard.active.return_value = watcher
+            guard.service_watches.return_value = False
+            config_cmd._report(config, {"data_cap": "2GB"}, [])
+        return out.getvalue()
+
+    def test_says_when_nothing_watches_the_running_hotspot(self) -> None:
+        self.assertIn("won't follow data_cap", self.report(watcher=False))
+        self.assertNotIn("won't follow", self.report(watcher=True))
+
+
 class DisplayTests(unittest.TestCase):
     def test_settings_in_words(self) -> None:
         self.assertEqual(config_cmd.display("idle_stop", 30), "after 30 min with no device")
@@ -151,6 +190,8 @@ class DisplayTests(unittest.TestCase):
         self.assertIn("off", config_cmd.unset_text("idle_stop"))
         self.assertIn("like this computer", config_cmd.display("metered", "auto") or "")
         self.assertEqual(config_cmd.display("metered", "yes"), "yes")
+        self.assertIn("midnight", config_cmd.display("data_cap_period", "daily") or "")
+        self.assertIn("hotspot stops", config_cmd.display("data_cap_period", "session") or "")
 
 
 STUBBORN = """#!{python}

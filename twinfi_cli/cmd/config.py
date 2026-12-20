@@ -20,6 +20,8 @@ from .args import Args
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 LIVE_KEYS = {"blocked_macs", "client_limits"}
+# Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
+WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period"}
 
 
 def read_password_stdin() -> str:
@@ -54,6 +56,10 @@ def display(key: str, value: object) -> Optional[str]:
         return f"after {units.duration(value * 60)} with no device" if isinstance(value, int) and value else None
     if key == "data_cap":
         return f"{units.megabytes(value)} per device, then slowed" if isinstance(value, int) and value else None
+    if key == "data_cap_period":
+        return (
+            f"{value} (data_cap {'starts again at midnight' if value == 'daily' else 'lasts until the hotspot stops'})"
+        )
     if key == "metered" and value == "auto":
         return "auto (like this computer's connection)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
@@ -121,10 +127,16 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
     for message in applied:
         output.info(message)
     watched = [key for key in ("idle_stop", "data_cap") if config.get(key) and key in settings]
-    if watched and not guard.available():
+    if not watched:
+        return
+    them = " or ".join(watched)
+    if not guard.available():
         # Only systemd gets a watcher with `twinfi start` and the app (services/guard.py).
         output.warn("On this system only the service (sudo twinfi enable) and sudo twinfi run watch the hotspot.")
-        output.hint(f"A hotspot started with twinfi start or the app won't follow {' or '.join(watched)}.")
+        output.hint(f"A hotspot started with twinfi start or the app won't follow {them}.")
+    elif hotspot.current() is not None and not guard.active() and not guard.service_watches():
+        output.warn(f"No watcher runs for the hotspot, so it won't follow {them} unless sudo twinfi run started it.")
+        output.hint("Start it again to have it watched: sudo twinfi stop && sudo twinfi start")
 
 
 def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
@@ -185,12 +197,13 @@ def _change(settings: Dict[str, Optional[str]], generated: Optional[str]) -> Non
 
 
 def _needs_restart(before: Config, after: Config) -> bool:
-    """blocked_macs and client_limits apply at once (apply_settings says so); other changes at
-    the next start. Settings saved with their current value change nothing."""
+    """blocked_macs and client_limits apply at once (apply_settings says so), and the watcher
+    follows WATCHED_KEYS; other changes at the next start. Settings saved with their current
+    value change nothing."""
     if model.active_name(before) != model.active_name(after):
         return True
     old, new = model.active_profile(before), model.active_profile(after)
-    return any(old.get(key) != new.get(key) for key in model.PROFILE_KEYS if key not in LIVE_KEYS)
+    return any(old.get(key) != new.get(key) for key in model.PROFILE_KEYS if key not in LIVE_KEYS | WATCHED_KEYS)
 
 
 def _show(as_json: bool, reveal: bool) -> None:
