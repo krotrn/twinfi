@@ -161,6 +161,17 @@ class DnsmasqTests(unittest.TestCase):
         )
         self.assertIn("dhcp-option-force=43,ANDROID_METERED\n", text)
 
+    def test_render_ipv6(self) -> None:
+        cfg = dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l", ["corp.example"])
+        self.assertNotIn("enable-ra", dnsmasq.render(cfg))
+        cfg.ipv6_prefix, cfg.ipv6_gateway = "fd12:3456:789a:42::/64", "fd12:3456:789a:42::1"
+        text = dnsmasq.render(cfg)
+        self.assertIn("listen-address=fd12:3456:789a:42::1\n", text)  # DNS for devices that ask over IPv6
+        self.assertIn("enable-ra\n", text)
+        self.assertIn("dhcp-range=fd12:3456:789a:42::,ra-stateless,64,12h\n", text)  # SLAAC, and DNS by DHCPv6
+        self.assertIn("dhcp-option=option6:dns-server,[::]\n", text)
+        self.assertIn("dhcp-option=option6:domain-search,corp.example\n", text)
+
     def test_parse_leases(self) -> None:
         leases = dnsmasq.parse_leases("1 AA:BB:CC:DD:EE:FF 10.0.0.20 phone *\n2 11:22:33:44:55:66 10.0.0.21 * *\nbad\n")
         self.assertEqual(leases[0], {"mac": "aa:bb:cc:dd:ee:ff", "ip": "10.0.0.20", "hostname": "phone"})

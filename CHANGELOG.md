@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- IPv6 for devices: `sudo twinfi config --set ipv6=yes` gives devices IPv6
+  addresses in a private prefix that stays the same, shared with NAT66 like
+  IPv4, when this computer's connection has IPv6 (hostapd and Wi-Fi Direct
+  modes). Without it, or if it can't be set up, devices get IPv4 and
+  `twinfi status` says why. `status --json` reports `hotspot.ipv6`. Devices
+  reach IPv6-only sites over it; most prefer IPv4 for sites that have both,
+  as they do with any private IPv6 address.
 - A usage history: the watcher keeps what each device used, day by day, for
   90 days, across restarts and reboots (`/var/lib/twinfi/history.json`).
   `twinfi usage` shows today, the last 7 and the last 30 days per device;

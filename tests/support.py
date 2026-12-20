@@ -57,6 +57,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "USAGE": run / "usage.json",
         "CAP_DAY": run / "cap-day.json",
         "HISTORY_PENDING": run / "history-pending.json",
+        "IPV6_SHARED": run / "ipv6-shared.json",
         "HISTORY_LOCK": run / "history.lock",
         "DATA_DIR": root / "lib",
         "HISTORY": root / "lib" / "history.json",
@@ -80,6 +81,8 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "LEGACY_RUN_DIR": root / "run-apsta",
         "SYSFS_NET": root / "sys" / "class" / "net",
         "IP_FORWARD": root / "ip_forward",
+        "IPV6_CONF": root / "ipv6-conf",
+        "MACHINE_ID": etc / "machine-id",
         "RESOLV_CONF": etc / "resolv.conf",
     }
     # A path added to core/paths.py but not here would be the real one: tests would write /run.
@@ -90,6 +93,8 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
             raise AssertionError(f"isolate_paths doesn't move paths.{name}")
     values["SYSFS_NET"].mkdir(parents=True, exist_ok=True)
     values["IP_FORWARD"].write_text("0\n")
+    (values["IPV6_CONF"] / "all").mkdir(parents=True, exist_ok=True)
+    (values["IPV6_CONF"] / "all" / "forwarding").write_text("0\n")
     for name, value in values.items():
         start_patch(testcase, mock.patch.object(paths, name, value))
     # The apsta migration runs before every root command; keep it off the real system.

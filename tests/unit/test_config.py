@@ -248,6 +248,11 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(model.normalize({"data_cap": 2000})["data_cap"], 2000)
         self.assertIsNone(model.normalize({"data_cap": "bogus"})["data_cap"])  # hand-edited junk
 
+    def test_ipv6_defaults_off(self) -> None:
+        self.assertFalse(model.normalize({})["ipv6"])
+        self.assertTrue(model.normalize({"ipv6": "yes"})["ipv6"])
+        self.assertTrue(validate.profile_value("ipv6", "on"))
+
     def test_isolate_defaults_off_and_coerces(self) -> None:
         self.assertFalse(model.normalize({})["isolate"])
         self.assertTrue(model.normalize({"isolate": "yes"})["isolate"])

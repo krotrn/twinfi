@@ -60,11 +60,12 @@ class IptablesBackend:
     name = "iptables"
 
     @staticmethod
-    def caveats(ap_iface: str) -> List[str]:
+    def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
         # iptables may run on nftables (iptables-nft) next to native nftables tables, such
         # as Arch's default nftables.conf, whose drop policies twinfi's rules can't override.
         # Its own "ip filter" table doesn't count: twinfi's rules come first there (ufw, Docker).
-        return nft_drop_caveats(ap_iface, skip_tables={("ip", "filter")})
+        # ip6tables' "ip6 filter" table likewise, for IPv6.
+        return nft_drop_caveats(ap_iface, {("ip", "filter"), ("ip6", "filter")}, ipv6)
 
     @staticmethod
     def rules(ap_iface: str, subnet: str, isolate: bool = False) -> List[Tuple[str, str, List[str]]]:
@@ -133,8 +134,8 @@ table ip {cls.TABLE} {{
         return {}  # deleting the table removes everything
 
     @staticmethod
-    def caveats(ap_iface: str) -> List[str]:
-        return nft_drop_caveats(ap_iface, skip_tables={("ip", NftablesBackend.TABLE)})
+    def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
+        return nft_drop_caveats(ap_iface, {("ip", NftablesBackend.TABLE), ("ip6", NftablesBackend.TABLE)}, ipv6)
 
     def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])
@@ -158,11 +159,21 @@ def dropping_hooks(ruleset: str, skip_tables: Set[Tuple[str, str]]) -> Set[str]:
     return hooks
 
 
-def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]]) -> List[str]:
-    """A drop in any table's base chain is final, so twinfi's own accepts can't override it."""
+def _tables(ruleset: str) -> Set[Tuple[str, str]]:
+    return {(w[1], w[2]) for w in (line.split() for line in ruleset.splitlines()) if len(w) >= 3 and w[0] == "table"}
+
+
+def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]], ipv6: bool = False) -> List[str]:
+    """A drop in any table's base chain is final, so twinfi's own accepts can't override it.
+
+    Tables of the ip6 family only matter when devices get IPv6 too.
+    """
     if not shell.have("nft"):
         return []
-    hooks = dropping_hooks(shell.out(["nft", "list", "ruleset"]), skip_tables)
+    ruleset = shell.out(["nft", "list", "ruleset"])
+    if not ipv6:
+        skip_tables = skip_tables | {table for table in _tables(ruleset) if table[0] == "ip6"}
+    hooks = dropping_hooks(ruleset, skip_tables)
     notes = []
     if "forward" in hooks:
         notes.append(
@@ -170,9 +181,10 @@ def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]]) -> List[s
             f"allow forwarding from {ap_iface} in your nftables config."
         )
     if "input" in hooks:
+        also = ", ICMPv6 and UDP 547" if ipv6 else ""
         notes.append(
             "Another nftables input chain has 'policy drop', so clients may get no address or DNS: "
-            f"allow UDP 67 and UDP/TCP 53 on {ap_iface} in your nftables config."
+            f"allow UDP 67 and UDP/TCP 53{also} on {ap_iface} in your nftables config."
         )
     return notes
 
@@ -181,7 +193,7 @@ class FirewalldBackend:
     name = "firewalld"
 
     @staticmethod
-    def caveats(ap_iface: str) -> List[str]:
+    def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
         return []
 
     @staticmethod
@@ -266,10 +278,13 @@ def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
     return {"backend": backend.name, "ip_forward_prev": previous, "data": data}
 
 
-def caveats(ap_iface: str, record: FirewallRecord) -> List[str]:
-    """Problems outside twinfi's rules that may stop clients reaching the internet, in words for the user."""
+def caveats(ap_iface: str, record: FirewallRecord, ipv6: bool = False) -> List[str]:
+    """Problems outside twinfi's rules that may stop clients reaching the internet, in words for the user.
+
+    ``ipv6``: devices get IPv6 too.
+    """
     backend = by_name(record.get("backend", ""))
-    return backend.caveats(ap_iface) if backend is not None else []
+    return backend.caveats(ap_iface, ipv6) if backend is not None else []
 
 
 def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:

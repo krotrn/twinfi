@@ -22,6 +22,7 @@ from .schema import (
     FirewallRecord,
     HistoryFile,
     HotspotJson,
+    Ipv6Record,
     Join,
     LimitRecord,
     PendingHistory,
@@ -73,6 +74,8 @@ class HotspotState:
     metered: bool = False
     # Devices can't reach each other (the profile's isolate setting).
     isolated: bool = False
+    # IPv6 for devices (the profile's ipv6 setting, hostapd and p2p); {} without.
+    ipv6: Ipv6Record = field(default_factory=Ipv6Record)
     # Devices slowed for passing the profile's data_cap (see services.live.apply_data_cap).
     capped: List[str] = field(default_factory=list)
 
@@ -106,6 +109,7 @@ class HotspotState:
             "profile": self.profile,
             "metered": self.metered,
             "isolated": self.isolated,
+            "ipv6": self.ipv6,
             "capped": self.capped,
         }
         return copy.deepcopy(document)

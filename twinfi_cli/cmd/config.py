@@ -61,6 +61,7 @@ def _count(value: object, show: Callable[[int], str]) -> Optional[str]:
 _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "hidden": lambda v: "yes" if v else "no",
     "isolate": lambda v: "yes" if v else "no",
+    "ipv6": lambda v: "yes" if v else "no",
     "client_limits": lambda v: _per_device(v, lambda kbps: f"{kbps} Kbps"),
     "client_caps": lambda v: _per_device(v, lambda mb: units.megabytes(mb) if isinstance(mb, int) and mb else "no cap"),
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),

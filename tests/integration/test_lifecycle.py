@@ -466,6 +466,30 @@ class IsolateTests(FakeWorldTestCase):
         self.twinfi("stop")
 
 
+class Ipv6Tests(FakeWorldTestCase):
+    world_extra = {"ipv6_uplink": True}
+
+    def test_devices_get_ipv6_and_it_goes_with_the_hotspot(self) -> None:
+        self.assertEqual(self.twinfi("config", "--set", "ipv6=yes")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("enable-ra\n", paths.DNSMASQ_CONF.read_text())
+        self.assertIn("MASQUERADE", " | ".join(self.world.get("ip6tables", [])))
+        hotspot_json = self.status_json()["hotspot"]
+        prefix = hotspot_json["ipv6"].get("prefix", "") if hotspot_json else ""
+        self.assertTrue(prefix.startswith("fd"))
+        self.assertIn(f"IPv6 {prefix}", self.twinfi("status")[1])
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertEqual(self.world.get("ip6tables"), [])
+        self.assertEqual(self.world.get("addrs6"), [])
+        self.assertEqual(paths.IPV6_CONF.joinpath("all", "forwarding").read_text().strip(), "0")
+
+    def test_off_by_default(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertNotIn("enable-ra", paths.DNSMASQ_CONF.read_text())
+        self.assertFalse(self.world.get("ip6tables"))
+        self.twinfi("stop")
+
+
 class IsolateOldNetworkManagerTests(FakeWorldTestCase):
     world_extra = {"hostapd_fails": True, "nm_version": "1.26.0"}
 

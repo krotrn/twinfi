@@ -216,6 +216,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         security=config["security"],
         metered=metered,
         isolate=bool(config.get("isolate")),
+        ipv6=bool(config.get("ipv6")),
     )
 
 

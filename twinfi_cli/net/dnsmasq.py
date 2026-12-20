@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from ..core import paths
 
@@ -27,6 +27,9 @@ class DnsmasqConfig:
     # Tell Android devices the connection is metered (DHCP option 43), so they save
     # data; NetworkManager's own shared connections do the same.
     metered: bool = False
+    # IPv6 for devices: router advertisements for the prefix (SLAAC), DNS by stateless DHCPv6.
+    ipv6_prefix: Optional[str] = None
+    ipv6_gateway: Optional[str] = None
 
 
 def search_domains(text: str) -> List[str]:
@@ -80,9 +83,22 @@ def render(cfg: DnsmasqConfig) -> str:
                 else []
             )
             + (["dhcp-option-force=43,ANDROID_METERED"] if cfg.metered else [])
+            + _ipv6_lines(cfg)
         )
         + "\n"
     )
+
+
+def _ipv6_lines(cfg: DnsmasqConfig) -> List[str]:
+    if not (cfg.ipv6_prefix and cfg.ipv6_gateway):
+        return []
+    network, _, length = cfg.ipv6_prefix.partition("/")
+    return [
+        f"listen-address={cfg.ipv6_gateway}",
+        "enable-ra",
+        f"dhcp-range={network},ra-stateless,{length},12h",
+        "dhcp-option=option6:dns-server,[::]",  # dnsmasq's own address
+    ] + ([f"dhcp-option=option6:domain-search,{','.join(cfg.search_domains)}"] if cfg.search_domains else [])
 
 
 def parse_leases(text: str) -> List[Dict[str, str]]:

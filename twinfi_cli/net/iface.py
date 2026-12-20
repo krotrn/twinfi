@@ -77,6 +77,9 @@ def wait_for_broadcast(name: str, timeout: float = 10.0) -> bool:
 
 
 def assign_address(name: str, cidr: str) -> None:
-    shell.run(["ip", "addr", "flush", "dev", name])
+    # IPv4 only: the link-local IPv6 address, which router advertisements are sent from, is
+    # made by the kernel only when the link comes up (hostapd has brought it up already).
+    shell.run(["ip", "-4", "addr", "flush", "dev", name])
+    shell.run(["ip", "-6", "addr", "flush", "dev", name, "scope", "global"])  # all but link-local
     shell.run(["ip", "addr", "add", cidr, "dev", name]).check(f"Assigning {cidr} to {name}")
     shell.run(["ip", "link", "set", name, "up"])
