@@ -37,7 +37,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Optional, Set
+from typing import Callable, Dict, Optional, Set
 
 from .. import state as state_store
 from ..config import model, store
@@ -155,6 +155,11 @@ def idle_minutes(st: HotspotState) -> Optional[int]:
 def data_cap(st: HotspotState) -> Optional[int]:
     """The data_cap (MB) of the profile ``st`` runs, read now, like :func:`idle_minutes`."""
     return model.profile_or_active(store.load(), st.profile)["data_cap"]
+
+
+def device_caps(st: HotspotState) -> Dict[str, int]:
+    """The client_caps (MAC -> MB; 0: no cap) of the profile ``st`` runs, read now, like :func:`data_cap`."""
+    return model.profile_or_active(store.load(), st.profile)["client_caps"] or {}
 
 
 def data_cap_period(st: HotspotState) -> str:
@@ -398,7 +403,7 @@ class Watcher:
             if changed or (counted and not paths.USAGE.exists()):  # also after a restart removed it
                 _for_hotspot(st, lambda: state_store.save_usage(counted))
             base = day["base"] if data_cap_period(st) == "daily" else None
-            over = usage.over_cap(counted, data_cap(st), base)
+            over = usage.over_cap(counted, data_cap(st), base, device_caps(st))
             if over != set(st.capped):
                 _slow(st, over)
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next time

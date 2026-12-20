@@ -7,7 +7,7 @@ import unittest
 import unittest.mock as mock
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
-from typing import List, NoReturn, Optional, Tuple
+from typing import Dict, List, NoReturn, Optional, Tuple
 
 from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
@@ -622,6 +622,7 @@ class DataCapTests(unittest.TestCase):
         self.slow = mock.patch.object(watch, "_slow").start()
         self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
         self.period, self.day = "session", date(2026, 1, 1)
+        self.caps: Dict[str, int] = {}
 
     def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int], record: bool = True) -> None:
         """One count, with these devices connected (MAC, bytes this connection) and a cap in MB,
@@ -634,6 +635,7 @@ class DataCapTests(unittest.TestCase):
             mock.patch.object(clients, "stations", return_value=radio),
             mock.patch.object(watch, "data_cap", return_value=cap),
             mock.patch.object(watch, "data_cap_period", return_value=self.period),
+            mock.patch.object(watch, "device_caps", return_value=self.caps),
             mock.patch.object(watch, "today", return_value=self.day),
         ):
             self.watcher._count_usage(st, self.mem)
@@ -750,6 +752,20 @@ class DataCapTests(unittest.TestCase):
         st.capped = [self.PHONE]
         self.count(st, 1, (self.PHONE, 2_000_000))
         self.slow.assert_called_once()  # already slowed
+
+    def test_a_devices_own_cap(self) -> None:
+        self.caps = {self.PHONE: 2}
+        st = make_state()
+        self.count(st, 1, (self.PHONE, 1_500_000))
+        self.slow.assert_not_called()
+        self.count(st, None, (self.PHONE, 2_000_000))  # its own, even with no data_cap
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
+
+    def test_the_device_caps_come_from_the_running_profile(self) -> None:
+        config = model.normalize({})
+        model.set_cap(config, self.PHONE, 500, None)
+        store.save(config)
+        self.assertEqual(watch.device_caps(make_state()), {self.PHONE: 500})
 
     def test_a_raised_cap_lets_it_go(self) -> None:
         st = make_state(capped=[self.PHONE])

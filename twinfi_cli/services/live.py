@@ -43,6 +43,16 @@ def remember_limit(mac: str, kbps: Optional[int], profile: Optional[str] = None)
     return changed
 
 
+def remember_cap(mac: str, mb: Optional[int], profile: Optional[str] = None) -> bool:
+    """Give a device its own data cap (0: none; None: the profile's), as remember_limit.
+    The watcher reads it at its next count. The caller holds the command lock."""
+    config = store.load()
+    changed = model.set_cap(config, mac, mb, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
 def remember_name(mac: str, name: Optional[str]) -> bool:
     """Name a device (None: forget its name) for every profile; True if that changed it.
     The caller holds the command lock."""

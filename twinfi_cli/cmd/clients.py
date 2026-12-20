@@ -1,4 +1,4 @@
-"""clients: list, disconnect/block, unblock, rate-limit, name."""
+"""clients: list, disconnect/block, unblock, rate-limit, data cap, name."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from ..net import clients, usage
 from ..schema import ClientJson
 from ..services import hotspot, watch
 from ..state import HotspotState
+from . import config as config_cmd
 from .args import Args, required
 
 
@@ -52,6 +53,9 @@ def cmd_clients(args: Args) -> int:
         return 0
     if action == "name":
         return _name(args.client, args.name)
+    if action in ("cap", "uncap"):
+        size = required(args.size, "the size") if action == "cap" else None
+        return _cap(required(args.client, "the client (MAC, IP or hostname)"), size)
     change = _CHANGES.get(action)
     if change is None:
         raise UsageError(f"Unknown clients action: {action}")
@@ -85,6 +89,26 @@ def _name(client: Optional[str], name: Optional[str]) -> int:
         output.ok(f"Forgot the name of {mac}")
     else:
         output.info(f"{mac} had no name.")
+    return 0
+
+
+def _cap(client: str, size: Optional[str]) -> int:
+    """Give a device its own data cap (``size``: "500MB", "off"), or (None) the profile's again.
+    Saved in the running hotspot's profile, else the active one; the watcher follows it."""
+    mb = (validate.data_cap(size) or 0) if size is not None else None
+    hotspot.require_root("Setting data caps")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        running = hotspot.current()
+        changed = hotspot.remember_cap(mac, mb, running.profile if running else None)
+    if mb is None:
+        if changed:
+            output.ok(f"{mac} has the profile's data_cap again")
+        else:
+            output.info(f"{mac} had no cap of its own.")
+    else:
+        output.ok(f"{mac} may use {units.megabytes(mb)}, then it is slowed" if mb else f"{mac} has no data cap")
+    config_cmd.warn_unwatched(["client_caps"] if mb else [])
     return 0
 
 

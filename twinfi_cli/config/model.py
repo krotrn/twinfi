@@ -9,7 +9,7 @@ Shape on disk (config.json, world-readable)::
                                "isolate": false, "idle_stop": null, "data_cap": null,
                                "data_cap_period": "session",
                                "allowed_macs": null, "blocked_macs": null,
-                               "client_limits": null}},
+                               "client_limits": null, "client_caps": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
@@ -46,6 +46,7 @@ PROFILE_KEYS = (
     "allowed_macs",
     "blocked_macs",
     "client_limits",
+    "client_caps",
 )
 
 DEFAULT_PROFILE: Profile = {
@@ -68,6 +69,7 @@ DEFAULT_PROFILE: Profile = {
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
+    "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -150,6 +152,20 @@ def _limits(val: object) -> Optional[Dict[str, int]]:
         return None
 
 
+def _caps(val: object) -> Optional[Dict[str, int]]:
+    if isinstance(val, dict):
+        val = ",".join(f"{mac}={size or 'off'}" for mac, size in val.items())
+    if not isinstance(val, str):
+        return None
+    caps: Dict[str, int] = {}
+    for item in val.split(","):  # one bad entry doesn't cost the others
+        try:
+            caps.update(validate.cap_map(item) or {})
+        except UsageError:
+            continue
+    return caps or None
+
+
 def _normalize_profile(values: Mapping[str, object]) -> Profile:
     defaults: Mapping[str, object] = DEFAULT_PROFILE
 
@@ -185,6 +201,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "allowed_macs": _mac_list(raw("allowed_macs")),
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
+        "client_caps": _caps(raw("client_caps")),
     }
 
 
@@ -264,6 +281,7 @@ def settings_of(profile: Settings) -> Settings:
         "allowed_macs": profile["allowed_macs"],
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],
+        "client_caps": profile["client_caps"],
     }
 
 
@@ -356,6 +374,23 @@ def set_limit(config: Config, mac: str, kbps: Optional[int], profile_name: Optio
     else:
         current[mac] = kbps
     profile["client_limits"] = current or None
+    _resync(config)
+    return True
+
+
+def set_cap(config: Config, mac: str, mb: Optional[int], profile_name: Optional[str] = None) -> bool:
+    """Give a device its own data cap in MB (0: no cap for it; None: the profile's data_cap again),
+    in ``profile_name`` if it exists, else the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("client_caps") or {})
+    if current.get(mac) == mb:
+        return False
+    if mb is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = mb
+    profile["client_caps"] = current or None
     _resync(config)
     return True
 
