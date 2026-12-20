@@ -13,7 +13,15 @@ from twinfi_cli.schema import Detect, Status
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, adaptive_tabs, esc, toolbar
-from .helpers import HIDDEN_POLL_INTERVAL, POLL_INTERVAL, JoinTracker, joined_message, load_gui_prefs
+from .helpers import (
+    HIDDEN_POLL_INTERVAL,
+    POLL_INTERVAL,
+    CapTracker,
+    JoinTracker,
+    capped_message,
+    joined_message,
+    load_gui_prefs,
+)
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
@@ -36,6 +44,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.tray: Optional[Tray] = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
         self._joins = JoinTracker()
+        self._caps = CapTracker()
         self.notify_joins = load_gui_prefs().get("notify_joins", True)  # the Settings tab switches it
 
         self.hotspot_page = HotspotPage(self)
@@ -149,8 +158,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
             page.update(self.data, self.detect)
         self.update_tray()
         joined = self._joins.joined(data, time.monotonic())
-        if joined and self.notify_joins:
-            self.tell(joined_message(joined))
+        capped = self._caps.capped(data)
+        if not self.notify_joins or data is None:
+            return
+        if joined:
+            self.tell(joined_message(joined), "twinfi-joined")
+        if capped:
+            self.tell(capped_message(capped, data), "twinfi-capped")
 
     def _on_detect(self, detect: Optional[Detect]) -> None:
         self.detect = detect
@@ -194,13 +208,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
         toast.set_timeout(4)
         self.toasts.add_toast(toast)
 
-    def tell(self, message: str) -> None:
-        """News the user didn't ask for: a toast if they're looking at the window, else a notification."""
+    def tell(self, message: str, notification_id: str) -> None:
+        """News about devices the user didn't ask for: a toast if they're looking at the window, else a
+        notification. One of the same ``notification_id`` replaces the last; a click opens the Devices tab."""
         if self.get_visible() and self.is_active():
             self.toast(message)
         else:
-            # Replaces the last one rather than piling up; a click opens the Devices tab.
-            self._notify("twinfi-joined", message, action="app.show-devices")
+            self._notify(notification_id, message, action="app.show-devices")
 
     def _notify(self, notification_id: str, message: str, action: Optional[str] = None) -> None:
         notification = Gio.Notification.new("Hotspot")

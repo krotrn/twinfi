@@ -81,9 +81,10 @@ from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 SSID = "Café <Laptop> & co"
 
 
-def smoke_hotspot(blocked: Sequence[str] = ("de:ad:be:ef:00:01",)) -> HotspotJson:
+def smoke_hotspot(blocked: Sequence[str] = ("de:ad:be:ef:00:01",), capped: Sequence[str] = ()) -> HotspotJson:
     return documents.hotspot(
         ssid=SSID,
+        capped=capped,
         subnet="192.168.42.0/24",
         gateway="192.168.42.1",
         blocked=blocked,
@@ -159,7 +160,10 @@ DETECT_SINGLE = documents.detect(
 )
 
 SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
-    "on": (smoke_status(smoke_hotspot(), CLIENTS, data_used_bytes=1_287_612_188), DETECT_OK),
+    "on": (
+        smoke_status(smoke_hotspot(capped=["11:22:33:44:55:66"]), CLIENTS, data_used_bytes=1_287_612_188),
+        DETECT_OK,
+    ),
     # idle_stop is on and nobody is connected: the Hotspot tab says when it stops.
     "on-empty": (smoke_status(smoke_hotspot(blocked=()), idle_stop_at="2026-01-02T10:30:00+00:00"), DETECT_OK),
     "off": (smoke_status(None), DETECT_OK),
@@ -768,8 +772,11 @@ def check_joins(app: Adw.Application) -> None:
     backend._status = SCENARIOS["on"][0]
     win.refresh()
     pump(0.8)
-    assert told and told[-1][0] == "twinfi-joined", told
-    assert "joined the hotspot" in told[-1][1], told
+    # The hotspot went from no devices to two, one of them slowed by the data cap: two separate notices.
+    ids = [notification_id for notification_id, _ in told]
+    assert ids == ["twinfi-joined", "twinfi-capped"], told
+    assert "joined the hotspot" in told[0][1], told
+    assert told[1][1] == "11:22:33:44:55:66 used its data cap and was slowed", told
     win.show_page("settings")
     # The notification's click runs TwinfiApp's show-devices action.
     assert TwinfiApp(backend).lookup_action("show-devices") is not None

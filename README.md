@@ -309,8 +309,9 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
 - **Devices**: everything connected, with a menu per device to limit its
   speed, disconnect it, or block it. Blocked devices can be unblocked here,
   and saved speed limits of devices that aren't connected removed. When a
-  device joins, the app says which one, with a desktop notification while
-  it's in the tray (turn it off under *Settings*, *Notifications*).
+  device joins, or is slowed for using its data cap, the app says which one,
+  with a desktop notification while it's in the tray (turn it off under
+  *Settings*, *Notifications*, *Device news*).
 - **Settings**: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, *Stop when unused*, the devices allowed to join, profiles

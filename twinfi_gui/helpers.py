@@ -333,6 +333,40 @@ class JoinTracker:
         return new
 
 
+class CapTracker:
+    """Which devices were slowed for passing the data_cap since the last status, to tell the user."""
+
+    def __init__(self) -> None:
+        self._seen: Optional[List[str]] = None  # the hotspot's capped list last time; None: none seen
+
+    def capped(self, data: Optional[Status]) -> List[str]:
+        """MAC addresses newly slowed in ``data``; none on the first status of a running hotspot."""
+        hotspot = data.get("hotspot") if data else None
+        if not data or not hotspot:
+            if data is not None:  # stopped: a new hotspot starts afresh (a failed status changes nothing)
+                self._seen = None
+            return []
+        now = hotspot.get("capped") or []
+        new = [mac for mac in now if self._seen is not None and mac not in self._seen]
+        self._seen = list(now)
+        return new
+
+
+def device_title(mac: str, data: Status) -> str:
+    """What to call ``mac``: its given name, else the name a connected device gives itself, else the MAC."""
+    given = data["config"]["device_names"].get(mac)
+    hostname = next((c["hostname"] for c in data.get("clients") or [] if c["mac"] == mac), "")
+    return given or hostname or mac
+
+
+def capped_message(macs: Sequence[str], data: Status) -> str:
+    """ "Pixel used its data cap and was slowed", or "3 devices used their data cap and were slowed: …"."""
+    names = [device_title(mac, data) for mac in macs]
+    if len(names) == 1:
+        return f"{names[0]} used its data cap and was slowed"
+    return f"{len(names)} devices used their data cap and were slowed: {', '.join(names)}"
+
+
 def joined_message(clients: Sequence[ClientJson]) -> str:
     """ "Pixel 8 joined the hotspot", or "3 devices joined the hotspot: …"."""
     names = [client_title(client) for client in clients]
