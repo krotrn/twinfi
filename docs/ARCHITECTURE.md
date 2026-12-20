@@ -10,7 +10,7 @@ flowchart TD
     CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>schedule.py: timers that start and stop it daily<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]

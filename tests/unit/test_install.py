@@ -13,7 +13,7 @@ from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import __version__, cli
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.services import installation
+from twinfi_cli.services import installation, schedule
 from twinfi_cli.services.installation import Installation, Release
 
 NEWER = "99.0.0"
@@ -251,6 +251,14 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(self.visible.call_args.args[0], ["apt-get", "purge", "-y", "twinfi"])
         self.assertTrue(paths.CONFIG_PATH.exists())
         self.assertFalse(paths.LOG_PATH.exists())
+
+    def test_the_schedule_goes_too(self) -> None:
+        self.installed("deb")
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        code, out, _ = run_cli("uninstall", "-y", "--keep-config")
+        self.assertEqual(code, 0)
+        self.assertIsNone(schedule.current())
+        self.assertIn("schedule", out)
 
     def test_ppa_is_removed_too(self) -> None:
         self.installed("deb")

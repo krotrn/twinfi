@@ -168,6 +168,16 @@ The active profile's settings.
 
 The same list as `clients` in `status --json`.
 
+## `twinfi schedule --json`
+
+```json
+{"on": "08:00", "off": "23:00", "days": "mon-fri"}
+```
+
+`null` when no schedule is set. `on` and `off` are local times; `days` is
+`daily`, or days (`mon` … `sun`) and ranges separated by commas, such as
+`mon-fri` or `sat,sun`.
+
 ## `twinfi start --json`
 
 ```json

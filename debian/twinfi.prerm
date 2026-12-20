@@ -1,6 +1,11 @@
 #!/bin/sh
 set -e
 
+# Its schedule's timers would run a binary that is gone
+if [ "$1" = "remove" ] && command -v twinfi >/dev/null 2>&1; then
+    twinfi schedule off >/dev/null 2>&1 || true
+fi
+
 # Cleanly stop the hotspot before the binary is deleted during uninstall/upgrade
 if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
     if command -v twinfi >/dev/null 2>&1; then

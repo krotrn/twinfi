@@ -308,9 +308,34 @@ Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
 MAC; iPhone: *Private Wi-Fi Address*).
 
+### Schedule
+
+With systemd, the hotspot can start and stop by itself at set times. Two
+timers (`twinfi-on.timer` and `twinfi-off.timer`) run `twinfi schedule
+apply`, which starts the hotspot inside the window and stops it outside;
+setting a schedule applies it at once, and a start that fails (no WiFi yet)
+is tried again a few times. A time missed while the computer was off is
+caught up when it starts, a resume after sleep outside the window doesn't
+bring the hotspot back, and a
+couple of minutes after a boot the window is applied, so a boot service
+(`twinfi enable`) starting the hotspot at night is followed by a stop. A
+window across midnight, such as `22:00-06:00`, works too: it belongs to the
+day it begins.
+
+```bash
+sudo twinfi schedule 08:00-23:00                  # every day
+sudo twinfi schedule 07:30-18:00 --days weekdays  # or weekends, or mon-fri, sat,sun
+twinfi schedule                                   # what is set
+sudo twinfi schedule off
+```
+
+The stop works like `twinfi stop`, so nothing restarts the hotspot until the
+next start. Removing twinfi (`twinfi uninstall`, or the package) removes the
+timers.
+
 ### Scripting
 
-`status`, `detect`, `config`, `clients` and `start` accept `--json`. See
+`status`, `detect`, `config`, `clients`, `schedule` and `start` accept `--json`. See
 [docs/json-output.md](https://github.com/krotrn/twinfi/blob/main/docs/json-output.md) for the keys and exit codes.
 
 ```bash

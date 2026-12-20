@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A schedule: `sudo twinfi schedule 08:00-23:00` starts and stops the
+  hotspot every day at those times (`--days weekdays`, `weekends`, or days
+  such as `mon-fri`), with systemd timers. Setting one applies it at once;
+  the timers catch up on a time missed while the computer was off, apply
+  the window after a boot, and try a failed start again.
+  `twinfi schedule` shows it (`--json` too), `sudo twinfi schedule off`
+  removes it, and so does removing twinfi.
 - Guest passes: `sudo twinfi clients guest phone 3h` lets a device join for
   three hours (also `90m`, `1h30m`, `2d`), then the watcher blocks it.
   `twinfi clients guest` lists the passes, and `guest phone off` calls one

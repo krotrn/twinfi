@@ -35,6 +35,7 @@ KEEP_MARKER = RUN_DIR / "keep-hotspot"  # `twinfi disable`: the stopping service
 IDLE_SINCE = RUN_DIR / "idle-since"  # the watcher: when the hotspot last had no device (idle_stop)
 USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the start (data_cap)
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
+SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist
 HOSTAPD_DENY = RUN_DIR / "hostapd.deny"  # devices blocked before a restart

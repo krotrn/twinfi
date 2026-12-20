@@ -27,6 +27,7 @@ uninstall() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl disable --now twinfi.service >/dev/null 2>&1 || true
     fi
+    "$BIN/twinfi" schedule off >/dev/null 2>&1 || true
     "$BIN/twinfi" stop >/dev/null 2>&1 || true
     rm -rf "$LIB"
     rm -f "$BIN/twinfi" "$BIN/twinfi-gtk" "$BIN/apsta" \

@@ -42,6 +42,9 @@ class Args:
     kbps: Optional[int] = None
     size: Optional[str] = None  # clients cap
     length: Optional[str] = None  # clients guest
+    # schedule
+    window: Optional[str] = None  # "08:00-23:00" or "off"
+    days: Optional[str] = None
     # config
     assignments: Optional[List[str]] = None  # --set KEY=VALUE, repeatable
     generate_password: bool = False
@@ -129,6 +132,8 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         kbps=_int(values, "kbps"),
         size=_text(values, "size"),
         length=_text(values, "length"),
+        window=_text(values, "window"),
+        days=_text(values, "days"),
         assignments=_texts(values, "assignments"),
         generate_password=_flag(values, "generate_password"),
         show_password=_flag(values, "show_password"),

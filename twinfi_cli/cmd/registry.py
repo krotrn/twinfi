@@ -26,6 +26,7 @@ examples:
   sudo twinfi config --set ssid=MyHotspot
   sudo twinfi config --password-stdin
   sudo twinfi enable                    start at boot, recover after sleep
+  sudo twinfi schedule 08:00-23:00      start and stop it every day
   sudo twinfi update                    update to the latest release
   sudo twinfi uninstall                 remove twinfi and its settings
 """
@@ -144,6 +145,16 @@ def _profile_arguments(p: argparse.ArgumentParser) -> None:
     actions.add_parser("delete", help="Delete a profile").add_argument("name")
 
 
+def _schedule_arguments(p: argparse.ArgumentParser) -> None:
+    _json_option(p)
+    p.add_argument(
+        "window",
+        nargs="?",
+        help="ON-OFF times, such as 08:00-23:00; off: no schedule; apply: start or stop as it says now",
+    )
+    p.add_argument("--days", help="daily (default), weekdays, weekends, or days such as mon-fri or sat,sun")
+
+
 def _uninstall_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--keep-config", action="store_true", help="Keep profiles and passwords in /etc/twinfi")
     p.add_argument("-y", "--yes", action="store_true", help="Don't ask for confirmation")
@@ -173,6 +184,9 @@ COMMANDS: Tuple[Command, ...] = (
     Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),
     Command("enable", "Start the hotspot at boot (systemd, OpenRC, runit)", "service:cmd_enable"),
     Command("disable", "Stop starting the hotspot at boot", "service:cmd_disable"),
+    Command(
+        "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
+    ),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
     Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
     Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),

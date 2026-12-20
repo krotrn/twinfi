@@ -142,6 +142,17 @@ class CapDay(TypedDict):
     base: Dict[str, int]  # MAC -> bytes it had used since the start when the day began
 
 
+class ScheduleTimes(TypedDict):
+    """``schedule --json``: when the hotspot starts and stops by itself."""
+
+    on: str  # "HH:MM", local time
+    off: str
+    days: str  # "daily", or days and ranges such as "mon-fri", "sat,sun"
+
+
+ScheduleJson = Optional[ScheduleTimes]  # null: no schedule
+
+
 class ClientJson(TypedDict):
     mac: str
     ip: str
