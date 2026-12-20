@@ -23,6 +23,7 @@ class Args:
     allow_disconnect: bool = False
     wait_sta: float = 0.0
     interface: Optional[str] = None
+    automatic: bool = False  # not an option: a start no one asked for now (the schedule's), which `twinfi stop` ends
     # start
     ssid: Optional[str] = None
     password_stdin: bool = False  # also config

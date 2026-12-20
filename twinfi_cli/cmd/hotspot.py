@@ -23,6 +23,7 @@ def _options(args: Args) -> hotspot.StartOptions:
         allow_disconnect=args.allow_disconnect,
         wait_sta=args.wait_sta,
         interface=args.interface,
+        automatic=args.automatic,
     )
 
 

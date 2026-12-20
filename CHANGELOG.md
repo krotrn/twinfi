@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows
   hotspot every day at those times (`--days weekdays`, `weekends`, or days
   such as `mon-fri`), with systemd timers. Setting one applies it at once;
   the timers catch up on a time missed while the computer was off, apply
-  the window after a boot, and try a failed start again.
+  the window after a boot, and a failed start is tried again (also with
+  systemd older than 244).
   `twinfi schedule` shows it (`--json` too), `sudo twinfi schedule off`
   removes it, and so does removing twinfi.
 - Guest passes: `sudo twinfi clients guest phone 3h` lets a device join for
