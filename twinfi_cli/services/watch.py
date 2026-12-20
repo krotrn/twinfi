@@ -36,8 +36,8 @@ import threading
 import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional, Set
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional, Set
 
 from .. import state as state_store
 from ..config import model, store
@@ -55,6 +55,7 @@ RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
+RECORD_LOCK_SECONDS = 2.0  # how long a record for `twinfi status` waits for the command lock
 
 
 @dataclass
@@ -77,6 +78,7 @@ class Memory:
     # What each device used (paths.USAGE). Kept across the watcher's restarts of the
     # hotspot, so a restart doesn't reset anyone's data_cap.
     usage: Optional[usage.Usage] = None
+    hotspot: Optional[str] = None  # the started_at of the hotspot watched; see follow_hotspot
 
 
 def _on_trial(st: HotspotState, obs: Observation) -> bool:
@@ -153,9 +155,13 @@ def data_cap(st: HotspotState) -> Optional[int]:
     return model.profile_or_active(store.load(), st.profile)["data_cap"]
 
 
-def _slow(over: Set[str]) -> None:
-    """Bring the devices slowed for the data_cap in line with ``over``, saying who changed."""
+def _slow(st: HotspotState, over: Set[str]) -> None:
+    """Bring the devices slowed for the data_cap in line with ``over``, saying who changed.
+    Nothing if ``st`` is no longer the recorded hotspot: ``over`` was counted on another."""
     with lock.command_lock("data_cap"):
+        current = state_store.load()
+        if current is None or current.started_at != st.started_at:
+            return
         slowed, released = hotspot.apply_data_cap(over)
     for mac in slowed:
         output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps until the hotspot stops.")
@@ -176,14 +182,42 @@ def _report_unexpected(doing: str, exc: Exception) -> None:
     traceback.print_exc()
 
 
-def _record_idle(mem: Memory) -> None:
-    """Keep paths.IDLE_SINCE in step with ``mem``, so `twinfi status` can say when the hotspot stops."""
+def follow_hotspot(mem: Memory, started_at: str, own: Optional[str]) -> None:
+    """Note the hotspot recorded now; ``own`` is the last one this watcher started itself.
+    Another new one (stopped and started by someone else between two looks) begins with
+    no count and no idle time of the last one's; the watcher's own restart keeps them."""
+    if mem.hotspot is not None and mem.hotspot != started_at and started_at != own:
+        mem.usage = None
+        mem.idle_since = None
+    mem.hotspot = started_at
+
+
+def _for_hotspot(st: HotspotState, write: Callable[[], None]) -> bool:
+    """Run ``write``, which records something about ``st`` for `twinfi status`, if ``st`` is still the
+    recorded hotspot. Under the command lock, so a stop or a start can't come in between and leave
+    the record to the next hotspot; False if ``st`` stopped meanwhile or the lock is busy."""
+    try:
+        with lock.command_lock("watch", wait_seconds=RECORD_LOCK_SECONDS):
+            current = state_store.load()
+            if current is None or current.started_at != st.started_at:
+                return False
+            write()
+            return True
+    except TwinfiError:  # another action holds the lock: the next look writes it
+        return False
+
+
+def _record_idle(st: HotspotState, mem: Memory, now: float) -> None:
+    """Keep paths.IDLE_SINCE in step with ``mem``, so `twinfi status` can say when the hotspot stops.
+
+    Written again when missing: the watcher's own restart of the hotspot removes it.
+    """
     if mem.idle_since is None:
-        fsutil.remove(paths.IDLE_SINCE)  # also one an earlier watcher left
-        mem.idle_recorded = False
-    elif not mem.idle_recorded:
-        state_store.save_idle_since(datetime.now(timezone.utc))
-        mem.idle_recorded = True
+        if mem.idle_recorded or paths.IDLE_SINCE.exists():  # also one an earlier watcher left
+            mem.idle_recorded = not _for_hotspot(st, lambda: fsutil.remove(paths.IDLE_SINCE))
+    elif not mem.idle_recorded or not paths.IDLE_SINCE.exists():
+        began = datetime.now(timezone.utc) - timedelta(seconds=now - mem.idle_since)
+        mem.idle_recorded = _for_hotspot(st, lambda: state_store.save_idle_since(began))
 
 
 class Watcher:
@@ -191,6 +225,7 @@ class Watcher:
         self.opts = opts
         self.poll = poll
         self.stop_event = threading.Event()
+        self.started: Optional[str] = None  # started_at of the last hotspot this watcher started
 
     def install_signal_handlers(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -236,6 +271,7 @@ class Watcher:
             # The start rolled back; a crash here would leave the hotspot down for good.
             _report_unexpected("starting the hotspot", exc)
             return False
+        self.started = result.state.started_at
         output.ok(f"Hotspot '{result.state.ssid}' up on {result.state.ap_interface} (channel {result.state.channel})")
         return True
 
@@ -260,6 +296,8 @@ class Watcher:
         mem = Memory()
         while not self.stop_event.wait(self.poll):
             st = state_store.load()
+            if st is not None:
+                follow_hotspot(mem, st.started_at, self.started)
             obs = observe(st)
             action = decide(st, obs, time.monotonic(), mem)
             if action == "exit":
@@ -325,12 +363,13 @@ class Watcher:
         try:
             if mem.usage is None:
                 mem.usage = state_store.load_usage()  # an earlier watcher's count
-            changed = usage.tally(mem.usage, clients.stations(st))
-            if changed or (mem.usage and not paths.USAGE.exists()):  # also after a restart removed it
-                state_store.save_usage(mem.usage)
+            counted = mem.usage
+            changed = usage.tally(counted, clients.stations(st))
+            if changed or (counted and not paths.USAGE.exists()):  # also after a restart removed it
+                _for_hotspot(st, lambda: state_store.save_usage(counted))
             over = usage.over_cap(mem.usage, data_cap(st))
             if over != set(st.capped):
-                _slow(over)
+                _slow(st, over)
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
             output.warn(f"Could not apply the data_cap: {exc.message}")
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
@@ -345,7 +384,7 @@ class Watcher:
         try:
             minutes = idle_minutes(st)
             expired = idle_expired(minutes, bool(minutes) and clients.anyone_connected(st), now, mem)
-            _record_idle(mem)
+            _record_idle(st, mem, now)
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("checking for connected devices", exc)
             return None

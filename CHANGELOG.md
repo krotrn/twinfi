@@ -155,6 +155,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A new hotspot could inherit an earlier one's data count and idle time.
+  When no hotspot is recorded, `start` now clears what an earlier one left in
+  `/run/twinfi` (a watcher could write there just after a stop), so no device
+  starts out slowed by an old count.
+- After the watcher restarted the hotspot (a channel change, a resume),
+  `twinfi status` and the app stopped showing when an idle hotspot would
+  stop. The watcher now records it again, from when the hotspot went idle.
 - `twinfi stop` failed, leaving the hotspot recorded as running, when the
   saved state's firewall record was damaged or named an unknown backend.
   It now warns that NAT rules may remain and finishes the stop.

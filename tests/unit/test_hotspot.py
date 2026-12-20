@@ -22,6 +22,21 @@ from twinfi_cli.state import HotspotState
 
 
 class StartTests(ServiceTestCase):
+    def test_starts_without_an_earlier_hotspots_records(self) -> None:
+        # Left by a watcher that wrote after a stop had cleared them: not this hotspot's.
+        state_store.save_usage({"aa:bb:cc:dd:ee:ff": {"counted": 5 * 10**9, "last": 0, "seconds": None}})
+        state_store.save_idle_since(datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc))
+        hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
+        self.assertEqual(state_store.load_usage(), {})
+        self.assertIsNone(state_store.load_idle_since())
+
+    def test_a_damaged_state_file_keeps_the_records(self) -> None:
+        # It may be a hotspot that still runs: don't treat it as no hotspot at all.
+        state_store.save_usage({"aa:bb:cc:dd:ee:ff": {"counted": 1, "last": 0, "seconds": None}})
+        paths.STATE_PATH.write_text("{not json")
+        lifecycle.reap_stale()
+        self.assertNotEqual(state_store.load_usage(), {})
+
     def test_first_available_strategy_wins(self) -> None:
         a, b = FakeStrategy("a", reason="missing"), FakeStrategy("b")
         result = hotspot.start(hotspot.StartOptions(), [a, b])
