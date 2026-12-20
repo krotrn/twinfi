@@ -201,6 +201,17 @@ limit. `clients.effective_kbps()` is the one rule for a device's speed, so
 `clients limit`, a profile's new `client_limits` and the cap agree: a capped
 device runs no faster than the cap's speed until the cap is raised or off.
 
+The watcher's records for `status` (`idle-since`, `usage.json`) belong to
+one hotspot. It writes them under the command lock, and only while the
+state still records the hotspot it watches (same `started_at`;
+`_for_hotspot()`), and `start` clears whatever is in the run directory when
+no hotspot is recorded. So a watcher still finishing a look when `stop` runs
+can't leave its count or idle time to the next hotspot, nor slow a device
+on it for the last one's count. If the hotspot changes between two looks and
+isn't one the watcher started itself (`Watcher.started`: an adopted hotspot or
+a failed stop doesn't count), `follow_hotspot()` drops what it remembered of
+the last one.
+
 When the watcher is stopped (SIGTERM) it stops the hotspot, unless
 `/run/twinfi/keep-hotspot` exists. `twinfi disable` writes that marker while it
 stops the service (`cmd/service.py: keeping_hotspot()`), so turning off *Start

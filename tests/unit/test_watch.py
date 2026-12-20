@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 import unittest.mock as mock
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import List, NoReturn, Optional, Tuple
 
@@ -395,6 +395,7 @@ class IdleStopTests(unittest.TestCase):
         paths.IDLE_SINCE.parent.mkdir(parents=True)
         paths.IDLE_SINCE.write_text("2020-01-01T00:00:00+00:00\n")  # an earlier watcher's
         mem, watcher, st = watch.Memory(), watch.Watcher(hotspot.StartOptions()), make_state()
+        state_store.save(st)
         with (
             mock.patch.object(watch, "idle_minutes", return_value=10),
             mock.patch.object(clients, "anyone_connected", side_effect=[True, False, False, True]),
@@ -411,6 +412,74 @@ class IdleStopTests(unittest.TestCase):
             mem.idle_checked = float("-inf")
             watcher._idle(st, mem)
             self.assertFalse(paths.IDLE_SINCE.exists())
+
+    def test_follows_only_its_own_hotspot(self) -> None:
+        mem = watch.Memory(usage={self.PHONE: {"counted": 1, "last": 0, "seconds": None}}, idle_since=5.0)
+        watch.follow_hotspot(mem, "A", None)
+        self.assertIsNotNone(mem.usage)  # the first one it sees: its own
+        watch.follow_hotspot(mem, "B", "B")  # its own restart: counts carry over
+        self.assertIsNotNone(mem.usage)
+        watch.follow_hotspot(mem, "C", "B")  # stopped and started by someone else between two looks
+        self.assertIsNone(mem.usage)
+        self.assertIsNone(mem.idle_since)
+
+    def test_knows_only_the_hotspots_it_started_itself(self) -> None:
+        isolate_paths(self)
+        watcher = watch.Watcher(hotspot.StartOptions())
+        with mock.patch.object(hotspot, "start", side_effect=AlreadyRunning("up")):
+            self.assertTrue(watcher._start())
+        self.assertIsNone(watcher.started)  # adopted, not its own
+        result = mock.Mock(state=make_state(started_at="2026-01-02T10:00:00+00:00"))
+        with mock.patch.object(hotspot, "start", return_value=result):
+            self.assertTrue(watcher._start())
+        self.assertEqual(watcher.started, "2026-01-02T10:00:00+00:00")
+        with (
+            mock.patch.object(hotspot, "stop", side_effect=TwinfiError("busy")),
+            mock.patch.object(hotspot, "start") as start,
+        ):
+            self.assertTrue(watcher._restart("down", None, watch.Observation(False, False, None)))
+        start.assert_not_called()
+        self.assertEqual(watcher.started, "2026-01-02T10:00:00+00:00")  # no restart happened
+
+    PHONE = "aa:bb:cc:dd:ee:ff"
+
+    def test_no_countdown_for_a_hotspot_that_stopped(self) -> None:
+        isolate_paths(self)
+        mem, watcher = watch.Memory(), watch.Watcher(hotspot.StartOptions())
+        with (
+            mock.patch.object(watch, "idle_minutes", return_value=10),
+            mock.patch.object(clients, "anyone_connected", return_value=False),
+        ):
+            watcher._idle(make_state(), mem)  # `twinfi stop` cleared the state meanwhile
+        self.assertFalse(paths.IDLE_SINCE.exists())
+
+    def test_a_restart_keeps_the_countdown(self) -> None:
+        isolate_paths(self)
+        mem, watcher, st = watch.Memory(), watch.Watcher(hotspot.StartOptions()), make_state()
+        state_store.save(st)
+        clock = [1000.0]  # seconds; the wall clock moves with the monotonic one, as in life
+        base = datetime(2026, 1, 2, 10, 0, tzinfo=timezone.utc)
+
+        class Wall(datetime):
+            @classmethod
+            def now(cls, tz: Optional[tzinfo] = None) -> "Wall":
+                moment = base + timedelta(seconds=clock[0])
+                return cls.fromtimestamp(moment.timestamp(), tz)
+
+        with (
+            mock.patch.object(watch, "idle_minutes", return_value=10),
+            mock.patch.object(clients, "anyone_connected", return_value=False),
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(watch, "datetime", Wall),
+        ):
+            watcher._idle(st, mem)
+            self.assertEqual(state_store.load_idle_since(), base + timedelta(seconds=1000))
+            clock[0] += 300
+            state_store.clear()  # the watcher's restart stopped the hotspot
+            state_store.save(st)  # and started it again
+            watcher._idle(st, mem)
+        # Still idle since the first look, not since the restart.
+        self.assertEqual(state_store.load_idle_since(), base + timedelta(seconds=1000))
 
     def run_idle(self, stop: mock.Mock, anyone: bool = False) -> mock.Mock:
         """Run a watcher whose hotspot stays up and whose idle time is over; the request_stop mock."""
@@ -516,6 +585,30 @@ class MeteredTests(unittest.TestCase):
         self.assertTrue(start.call_args.args[0].automatic)  # a restart: it gives way to `twinfi stop`
 
 
+class SlowTests(unittest.TestCase):
+    """Slowing the devices past the data_cap, on the hotspot they were counted on."""
+
+    PHONE = "aa:bb:cc:dd:ee:ff"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        mock.patch("sys.stdout").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_slows_nothing_on_another_hotspot(self) -> None:
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))  # stopped and started again
+        with mock.patch.object(hotspot, "apply_data_cap") as apply:
+            watch._slow(make_state(started_at="2026-01-02T10:00:00+00:00"), {self.PHONE})
+        apply.assert_not_called()
+
+    def test_slows_devices_on_its_own_hotspot(self) -> None:
+        st = make_state()
+        state_store.save(st)
+        with mock.patch.object(hotspot, "apply_data_cap", return_value=([self.PHONE], [])) as apply:
+            watch._slow(st, {self.PHONE})
+        apply.assert_called_once_with({self.PHONE})
+
+
 class DataCapTests(unittest.TestCase):
     PHONE = "aa:bb:cc:dd:ee:ff"
 
@@ -527,15 +620,29 @@ class DataCapTests(unittest.TestCase):
         self.slow = mock.patch.object(watch, "_slow").start()
         self.watcher, self.mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
 
-    def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int]) -> None:
+    def count(self, st: HotspotState, cap: Optional[int], *stations: Tuple[str, int], record: bool = True) -> None:
         """One count, with these devices connected (MAC, bytes this connection) and a cap in MB."""
         radio = {mac: clients.StationStats(download_bytes=used, upload_bytes=0) for mac, used in stations}
+        if record:
+            state_store.save(st)  # the hotspot the watcher watches is the one recorded
         self.mem.usage_checked = float("-inf")
         with (
             mock.patch.object(clients, "stations", return_value=radio),
             mock.patch.object(watch, "data_cap", return_value=cap),
         ):
             self.watcher._count_usage(st, self.mem)
+
+    def test_writes_nothing_once_its_hotspot_stopped(self) -> None:
+        st = make_state(started_at="2026-01-02T10:00:00+00:00")
+        self.count(st, None, (self.PHONE, 1000))
+        state_store.clear()  # `twinfi stop` ran while the watcher was counting
+        self.count(st, None, (self.PHONE, 2000), record=False)
+        self.assertFalse(paths.USAGE.exists())
+
+    def test_writes_nothing_for_another_hotspot(self) -> None:
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))  # stopped and started again
+        self.count(make_state(started_at="2026-01-02T10:00:00+00:00"), None, (self.PHONE, 1000), record=False)
+        self.assertFalse(paths.USAGE.exists())
 
     def test_counts_for_status_without_a_cap(self) -> None:
         self.count(make_state(), None, (self.PHONE, 1000))
@@ -547,7 +654,7 @@ class DataCapTests(unittest.TestCase):
         self.count(st, 1, (self.PHONE, 999_999))
         self.slow.assert_not_called()
         self.count(st, 1, (self.PHONE, 1_000_000))
-        self.slow.assert_called_once_with({self.PHONE})
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
         st.capped = [self.PHONE]
         self.count(st, 1, (self.PHONE, 2_000_000))
         self.slow.assert_called_once()  # already slowed
@@ -555,13 +662,13 @@ class DataCapTests(unittest.TestCase):
     def test_a_raised_cap_lets_it_go(self) -> None:
         st = make_state(capped=[self.PHONE])
         self.count(st, 5, (self.PHONE, 2_000_000))
-        self.slow.assert_called_once_with(set())
+        self.slow.assert_called_once_with(mock.ANY, set())
 
     def test_reconnecting_doesnt_reset_the_count(self) -> None:
         st = make_state()
         self.count(st, 1, (self.PHONE, 600_000))
         self.count(st, 1, (self.PHONE, 500_000))  # a new connection counts from 0
-        self.slow.assert_called_once_with({self.PHONE})
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
 
     def test_writes_nothing_until_a_device_is_counted(self) -> None:
         self.count(make_state(), None)
@@ -577,7 +684,7 @@ class DataCapTests(unittest.TestCase):
     def test_carries_on_from_an_earlier_watchers_count(self) -> None:
         state_store.save_usage({self.PHONE: {"counted": 900_000, "last": 0, "seconds": None}})
         self.count(make_state(), 1, (self.PHONE, 100_000))
-        self.slow.assert_called_once_with({self.PHONE})
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE})
 
     def test_a_busy_lock_is_tried_again(self) -> None:
         self.slow.side_effect = TwinfiError("busy")

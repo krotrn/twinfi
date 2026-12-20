@@ -91,9 +91,16 @@ def is_alive(st: HotspotState) -> bool:
 
 
 def reap_stale() -> None:
-    """Clean up after a hotspot that died; AlreadyRunning if one runs."""
+    """Clean up after a hotspot that died; AlreadyRunning if one runs.
+
+    With no hotspot recorded, what else is in the run directory (the watcher's
+    usage count and idle time, the join details) is an earlier hotspot's, left by
+    a watcher that wrote after a stop: the new hotspot must not inherit it.
+    """
     st = state_store.load()
     if st is None:
+        if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
+            state_store.clear()
         return
     if is_alive(st):
         raise AlreadyRunning(
