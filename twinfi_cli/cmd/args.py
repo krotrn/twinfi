@@ -41,6 +41,7 @@ class Args:
     block: bool = False
     kbps: Optional[int] = None
     size: Optional[str] = None  # clients cap
+    length: Optional[str] = None  # clients guest
     # config
     assignments: Optional[List[str]] = None  # --set KEY=VALUE, repeatable
     generate_password: bool = False
@@ -127,6 +128,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         block=_flag(values, "block"),
         kbps=_int(values, "kbps"),
         size=_text(values, "size"),
+        length=_text(values, "length"),
         assignments=_texts(values, "assignments"),
         generate_password=_flag(values, "generate_password"),
         show_password=_flag(values, "show_password"),

@@ -13,7 +13,7 @@ from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
 from twinfi_cli import state as state_store
 from twinfi_cli.config import model, store
-from twinfi_cli.core import paths
+from twinfi_cli.core import lock, paths
 from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
 from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
@@ -609,6 +609,81 @@ class SlowTests(unittest.TestCase):
         with mock.patch.object(hotspot, "apply_data_cap", return_value=([self.PHONE], [])) as apply:
             watch._slow(st, {self.PHONE})
         apply.assert_called_once_with({self.PHONE})
+
+
+class GuestPassTests(unittest.TestCase):
+    PHONE = "aa:bb:cc:dd:ee:ff"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        mock.patch("sys.stdout").start()
+        self.addCleanup(mock.patch.stopall)
+        self.apply = mock.patch.object(hotspot, "apply_blocklist", return_value=None).start()
+        self.watcher, self.mem, self.st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state()
+        state_store.save(self.st)
+
+    def give(self, until: datetime) -> None:
+        config = store.load()
+        model.set_pass(config, self.PHONE, until, None)
+        store.save(config)
+
+    def look(self) -> None:
+        self.mem.passes_checked = float("-inf")
+        self.watcher._end_passes(self.st, self.mem)
+
+    def test_a_pass_ends_in_a_block(self) -> None:
+        self.give(datetime.now(timezone.utc) + timedelta(hours=1))
+        self.look()
+        self.apply.assert_not_called()
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        self.look()
+        self.apply.assert_called_once_with([self.PHONE])
+        config = store.load()
+        self.assertEqual((config["blocked_macs"], config["guest_passes"]), ([self.PHONE], None))
+
+    def test_a_block_that_failed_is_tried_again(self) -> None:
+        self.st = make_state(method="hostapd")
+        state_store.save(self.st)
+        self.apply.return_value = "hostapd refused to block aa:bb:cc:dd:ee:ff"
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        self.look()
+        self.look()  # the pass is gone, but the device isn't blocked yet
+        self.assertEqual(self.apply.call_count, 2)
+        self.st.blocked = [self.PHONE]  # it worked
+        state_store.save(self.st)
+        self.look()
+        self.look()
+        self.assertEqual(self.apply.call_count, 3)
+
+    def test_a_block_that_raised_is_tried_again(self) -> None:
+        self.st = make_state(method="hostapd")
+        state_store.save(self.st)
+        self.apply.side_effect = [TwinfiError("hostapd is gone"), None]
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        self.look()
+        self.look()
+        self.assertEqual(self.apply.call_count, 2)
+
+    def test_nothing_for_another_hotspot(self) -> None:
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))  # stopped and started again
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        self.look()
+        self.apply.assert_not_called()
+        self.assertIsNotNone(store.load()["guest_passes"])  # the next hotspot's watcher ends it
+
+    def test_looks_every_so_often(self) -> None:
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        self.mem.passes_checked = time.monotonic()
+        self.watcher._end_passes(self.st, self.mem)
+        self.apply.assert_not_called()
+
+    def test_a_busy_lock_is_tried_again(self) -> None:
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        with lock.command_lock("test"), mock.patch.object(watch, "RECORD_LOCK_SECONDS", 0.0):
+            self.look()
+        self.apply.assert_not_called()
+        self.look()
+        self.apply.assert_called_once_with([self.PHONE])
 
 
 class DataCapTests(unittest.TestCase):

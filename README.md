@@ -203,6 +203,7 @@ Settings:
 | `data_cap` | `off` (default) or a size per device, such as `500MB` or `2GB` | Once a device has used this much since the hotspot started (download and upload, counted across reconnects), it is slowed to 256 Kbps until the hotspot stops: enough for messages, not for video. The watcher counts, so like `idle_stop` it needs the service or systemd. Raising the cap or turning it off lets slowed devices go |
 | `data_cap_period` | `session` (default), `daily` | What `data_cap` counts: `session`, everything since the hotspot started; `daily`, what each device used since midnight (this computer's time). With `daily` the cap starts again every midnight, and slowed devices go back to their own speed. USED in `twinfi clients` still counts from the start |
 | `client_caps` | `MAC=SIZE` list | A device's own data cap instead of `data_cap`, such as `aa:bb:cc:dd:ee:ff=5GB`; `off` gives it no cap. Easier with `twinfi clients cap` (see below) |
+| `guest_passes` | `MAC=TIME` list | Devices that may join until a time, then are blocked; easier with `twinfi clients guest` (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -266,6 +267,18 @@ Like the allowlist, it needs hostapd mode.
 ```bash
 sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
 sudo twinfi config --set blocked_macs=      # unblock everyone
+```
+
+A guest pass lets a device join for a while and then blocks it, for a
+visitor's phone. Like blocking, it needs hostapd mode, and the watcher (the
+service, or systemd) ends it; a pass that ended while nothing watched is a
+block at the next start. Passes are saved in the profile's `guest_passes`.
+With an allowlist (`allowed_macs`), add the guest to it first.
+
+```bash
+sudo twinfi clients guest phone 3h          # also 90m, 1h30m, 2d; unblocks it if it was blocked
+sudo twinfi clients guest                   # the passes, and when they end
+sudo twinfi clients guest phone off         # call it off: the device may stay
 ```
 
 Speed limits are saved the same way, in `client_limits`, and apply from the

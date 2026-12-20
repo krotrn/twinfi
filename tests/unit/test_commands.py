@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock as mock
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List
 
@@ -200,6 +201,21 @@ class RestartHintTests(unittest.TestCase):
     def test_says_when_nothing_watches_the_running_hotspot(self) -> None:
         self.assertIn("won't follow data_cap", self.report(watcher=False))
         self.assertNotIn("won't follow", self.report(watcher=True))
+
+
+class GuestPassSettingTests(unittest.TestCase):
+    A, B = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+
+    def test_unblocks_only_the_new_passes_to_come(self) -> None:
+        isolate_paths(self)
+        later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        config = model.normalize({})
+        model.set_field(config, "guest_passes", f"{self.A}={later}")
+        model.set_field(config, "blocked_macs", f"{self.A},{self.B}")  # A blocked early, by hand
+        config_cmd._save(config, {"guest_passes": f"{self.A}={later} {self.B}=2020-01-01T00:00:00+00:00"})
+        self.assertEqual(config["blocked_macs"], [self.A, self.B])  # A unchanged; B's pass is over
+        config_cmd._save(config, {"guest_passes": f"{self.B}={later}"})
+        self.assertEqual(config["blocked_macs"], [self.A])
 
 
 class DisplayTests(unittest.TestCase):

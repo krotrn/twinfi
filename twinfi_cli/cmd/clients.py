@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
 from .. import state as state_store
 from .. import units
-from ..config import store, validate
+from ..config import model, store, validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..net import clients, usage
@@ -53,6 +54,8 @@ def cmd_clients(args: Args) -> int:
         return 0
     if action == "name":
         return _name(args.client, args.name)
+    if action == "guest":
+        return _guest(args.client, args.length)
     if action in ("cap", "uncap"):
         size = required(args.size, "the size") if action == "cap" else None
         return _cap(required(args.client, "the client (MAC, IP or hostname)"), size)
@@ -109,6 +112,37 @@ def _cap(client: str, size: Optional[str]) -> int:
     else:
         output.ok(f"{mac} may use {units.megabytes(mb)}, then it is slowed" if mb else f"{mac} has no data cap")
     config_cmd.warn_unwatched(["client_caps"] if mb else [])
+    return 0
+
+
+def _guest(client: Optional[str], length: Optional[str]) -> int:
+    """Give a device a guest pass for ``length`` ("3h"; "off": call it off), or list the passes."""
+    if client is None:
+        running = hotspot.current()
+        passes = model.profile_or_active(store.load(), running.profile if running else None)["guest_passes"] or {}
+        for mac, ends in passes.items():
+            output.detail(f"{mac}  until {units.moment(ends)}")
+        if not passes:
+            output.info("No guest passes. Give one with: sudo twinfi clients guest DEVICE 3h")
+        return 0
+    text = required(length, "how long, such as 3h (or off)")
+    off = text.strip().lower() == "off"
+    until = None if off else datetime.now(timezone.utc) + timedelta(minutes=validate.pass_length(text))
+    hotspot.require_root("Giving guest passes")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        running = hotspot.current()
+        changed = hotspot.give_pass(mac, until, running.profile if running else None)
+    if until is None:
+        if changed:
+            output.ok(f"Called off the guest pass of {mac}")
+        else:
+            output.info(f"{mac} had no guest pass.")
+        return 0
+    output.ok(f"{mac} may use the hotspot until {units.moment(until.isoformat())}; then it is blocked")
+    if running is not None and running.method != "hostapd":
+        output.warn(f"The running hotspot ({running.method}) can't block devices; only hostapd mode can end the pass.")
+    config_cmd.warn_unwatched(["guest_passes"])
     return 0
 
 

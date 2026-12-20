@@ -8,6 +8,7 @@ itself; errors carry hints and the CLI renders them.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .. import state as state_store
@@ -218,6 +219,14 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
     )
 
 
+def _end_passes(profile: str) -> None:
+    """Block, in ``profile``, the devices whose guest pass ended while nothing watched, as the
+    watcher would have: the start reads the blocklist next. The caller holds the command lock."""
+    config = store.load()
+    if model.end_passes(config, datetime.now(timezone.utc), profile):
+        store.save(config)
+
+
 def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -> StartResult:
     lifecycle.require_root("Starting the hotspot")
     if opts.wait_sta:
@@ -232,6 +241,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         else:
             fsutil.remove(paths.STOP_REQUEST)
         lifecycle.reap_stale()
+        _end_passes(model.active_name(lifecycle.load_settings(opts)))
         config = lifecycle.load_settings(opts)
         generated = ensure_password(config)  # only ever the active profile's: the others have one
         method = resolve_method(config, opts)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Callable, Dict, List, Optional, Union
 
 from ..core.errors import UsageError
@@ -28,6 +29,9 @@ SECURITY = ("auto", "wpa2")
 METERED = ("auto", "yes", "no")
 # What data_cap counts: "session", since the hotspot started; "daily", since midnight.
 DATA_CAP_PERIODS = ("session", "daily")
+# The longest guest pass, in minutes: 30 days.
+PASS_MAX_MINUTES = 30 * 24 * 60
+_PASS_RE = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?$")
 # The longest name you can give a device.
 DEVICE_NAME_MAX = 40
 # The longest idle_stop, in minutes: a day.
@@ -184,6 +188,45 @@ def cap_map(value: str) -> Optional[Dict[str, int]]:
     return caps or None
 
 
+def pass_length(value: str) -> int:
+    """How long a guest pass lasts, in minutes: "90m", "3h", "1h30m", "2d"; a bare number is minutes."""
+    text = re.sub(r"\s+", "", value.lower())
+    if text.isascii() and text.isdigit():
+        text += "m"
+    match = _PASS_RE.match(text) if text.isascii() else None
+    days, hours, mins = (int(part or 0) for part in match.groups()) if match else (0, 0, 0)
+    minutes = days * 24 * 60 + hours * 60 + mins
+    if not 1 <= minutes <= PASS_MAX_MINUTES:
+        raise UsageError(f"A guest pass lasts from 1 minute to 30 days, such as 90m, 3h or 2d, not {value!r}.")
+    return minutes
+
+
+def pass_end(value: str) -> str:
+    """When a guest pass ends: a time with its time zone, as ISO 8601."""
+    try:
+        when = datetime.fromisoformat(value.strip())
+    except ValueError:
+        when = None
+    if when is None or when.tzinfo is None:
+        raise UsageError(
+            f"A guest pass ends at a time with its zone, such as 2026-01-02T18:00:00+00:00, not {value!r}."
+        )
+    return when.isoformat()
+
+
+def pass_map(value: str) -> Optional[Dict[str, str]]:
+    """``MAC=WHEN`` pairs separated by commas or spaces: when each device's guest pass ends."""
+    passes: Dict[str, str] = {}
+    for item in re.split(r"[,\s]+", value.strip()):
+        if not item:
+            continue
+        address, sep, when = item.partition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=WHEN, got {item!r}.", hints=["Easier: sudo twinfi clients guest DEVICE 3h"])
+        passes[mac(address)] = pass_end(when)
+    return passes or None
+
+
 def profile_name(value: str) -> str:
     value = value.strip()
     if not _PROFILE_RE.match(value):
@@ -229,7 +272,7 @@ def data_cap_period(value: str) -> str:
 
 
 # A profile setting's value, as the validators return it.
-Value = Union[str, bool, int, List[str], Dict[str, int], None]
+Value = Union[str, bool, int, List[str], Dict[str, int], Dict[str, str], None]
 
 VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "ssid": ssid,
@@ -250,6 +293,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "blocked_macs": mac_list,
     "client_limits": limit_map,
     "client_caps": cap_map,
+    "guest_passes": pass_map,
 }
 
 

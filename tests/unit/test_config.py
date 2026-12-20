@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import unittest
+from datetime import datetime, timedelta, timezone
 from typing import Callable, List
 
 from tests.support import as_root, isolate_paths
@@ -155,6 +156,39 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(model.set_cap(config, "aa:bb:cc:dd:ee:ff", 0, "travel"))  # no cap for it
         self.assertTrue(model.set_cap(config, "aa:bb:cc:dd:ee:ff", None, "travel"))
         self.assertIsNone(config["profiles"]["travel"]["client_caps"])
+
+    def test_pass_length(self) -> None:
+        for text, minutes in (("90m", 90), ("3h", 180), ("1h30m", 90), ("2d", 2880), ("45", 45), (" 2 H ", 120)):
+            self.assertEqual(validate.pass_length(text), minutes, text)
+        for bad in ("0", "", "3x", "31d", "h", "-5"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.pass_length(bad)
+
+    def test_guest_passes(self) -> None:
+        value = validate.profile_value("guest_passes", "AA:BB:CC:DD:EE:FF=2026-01-02T10:00:00+00:00")
+        self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": "2026-01-02T10:00:00+00:00"})
+        self.assertIsNone(validate.profile_value("guest_passes", ""))
+        for bad in ("aa:bb:cc:dd:ee:ff=tomorrow", "aa:bb:cc:dd:ee:ff=2026-01-02T10:00:00"):  # no time zone
+            with self.assertRaises(UsageError):
+                validate.profile_value("guest_passes", bad)
+        stored = model.normalize({"guest_passes": {"AA:BB:CC:DD:EE:FF": "2026-01-02T10:00:00+00:00", "x": "y"}})
+        self.assertEqual(stored["guest_passes"], {"aa:bb:cc:dd:ee:ff": "2026-01-02T10:00:00+00:00"})
+        self.assertEqual(model.settings_of(stored)["guest_passes"], stored["guest_passes"])
+        self.assertIsNone(model.normalize({})["guest_passes"])
+
+    def test_passes_end_in_a_block(self) -> None:
+        config = model.normalize({})
+        noon = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
+        self.assertTrue(model.set_pass(config, "AA:BB:CC:DD:EE:FF", noon, None))
+        self.assertTrue(model.set_pass(config, "11:22:33:44:55:66", noon + timedelta(hours=2), None))
+        self.assertEqual(model.ended_passes(config["guest_passes"], noon - timedelta(seconds=1)), [])
+        self.assertEqual(model.ended_passes(config["guest_passes"], noon), ["aa:bb:cc:dd:ee:ff"])
+        self.assertEqual(model.end_passes(config, noon, None), ["aa:bb:cc:dd:ee:ff"])
+        self.assertEqual(config["blocked_macs"], ["aa:bb:cc:dd:ee:ff"])
+        self.assertEqual(config["guest_passes"], {"11:22:33:44:55:66": (noon + timedelta(hours=2)).isoformat()})
+        self.assertEqual(model.end_passes(config, noon, None), [])
+        self.assertTrue(model.set_pass(config, "11:22:33:44:55:66", None, None))  # called off
+        self.assertIsNone(config["guest_passes"])
 
     def test_client_limits(self) -> None:
         value = validate.profile_value("client_limits", "AA:BB:CC:DD:EE:FF=8000, 11:22:33:44:55:66=500")

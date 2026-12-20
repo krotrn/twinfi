@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Dict, List, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
-from ..core.errors import TwinfiError
+from ..core.errors import TwinfiError, UsageError
 from ..net import clients
 from ..schema import Config
 from ..state import HotspotState
@@ -48,6 +49,29 @@ def remember_cap(mac: str, mb: Optional[int], profile: Optional[str] = None) -> 
     The watcher reads it at its next count. The caller holds the command lock."""
     config = store.load()
     changed = model.set_cap(config, mac, mb, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def give_pass(mac: str, until: Optional[datetime], profile: Optional[str] = None) -> bool:
+    """Let a device join until ``until``, then the watcher blocks it (None: call the pass off,
+    leaving the device as it is). A guest isn't blocked meanwhile, on the air nor in the profile.
+    True if that changed the profile. The caller holds the command lock."""
+    allowed = model.profile_or_active(store.load(), profile)["allowed_macs"]
+    if until is not None and allowed is not None and mac not in allowed:
+        raise UsageError(
+            f"Only the devices in allowed_macs may join, and {mac} isn't one of them.",
+            hints=["Add it first: sudo twinfi config --set allowed_macs=..., with the devices already there"],
+        )
+    st = lifecycle.current()
+    if until is not None and st is not None and st.method == "hostapd" and mac in st.blocked:
+        clients.unblock(st, mac)
+        state_store.save(st)
+    config = store.load()
+    changed = model.set_pass(config, mac, until, profile)
+    if until is not None:
+        changed = model.set_blocked(config, mac, False, profile) or changed
     if changed:
         store.save(config)
     return changed

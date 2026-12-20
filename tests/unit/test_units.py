@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from twinfi_cli import units
 
@@ -33,6 +33,14 @@ class UnitsTests(unittest.TestCase):
         self.assertEqual(units.clock(when), datetime.fromisoformat(when).astimezone().strftime("%H:%M"))
         for nothing in (None, "", "later"):
             self.assertEqual(units.clock(nothing), "")
+
+    def test_moment_names_another_day(self) -> None:
+        soon = (datetime.now(timezone.utc) + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        if soon.astimezone().date() == datetime.now().astimezone().date():  # not just before midnight
+            self.assertEqual(units.moment(soon.isoformat()), units.clock(soon.isoformat()))
+        later = soon + timedelta(days=3)
+        self.assertEqual(units.moment(later.isoformat()), later.astimezone().strftime("%a %d %b %H:%M"))
+        self.assertEqual(units.moment("later"), "")
 
     def test_signal_quality(self) -> None:
         self.assertEqual(units.signal_quality(-40), "good")
