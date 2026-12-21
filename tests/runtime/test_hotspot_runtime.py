@@ -11,6 +11,7 @@ import ipaddress
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -436,6 +437,7 @@ class SpeedLimitTest(RuntimeCase):
         again = self.phone.download_speed(big)
 
         speeds = f"free {free / 1000:.0f} kB/s, limited {limited / 1000:.0f} kB/s, unlimited {again / 1000:.0f} kB/s"
+        print(f"\n{self.id()}: {speeds}", file=sys.stderr)  # how far from the thresholds, in CI's log
         self.assertLess(limited, 2 * KBPS * 1000 / 8, speeds)
         self.assertGreater(free, 4 * limited, speeds)
         self.assertGreater(again, 4 * limited, speeds)
