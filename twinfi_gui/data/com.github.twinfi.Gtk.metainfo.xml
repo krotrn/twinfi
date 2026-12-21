@@ -21,7 +21,10 @@
     <ul>
       <li>One button to start and stop the hotspot</li>
       <li>A QR code phones can scan to join</li>
-      <li>See connected devices; limit their speed, disconnect or block them</li>
+      <li>See connected devices, the data they used and their signal; name, limit, disconnect or block them</li>
+      <li>A notification when a device joins or uses its data cap</li>
+      <li>A data cap per device, keeping devices apart, and stopping the hotspot when nobody uses it</li>
+      <li>WPA3, with WPA2 for older devices</li>
       <li>Wi-Fi Direct fallback when your Wi-Fi is on a channel the card can't host on</li>
       <li>A system tray icon to start, stop and switch the hotspot</li>
       <li>Profiles, a hidden network option and start at boot</li>

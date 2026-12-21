@@ -132,6 +132,8 @@ Whichever way it starts, twinfi also:
   internet** with them (NAT), working with your firewall;
 - **creates a random password** the first time, and never puts it on a
   command line where other users could see it;
+- **uses WPA3 where it can** (with the normal hotspot and hostapd), so newer
+  devices join with WPA3 and older ones with WPA2;
 - **cleans up completely** on `twinfi stop`, even if starting failed half-way:
   every step it takes knows how to undo itself;
 - **keeps the hotspot healthy**: the watcher also brings it back after
@@ -180,6 +182,14 @@ The same notes go to `/var/log/twinfi.log`.
 - **Letting only your own devices join, and blocking devices**, need the
   normal hotspot with hostapd installed. They aren't available in Wi-Fi Direct
   mode, and twinfi won't start a hotspot that would ignore your allowlist.
+- **Guest passes**, like blocking, need the normal hotspot with hostapd
+  installed: when a pass ends, the device is blocked.
+- **IPv6 for devices** (`ipv6=yes`) works with the normal hotspot (hostapd) and
+  Wi-Fi Direct, when your connection has IPv6. Devices get private IPv6
+  addresses, so for sites that have both they usually still use IPv4; IPv6
+  mostly helps with IPv6-only sites.
+- **The schedule** (`twinfi schedule`) uses systemd timers, so it needs
+  systemd.
 - **Cards that can't run Wi-Fi Direct on a second channel** still hit
   problem 1. A USB WiFi adapter gives you a second radio; `twinfi recommend`
   lists ones with good Linux drivers.

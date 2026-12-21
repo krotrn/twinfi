@@ -25,6 +25,22 @@ Only the latest release receives security fixes.
   `changeme123` default of twinfi ≤ 0.6 is treated as unset.
 - The GUI escalates with `pkexec /usr/bin/twinfi …` under the polkit action
   `com.github.twinfi.manage`, never with a root shell.
-- Runtime files live in `/run/twinfi` (root-owned), not in world-writable `/tmp`.
-- Changes twinfi makes (firewall rules, `ip_forward`, interfaces) are recorded
-  and reverted on stop.
+- In hostapd mode the network is WPA2/WPA3 transition mode with protected
+  management frames (`ieee80211w=1`), so WPA3 devices use SAE; `security=wpa2`
+  turns WPA3 off for devices that can't join a mixed network.
+- Runtime files live in `/run/twinfi` (root-owned, readable by everyone, with no
+  secrets), not in world-writable `/tmp`. The running network's name and
+  password, for `twinfi qr` and the app's *Share*, are in
+  `/run/twinfi/join.json`, readable by root only (0600), and removed on stop.
+- Changes twinfi makes (firewall rules, `ip_forward`, IPv6 forwarding and
+  `accept_ra`, interfaces) are recorded and reverted on stop. What a start
+  changes is written down in `/run/twinfi` before it changes it, so a start
+  that was killed is undone by the next start or stop.
+- With `ipv6=yes`, this computer forwards IPv6 only for the hotspot: if
+  forwarding was off, nothing else is routed, and nothing from outside is
+  routed to the devices.
+- Privacy: the watcher keeps each device's MAC address and the data it used,
+  per day, for 90 days in `/var/lib/twinfi/history.json` (readable by everyone
+  on the computer, like `twinfi usage`). Device names you set are in
+  `/etc/twinfi/config.json`. `twinfi uninstall` removes both unless you keep
+  the settings.
