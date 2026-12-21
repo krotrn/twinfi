@@ -85,6 +85,22 @@ class FsUtilTests(unittest.TestCase):
                     fsutil.atomic_write(Path(td) / "f", "x")
             self.assertEqual(os.listdir(td), [])
 
+    def test_atomic_write_interrupted_after_the_rename_keeps_the_interruption(self) -> None:
+        real_replace = os.replace
+
+        def replace_then_interrupt(src: str, dst: Path) -> None:
+            real_replace(src, dst)
+            raise KeyboardInterrupt  # Ctrl+C lands just after the rename
+
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "f"
+            with mock.patch("os.replace", side_effect=replace_then_interrupt):
+                # The temp file is already gone; cleaning up must not hide the real error.
+                with self.assertRaises(KeyboardInterrupt):
+                    fsutil.atomic_write(target, "new")
+            self.assertEqual(target.read_text(), "new")
+            self.assertEqual(os.listdir(td), ["f"])
+
     def test_remove_missing_is_fine(self) -> None:
         fsutil.remove(Path("/nonexistent/twinfi/file"))
 
@@ -113,6 +129,15 @@ class LogTests(unittest.TestCase):
         log.event("INFO", "after-rotate")
         self.assertTrue(paths.LOG_PATH.with_name(paths.LOG_PATH.name + ".1").exists())
         self.assertIn("after-rotate", paths.LOG_PATH.read_text())
+
+    def test_a_symlinked_log_is_not_followed(self) -> None:
+        root = isolate_paths(self)
+        as_root(self)
+        elsewhere = root / "shadow"
+        elsewhere.write_text("keep\n")
+        paths.LOG_PATH.symlink_to(elsewhere)
+        log.event("INFO", "unit")  # logging never breaks a command
+        self.assertEqual(elsewhere.read_text(), "keep\n")  # root never appends to a file a link points at
 
     def test_debug_flag(self) -> None:
         with mock.patch.dict(os.environ, {"TWINFI_DEBUG": "yes"}):
