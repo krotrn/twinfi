@@ -176,6 +176,12 @@ class CommandTests(unittest.TestCase):
         self.run_cmd(window="off")
         self.assertIsNone(json.loads(self.run_cmd(json=True)))
 
+    def test_off_without_a_schedule_says_so(self) -> None:
+        out = self.run_cmd(window="off")
+        self.assertIn("There was no schedule.", out)
+        self.assertNotIn("Removed", out)  # no claim that something was removed
+        self.assertFalse(self.shell.called("systemctl", "disable"))
+
     def test_needs_systemd(self) -> None:
         with mock.patch.object(schedule_cmd, "detect_init", return_value="openrc"):
             with self.assertRaises(TwinfiError):

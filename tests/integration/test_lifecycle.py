@@ -191,6 +191,11 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIsNone(store.load()["guest_passes"])
         self.assertIn("No guest passes", self.twinfi("clients", "guest")[1])
         self.assertEqual(self.twinfi("clients", "guest", PHONE, "soon")[0], 2)
+        # A device but no length is a usage error, not a pass of some default length.
+        code, _, err = self.twinfi("clients", "guest", PHONE)
+        self.assertEqual(code, 2)
+        self.assertIn("Missing how long", err)
+        self.assertIsNone(store.load()["guest_passes"])
         self.twinfi("stop")
 
     def test_a_pass_that_ended_meanwhile_is_a_block_at_start(self) -> None:

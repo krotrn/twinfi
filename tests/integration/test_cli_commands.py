@@ -164,6 +164,21 @@ class StatusOutputTests(FakeWorldTestCase):
         self.assertEqual(self.status_json()["config"]["client_caps"], {PHONE: 1000})
         self.twinfi("stop")
 
+    def test_no_hotspot_is_not_a_warning(self) -> None:
+        code, out, err = self.twinfi("status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Hotspot is not running.", out)
+        self.assertNotIn("stopped unexpectedly", err)  # nothing to clean up after a normal stop
+
+    def test_networkmanager_hotspot_has_no_subnet_line(self) -> None:
+        code, _, err = self.twinfi("start", "--method", "nmcli")
+        self.assertEqual(code, 0, err)
+        self.addCleanup(self.twinfi, "stop")
+        self.assertIsNone(self.hotspot_json()["subnet"])  # NetworkManager chooses the addresses itself
+        _, out, _ = self.twinfi("status")
+        self.assertIn("active on", out)
+        self.assertNotIn("Subnet", out)  # not "Subnet None, gateway None"
+
     def test_stale_hotspot_is_reported(self) -> None:
         self.twinfi("start")
         self._kill_daemons()

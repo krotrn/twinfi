@@ -40,7 +40,8 @@ class UnitsTests(unittest.TestCase):
             self.assertEqual(units.moment(soon.isoformat()), units.clock(soon.isoformat()))
         later = soon + timedelta(days=3)
         self.assertEqual(units.moment(later.isoformat()), later.astimezone().strftime("%a %d %b %H:%M"))
-        self.assertEqual(units.moment("later"), "")
+        for nothing in (None, "", "later"):  # like clock(): no time, no text
+            self.assertEqual(units.moment(nothing), "")
 
     def test_signal_quality(self) -> None:
         self.assertEqual(units.signal_quality(-40), "good")
