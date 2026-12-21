@@ -19,7 +19,7 @@ from twinfi_cli.services import hotspot, schedule
 from twinfi_cli.services.lifecycle import StopRequested
 
 # 2026-01-02 is a Friday.
-FRI, SAT, MON = 2, 3, 5
+FRI, SAT, MON, TUE = 2, 3, 5, 6
 
 
 def at(day: int, hour: int, minute: int = 0) -> datetime:
@@ -34,12 +34,19 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(schedule.parse("07:00-09:00", "Mon, wed-fri").days, "mon,wed-fri")
 
     def test_bad_ones(self) -> None:
-        for window in ("08:00", "25:00-01:00", "08:00-08:00", "8-23", "08:60-09:00", ""):
+        for window in ("08:00", "25:00-01:00", "24:00-06:00", "08:00-08:00", "8-23", "08:60-09:00", ""):
             with self.assertRaises(UsageError, msg=window):
                 schedule.parse(window, None)
         for days in ("funday", "mon-", "", "mon-fri-sat", "fri-mon"):  # a range goes forward in the week
             with self.assertRaises(UsageError, msg=days):
                 schedule.parse("08:00-23:00", days)
+
+    def test_the_last_minute_of_the_day_and_of_an_hour(self) -> None:
+        self.assertEqual(schedule.parse("07:59-23:59", None), schedule.Schedule("07:59", "23:59", "daily"))
+
+    def test_a_window_without_an_off_time_says_how_to_write_one(self) -> None:
+        with self.assertRaisesRegex(UsageError, "ON-OFF"):
+            schedule.parse("08:00", None)
 
     def test_text(self) -> None:
         self.assertEqual(str(schedule.Schedule("08:00", "23:00", "mon-fri")), "08:00-23:00 mon-fri")
@@ -66,6 +73,9 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(nights.covers(at(SAT, 23)))
         self.assertFalse(nights.covers(at(MON, 5)))  # Sunday's night: not scheduled
         self.assertTrue(nights.covers(at(MON, 22)))
+        self.assertTrue(nights.covers(at(TUE, 5)))  # Monday's night, the week's first
+        self.assertFalse(nights.covers(at(SAT, 6)))  # the off time ends it
+        self.assertFalse(nights.covers(at(SAT, 12)))  # Saturday's day isn't Friday's night
 
     def test_calendars(self) -> None:
         self.assertEqual(schedule.Schedule("08:00", "23:00", "daily").calendars(), ("*-*-* 08:00:00", "*-*-* 23:00:00"))
@@ -100,6 +110,27 @@ class UnitTests(unittest.TestCase):
             self.assertIn("Persistent=true\n", units[name])  # one missed while off runs at boot
         self.assertIn("OnBootSec=", units["twinfi-off.timer"])  # and after a boot the window is applied
 
+    def test_the_unit_files(self) -> None:
+        # Exactly: a wrong word in a unit and systemd ignores it, or the timer never fires.
+        units = schedule.units(schedule.Schedule("22:00", "06:00", "fri"), "/opt/bin/twinfi")
+        self.assertEqual(
+            units["twinfi-schedule.service"],
+            "[Unit]\nDescription=twinfi: start or stop the hotspot on schedule\nAfter=NetworkManager.service\n\n"
+            "[Service]\nType=oneshot\nExecStart=/opt/bin/twinfi schedule apply\n",
+        )
+        self.assertEqual(
+            units["twinfi-on.timer"],
+            "# twinfi schedule: 22:00-06:00 fri\n[Unit]\nDescription=twinfi: start the hotspot on schedule\n\n"
+            "[Timer]\nOnCalendar=Fri *-*-* 22:00:00\nPersistent=true\nAccuracySec=1s\nUnit=twinfi-schedule.service\n\n"
+            "[Install]\nWantedBy=timers.target\n",
+        )
+        self.assertEqual(
+            units["twinfi-off.timer"],
+            "# twinfi schedule: 22:00-06:00 fri\n[Unit]\nDescription=twinfi: stop the hotspot on schedule\n\n"
+            "[Timer]\nOnCalendar=Sat *-*-* 06:00:00\nOnBootSec=2min\nPersistent=true\nAccuracySec=1s\n"
+            "Unit=twinfi-schedule.service\n\n[Install]\nWantedBy=timers.target\n",
+        )
+
     def test_install_and_remove(self) -> None:
         wanted = schedule.Schedule("08:00", "23:00", "mon-fri")
         schedule.install(wanted, "/usr/bin/twinfi")
@@ -112,13 +143,36 @@ class UnitTests(unittest.TestCase):
         self.assertIn(["systemctl", "stop", "twinfi-schedule.service"], self.shell.calls)  # a retry pending
         self.assertFalse((paths.SYSTEMD_UNIT_DIR / "twinfi-on.timer").exists())
         self.assertIsNone(schedule.current())
-        self.assertFalse(schedule.remove())  # nothing left
+        self.assertEqual(self.shell.calls[-1], ["systemctl", "daemon-reload"])  # systemd forgets the units
+        self.assertIs(schedule.remove(), False)  # nothing left
+
+    def test_a_new_schedule_replaces_the_old_one(self) -> None:
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        self.shell.calls.clear()
+        wanted = schedule.Schedule("09:00", "17:00", "mon-fri")
+        schedule.install(wanted, "/usr/bin/twinfi")
+        self.assertEqual(schedule.current(), wanted)
+        # The old timers are stopped first: systemd keeps a running timer's time until then.
+        calls = [" ".join(call) for call in self.shell.calls]
+        self.assertLess(
+            calls.index("systemctl disable --now twinfi-on.timer"),
+            calls.index("systemctl enable --now twinfi-on.timer twinfi-off.timer"),
+        )
+        for name in ("twinfi-on.timer", "twinfi-off.timer", "twinfi-schedule.service"):
+            self.assertEqual((paths.SYSTEMD_UNIT_DIR / name).stat().st_mode & 0o777, 0o644)  # as systemd's own
+
+    def test_removing_quietly_when_all_goes_well(self) -> None:
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            schedule.remove()
+        self.assertEqual(err.getvalue(), "")
 
     def test_one_timer_gone_still_stops_the_other(self) -> None:
         schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
         (paths.SYSTEMD_UNIT_DIR / "twinfi-off.timer").unlink()
         self.assertTrue(schedule.remove())
         self.assertIn(["systemctl", "disable", "--now", "twinfi-on.timer"], self.shell.calls)
+        self.assertNotIn(["systemctl", "disable", "--now", "twinfi-off.timer"], self.shell.calls)  # not there
 
     def test_a_failed_disable_still_removes_the_files(self) -> None:
         schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
@@ -141,6 +195,31 @@ class UnitTests(unittest.TestCase):
             calls.index("systemctl stop twinfi-schedule.service"),
         )
 
+    def test_waits_while_the_service_is_in_any_running_state(self) -> None:
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        states = iter(["active\n", "deactivating\n", "reloading\n", "activating\n", "failed\n"])
+        self.shell.on("systemctl", "is-active", fn=lambda argv: shell.Result(argv, 3, next(states), ""))
+        with mock.patch.object(time, "sleep") as sleep:
+            schedule.remove()
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_waits_two_minutes_at_most_checking_every_second(self) -> None:
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        self.shell.on("systemctl", "is-active", stdout="activating\n")  # a start that hangs
+        clock = [1000.0]
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(time, "monotonic", lambda: clock[0]),
+            mock.patch.object(time, "sleep", side_effect=sleep),
+        ):
+            schedule.remove()
+        self.assertEqual(clock[0] - 1000.0, schedule.APPLY_WAIT_SECONDS)
+        self.assertEqual(len(self.shell.matching("systemctl", "is-active")), 120)
+        self.assertFalse((paths.SYSTEMD_UNIT_DIR / "twinfi-schedule.service").exists())  # removed all the same
+
     def test_a_failed_install_leaves_nothing(self) -> None:
         self.shell.on("systemctl", "enable", rc=1, stderr="Failed")
         with self.assertRaises(TwinfiError):
@@ -161,10 +240,11 @@ class CommandTests(unittest.TestCase):
         mock.patch.object(schedule_cmd, "detect_init", return_value="systemd").start()
         mock.patch.object(hotspot, "require_root").start()
         self.addCleanup(mock.patch.stopall)
+        self.said = ""  # what the last apply() printed
 
-    def run_cmd(self, **given: object) -> str:
+    def run_cmd(self, code: int = 0, **given: object) -> str:
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new=out):
-            self.assertEqual(schedule_cmd.cmd_schedule(Args(**given)), 0)  # type: ignore[arg-type]
+            self.assertEqual(schedule_cmd.cmd_schedule(Args(**given)), code)  # type: ignore[arg-type]
         return out.getvalue()
 
     def test_set_show_and_clear(self) -> None:
@@ -182,13 +262,36 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("Removed", out)  # no claim that something was removed
         self.assertFalse(self.shell.called("systemctl", "disable"))
 
+    def test_what_it_says(self) -> None:
+        self.assertIn(
+            "starts at 08:00 and stops at 23:00, on mon-fri.", self.run_cmd(window="08:00-23:00", days="weekdays")
+        )
+        self.assertIn("(starts at 08:00, stops at 23:00, on mon-fri)", self.run_cmd())
+        self.assertIn("stops at 06:00, every day.", self.run_cmd(window="22:00-06:00"))
+        self.assertIn("Removed the schedule", self.run_cmd(window="off"))
+        self.assertIn("There was no schedule", self.run_cmd(window="off"))
+
+    def test_only_showing_it_needs_no_root(self) -> None:
+        require_root = mock.patch.object(hotspot, "require_root", side_effect=TwinfiError("Run it with sudo.")).start()
+        self.run_cmd()
+        self.run_cmd(json=True)
+        require_root.assert_not_called()
+        for window in ("08:00-23:00", "off", "apply"):
+            with self.assertRaisesRegex(TwinfiError, "sudo", msg=window):
+                self.run_cmd(window=window)
+
     def test_needs_systemd(self) -> None:
         with mock.patch.object(schedule_cmd, "detect_init", return_value="openrc"):
             with self.assertRaises(TwinfiError):
                 schedule_cmd.cmd_schedule(Args(window="08:00-23:00"))
 
     def apply(
-        self, when: datetime, running: bool, starts: Optional[List[object]] = None, stops: Optional[List[object]] = None
+        self,
+        when: datetime,
+        running: bool,
+        starts: Optional[List[object]] = None,
+        stops: Optional[List[object]] = None,
+        code: int = 0,
     ) -> mock.Mock:
         """``schedule apply`` at ``when`` with 08:00-23:00 daily; the start and stop mocks (and the
         waits between tries, as ``moves.sleep``). ``starts``: what each start returns or raises."""
@@ -206,7 +309,7 @@ class CommandTests(unittest.TestCase):
             mock.patch.object(hotspot_cmd, "cmd_start", moves.start),
             mock.patch.object(hotspot_cmd, "cmd_stop", moves.stop),
         ):
-            self.run_cmd(window="apply")
+            self.said = self.run_cmd(code, window="apply")
         return moves
 
     def test_apply_brings_the_hotspot_in_line(self) -> None:
@@ -218,6 +321,11 @@ class CommandTests(unittest.TestCase):
             moves = self.apply(when, running)
             moves.start.assert_not_called()  # already as it should be: nothing fails
             moves.stop.assert_not_called()
+
+    def test_a_started_hotspot_is_left_to_run(self) -> None:
+        # No stop request is left behind: the watcher would take it as `twinfi stop`.
+        self.apply(at(FRI, 9), running=False)
+        self.assertFalse(paths.STOP_REQUEST.exists())
 
     def test_a_failed_start_is_tried_again(self) -> None:
         moves = self.apply(at(FRI, 9), running=False, starts=[TwinfiError("no WiFi yet"), 1, 0])
@@ -239,8 +347,39 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(moves.start.call_args.args[0].automatic)  # gives way to `twinfi stop`
 
     def test_gives_up_after_a_few_tries(self) -> None:
+        starts: List[object] = [TwinfiError("busy")] * schedule_cmd.TRIES
         with self.assertRaisesRegex(TwinfiError, "busy"):
-            self.apply(at(FRI, 9), running=False, starts=[TwinfiError("busy")] * schedule_cmd.TRIES)
+            self.apply(at(FRI, 9), running=False, starts=starts)
+        self.assertEqual(len(starts), schedule_cmd.TRIES)
+
+    def test_tries_so_many_times_in_all(self) -> None:
+        moves = self.apply(at(FRI, 9), running=False, starts=[1] * schedule_cmd.TRIES, code=1)
+        self.assertEqual(moves.start.call_count, schedule_cmd.TRIES)  # and its failure is the run's
+        moves = self.apply(at(FRI, 9), running=False, starts=[TwinfiError("busy")] * (schedule_cmd.TRIES - 1) + [0])
+        self.assertEqual(moves.start.call_count, schedule_cmd.TRIES)  # the last try can still work
+
+    def test_says_why_it_tries_again(self) -> None:
+        output = self.output_of(
+            at(FRI, 9), starts=[TwinfiError("no WiFi yet"), OSError("the card went away")] + [OSError(), 1, 0]
+        )
+        self.assertIn("Starting the hotspot: the schedule (08:00-23:00 daily) has it on now.", output)
+        self.assertIn("The scheduled start failed (no WiFi yet); trying again in 60 s.", output)
+        self.assertIn("(the card went away)", output)
+        self.assertIn("(OSError)", output)  # an error without a message is named
+        self.assertIn("(the start didn't work)", output)
+        stopping = self.output_of(at(FRI, 23, 30), running=True, stops=[1, 0])
+        self.assertIn("Stopping the hotspot: the schedule (08:00-23:00 daily) has it off now.", stopping)
+        self.assertIn("The scheduled stop failed (the stop didn't work)", stopping)
+
+    def output_of(
+        self,
+        when: datetime,
+        running: bool = False,
+        starts: Optional[List[object]] = None,
+        stops: Optional[List[object]] = None,
+    ) -> str:
+        self.apply(when, running, starts, stops)
+        return self.said
 
     def test_an_earlier_stop_doesnt_end_the_tries(self) -> None:
         paths.RUN_DIR.mkdir(parents=True)
@@ -321,6 +460,45 @@ class CommandTests(unittest.TestCase):
             self.run_cmd(window="apply")
         start.assert_called_once()
 
+    def test_a_hotspot_started_meanwhile_ends_the_tries(self) -> None:
+        # Started by hand (or by the watcher) while it waited to try again: nothing left to do.
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        with (
+            mock.patch.object(time, "sleep"),
+            mock.patch.object(schedule, "now", return_value=at(FRI, 9)),
+            mock.patch.object(hotspot, "current", side_effect=[None, make_state(), make_state()]),
+            mock.patch.object(hotspot_cmd, "cmd_start", side_effect=TwinfiError("busy")) as start,
+        ):
+            self.run_cmd(window="apply")
+        start.assert_called_once()
+
+    def test_a_hotspot_stopped_meanwhile_ends_the_stops_tries(self) -> None:
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        with (
+            mock.patch.object(time, "sleep"),
+            mock.patch.object(schedule, "now", return_value=at(FRI, 23, 30)),
+            mock.patch.object(hotspot, "current", side_effect=[make_state(), None]),
+            mock.patch.object(hotspot_cmd, "cmd_stop", side_effect=TwinfiError("the lock is busy")) as stop,
+        ):
+            self.run_cmd(window="apply")
+        stop.assert_called_once()
+
+    def test_the_window_opening_again_ends_the_stops_tries(self) -> None:
+        clock = [at(FRI, 7, 59)]
+
+        def later(_seconds: float) -> None:
+            clock[0] = at(FRI, 8, 0)  # the stop kept failing until the window began again
+
+        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        with (
+            mock.patch.object(time, "sleep", side_effect=later),
+            mock.patch.object(schedule, "now", side_effect=lambda: clock[0]),
+            mock.patch.object(hotspot, "current", return_value=make_state()),
+            mock.patch.object(hotspot_cmd, "cmd_stop", side_effect=TwinfiError("the lock is busy")) as stop,
+        ):
+            self.run_cmd(window="apply")
+        stop.assert_called_once()
+
     def test_outside_a_start_on_its_way_gives_way(self) -> None:
         paths.RUN_DIR.mkdir(parents=True)
         paths.RESUME_MARKER.write_text("{}\n")  # the computer slept with the hotspot on
@@ -330,5 +508,5 @@ class CommandTests(unittest.TestCase):
 
     def test_apply_without_a_schedule_does_nothing(self) -> None:
         with mock.patch.object(hotspot_cmd, "cmd_start") as start:
-            self.run_cmd(window="apply")
+            self.assertIn("No schedule.", self.run_cmd(window="apply"))
         start.assert_not_called()
