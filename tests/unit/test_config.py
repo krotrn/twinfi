@@ -2,8 +2,10 @@ import json
 import os
 import stat
 import unittest
+import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
-from typing import Callable, List
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
 
 from tests.support import as_root, isolate_paths
 from twinfi_cli.config import model, store, validate
@@ -382,6 +384,65 @@ class StoreTests(unittest.TestCase):
         paths.SECRETS_PATH.write_text("[[[")
         with self.assertLogs("twinfi_cli.config.store", "WARNING"):
             self.assertIsNone(store.load()["password"])
+
+    def secrets_unreadable(self) -> None:
+        """Reading secrets.json fails as it does for a user who isn't root (root can read any file)."""
+        real = store._read_json
+
+        def read(path: Path) -> Optional[Dict[str, object]]:
+            if path == paths.SECRETS_PATH:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        patcher = mock.patch.object(store, "_read_json", side_effect=read)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_unreadable_secrets_hide_every_password(self) -> None:
+        cfg = model.normalize({})
+        model.set_field(cfg, "password", "abcdefgh1")
+        model.create_profile(cfg, "work")
+        cfg["profiles"]["work"]["password"] = "work-pass-1"
+        store.save(cfg)
+        self.secrets_unreadable()
+        loaded = store.load()
+        self.assertIsNone(loaded["password"])
+        # None means "can't tell", not "no password": the GUI asks for sudo instead of showing none.
+        self.assertEqual(
+            {name: p["password"] for name, p in loaded["profiles"].items()}, {"default": None, "work": None}
+        )
+
+    def test_unreadable_secrets_are_not_overwritten_by_a_migration(self) -> None:
+        as_root(self)
+        paths.CONFIG_DIR.mkdir(parents=True)
+        paths.CONFIG_PATH.write_text(json.dumps({"ssid": "Old", "start_method": "hostapd"}))  # needs migrating
+        paths.SECRETS_PATH.write_text(json.dumps({"default": "keep-this-1"}))
+        self.secrets_unreadable()
+        store.load()
+        # Saving now would write secrets.json without the passwords it couldn't read.
+        self.assertEqual(json.loads(paths.SECRETS_PATH.read_text()), {"default": "keep-this-1"})
+        self.assertIn("start_method", json.loads(paths.CONFIG_PATH.read_text()))
+
+    def test_corrupt_config_stays_in_place_for_other_users(self) -> None:
+        paths.CONFIG_DIR.mkdir(parents=True)
+        paths.CONFIG_PATH.write_text("{not json")
+        with mock.patch("os.geteuid", return_value=1000), self.assertLogs("twinfi_cli.config.store", "WARNING"):
+            self.assertEqual(store.load()["ssid"], "twinfi-hotspot")
+        # Only root may move root's file aside (`twinfi status` runs unprivileged).
+        self.assertEqual(paths.CONFIG_PATH.read_text(), "{not json")
+        self.assertEqual(list(paths.CONFIG_DIR.glob("config.json.corrupt-*")), [])
+
+    def test_corrupt_config_that_cannot_be_moved_still_loads(self) -> None:
+        as_root(self)
+        paths.CONFIG_DIR.mkdir(parents=True)
+        paths.CONFIG_PATH.write_text("{not json")
+        with (
+            mock.patch("os.replace", side_effect=OSError(30, "Read-only file system")),
+            self.assertLogs("twinfi_cli.config.store", "WARNING") as logs,
+        ):
+            self.assertEqual(store.load()["ssid"], "twinfi-hotspot")
+        self.assertEqual(len(logs.output), 1)  # the "corrupted" warning, not a claim it was moved
+        self.assertEqual(paths.CONFIG_PATH.read_text(), "{not json")
 
     @unittest.skipIf(os.geteuid() == 0, "root can read any file")
     def test_unreadable_secrets_hide_password(self) -> None:
