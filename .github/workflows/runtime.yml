@@ -53,6 +53,10 @@ jobs:
       - name: Set up the lab (hwsim radios, phones, fake internet)
         run: sudo tests/runtime/setup.sh
 
+      # A phone joins a plain hostapd: when this fails, the runner is to blame, not twinfi.
+      - name: Check the lab
+        run: sudo env TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
+
       - name: Runtime tests
         run: sudo env TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime
 
