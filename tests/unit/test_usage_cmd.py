@@ -162,6 +162,7 @@ class UsageCommandTests(unittest.TestCase):
         self.assertEqual(paths.DATA_DIR.stat().st_mode & 0o777, 0o755)
         self.assertEqual(paths.HISTORY.stat().st_mode & 0o777, 0o644)
         self.assertEqual(paths.HISTORY_PENDING.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(paths.RUN_DIR.stat().st_mode & 0o777, 0o755)  # and the directory it's in
 
     def test_uninstall_removes_it_unless_settings_are_kept(self) -> None:
         state_store.save_history({"saves": 1, "days": {"2026-01-20": {PHONE: 1}}})
