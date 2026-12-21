@@ -222,6 +222,45 @@ class DetectVerdictTests(unittest.TestCase):
                 detect.cmd_detect(Args(json=False))
             self.assertIn("Verdict", out.getvalue())
 
+    def test_wifi_direct_without_dnsmasq_names_what_it_needs(self) -> None:
+        FakeShell(["hostapd", "nmcli"]).install(self)
+        cap = self.cap(True, True)
+        cap.p2p_go_own_channel = True
+        with mock.patch("twinfi_cli.net.wpa.connect") as connect:
+            found = detect_service.methods(cap)
+        self.assertEqual(found, {"hostapd": "needs dnsmasq", "nmcli": "ready", "p2p": "needs dnsmasq"})
+        connect.assert_not_called()  # the first thing missing is named, without probing wpa_supplicant
+
+    def detect_text(self, cap: HardwareCapability, sta_freq: Optional[int] = None) -> Tuple[str, str]:
+        """What `twinfi detect` prints (stdout, stderr) for this card, its WiFi on ``sta_freq``."""
+        iface = WifiInterface("wlo1", "aa", "phy0", "managed", "UP", "Home")
+        found = detect_service.Report([iface], iface, cap, {"hostapd": "ready"}, detect_service.verdict(cap, sta_freq))
+        with (
+            mock.patch.object(detect_service, "report", return_value=found),
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(detect.cmd_detect(Args(json=False)), 0)
+        return out.getvalue(), err.getvalue()
+
+    def test_text_output_warns_when_wifi_channel_cannot_host(self) -> None:
+        cap = self.cap(True, True)
+        cap.ap_frequencies = [2437, 5745]
+        out, err = self.detect_text(cap, sta_freq=5220)
+        # The same warnings as `detect --json`, so the user knows why `start` will refuse.
+        self.assertIn("channel 44, where this card can't host", err)
+        self.assertIn("Switch that network to 2.4 GHz", err)
+        self.assertIn("after switching to 2.4 GHz", out)
+
+    def test_text_output_for_a_card_that_hosts_on_its_own_channel(self) -> None:
+        cap = self.cap(True, True)
+        cap.same_channel_required = False
+        cap.combinations = []
+        out, _ = self.detect_text(cap)
+        self.assertRegex(out, r"AP on a different channel than STA\s+yes")
+        self.assertNotIn("Wi-Fi Direct", out)  # only asked of cards tied to the WiFi's channel
+        self.assertNotIn("Interface combinations", out)  # no empty heading
+
     def test_no_interfaces(self) -> None:
         with mock.patch.object(interfaces, "client_interfaces", return_value=[]):
             from twinfi_cli.core.errors import HardwareError
