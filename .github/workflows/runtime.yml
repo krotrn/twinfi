@@ -1,0 +1,90 @@
+name: Runtime
+
+# The real hotspot on virtual WiFi radios: the kernel's mac80211_hwsim gives the
+# runner three radios, one for twinfi's hotspot and two for "phones" in network
+# namespaces of their own, and a veth pair leads to a fake internet. The phones
+# join with wpa_supplicant, get addresses from twinfi's dnsmasq and reach the
+# fake internet through its NAT, with real hostapd, nftables and iptables.
+# See tests/runtime/README.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hwsim:
+    name: Hotspot on virtual radios
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # dnsmasq-base: the program without the system service, which would hold port 53.
+      - name: Install hostapd, dnsmasq, wpa_supplicant and the network tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils
+          python -m pip install -e .
+
+      - name: What the runner runs
+        run: |
+          uname -a
+          systemctl is-active NetworkManager systemd-networkd systemd-resolved docker dnsmasq || true
+          sudo iptables -S FORWARD | head -n 1
+          hostapd -v 2>&1 | head -n 1 || true
+          wpa_supplicant -v | head -n 1
+
+      - name: Set up the lab (hwsim radios, phones, fake internet)
+        run: sudo tests/runtime/setup.sh
+
+      - name: Runtime tests
+        run: sudo env TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime
+
+      - name: Collect logs
+        if: failure()
+        run: |
+          mkdir -p runtime-logs
+          sudo cp -r /run/twinfi-runtime runtime-logs/lab || true
+          sudo cp /var/log/twinfi.log runtime-logs/ || true
+          sudo cp -r /run/twinfi runtime-logs/run-twinfi || true
+          sudo sh -c 'journalctl -b --no-pager > runtime-logs/journal.txt 2>&1' || true
+          sudo sh -c 'dmesg > runtime-logs/dmesg.txt 2>&1' || true
+          {
+            for cmd in "nft list ruleset" "iptables-save" "ip6tables-save" "ip -6 rule" "ip addr" "ip route" \
+                       "ip -6 route" "iw dev" "tc qdisc show"; do
+              echo "### $cmd"
+              # shellcheck disable=SC2086 # each entry is a command line
+              sudo $cmd 2>&1 || true
+            done
+            echo "### twinfi units"
+            sudo systemctl list-units --all --no-pager 'twinfi*' 2>&1 || true
+          } > runtime-logs/system.txt
+          sudo chown -R "$(id -u):$(id -g)" runtime-logs
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-logs
+          path: runtime-logs/
+          if-no-files-found: ignore
+
+      - name: Tear down the lab
+        if: always()
+        run: sudo tests/runtime/teardown.sh
