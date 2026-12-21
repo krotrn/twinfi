@@ -51,6 +51,27 @@ class TallyTests(unittest.TestCase):
         self.assertFalse(usage.tally(records, {PHONE: radio(None), LAPTOP: radio(5, None)}))
         self.assertEqual(records, {})
 
+    def test_a_device_without_counters_doesnt_hold_back_the_others(self) -> None:
+        records: usage.Usage = {}
+        self.assertTrue(usage.tally(records, {PHONE: radio(None), LAPTOP: radio(5)}))
+        self.assertEqual(usage.by_device(records), {LAPTOP: 5})
+
+    def test_a_connection_read_twice_in_the_same_second_is_the_same_one(self) -> None:
+        # The radio's connected time is in whole seconds: two looks a moment apart can read the
+        # same, and that is no reconnect (counting it as one would count the first bytes twice).
+        records: usage.Usage = {}
+        usage.tally(records, {PHONE: radio(100, seconds=30)})
+        usage.tally(records, {PHONE: radio(150, seconds=30)})
+        self.assertEqual(usage.by_device(records), {PHONE: 150})
+
+    def test_a_connected_time_that_comes_and_goes(self) -> None:
+        # Some drivers leave the connected time out of some readings: the byte counter decides then.
+        records: usage.Usage = {}
+        usage.tally(records, {PHONE: radio(100, seconds=None)})
+        usage.tally(records, {PHONE: radio(200, seconds=40)})
+        usage.tally(records, {PHONE: radio(300, seconds=None)})
+        self.assertEqual(usage.by_device(records), {PHONE: 300})
+
 
 class OverCapTests(unittest.TestCase):
     def test_at_or_past_the_cap(self) -> None:
@@ -82,6 +103,10 @@ class OverCapTests(unittest.TestCase):
         usage.tally(records, {PHONE: radio(10**12)})
         self.assertEqual(usage.over_cap(records, None), set())
 
+    def test_how_long_a_device_stays_slowed(self) -> None:
+        self.assertEqual(usage.slowed_until("daily"), "until midnight")
+        self.assertEqual(usage.slowed_until("session"), "until the hotspot stops")
+
 
 def pending(saves: int = 0, days: Optional[usage.History] = None) -> PendingHistory:
     return {"saves": saves, "hotspot": "A", "devices": {}, "days": days or {}}
@@ -95,6 +120,13 @@ class HistoryTests(unittest.TestCase):
         usage.note(noted, "A", {PHONE: radio(100)}, date(2026, 1, 2))  # reconnected
         self.assertFalse(usage.note(noted, "A", {PHONE: radio(100)}, date(2026, 1, 2)))
         self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 800, LAPTOP: 7}, "2026-01-02": {PHONE: 100}})
+
+    def test_every_byte_counts_and_nothing_notes_an_empty_day(self) -> None:
+        noted = pending()
+        usage.note(noted, "A", {PHONE: radio(10)}, date(2026, 1, 1))
+        usage.note(noted, "A", {PHONE: radio(10)}, date(2026, 1, 2))  # nothing new: no record that day
+        usage.note(noted, "A", {PHONE: radio(11)}, date(2026, 1, 3))
+        self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 10}, "2026-01-03": {PHONE: 1}})
 
     def test_a_new_hotspot_means_new_connections(self) -> None:
         noted = pending()
@@ -113,6 +145,14 @@ class HistoryTests(unittest.TestCase):
         noted["days"], history["saves"] = {"2026-01-03": {PHONE: 1}}, 7  # the history was put back by hand
         usage.fold(history, noted, date(2026, 1, 3))
         self.assertEqual((history["saves"], history["days"]["2026-01-03"]), (8, {PHONE: 1}))  # kept all the same
+
+    def test_folding_forgets_the_oldest_days(self) -> None:
+        today = date(2026, 6, 1)
+        oldest = (today - timedelta(days=usage.HISTORY_DAYS - 1)).isoformat()  # 90 days with today
+        too_old = (today - timedelta(days=usage.HISTORY_DAYS)).isoformat()
+        history: HistoryFile = {"saves": 0, "days": {"2025-01-01": {PHONE: 5}, too_old: {PHONE: 6}, oldest: {PHONE: 7}}}
+        usage.fold(history, pending(0, {"2026-06-01": {PHONE: 1}}), today)
+        self.assertEqual(sorted(history["days"]), [oldest, "2026-06-01"])  # the file doesn't grow forever
 
     def test_settles_a_pending_record_already_saved(self) -> None:
         history: HistoryFile = {"saves": 4, "days": {}}
