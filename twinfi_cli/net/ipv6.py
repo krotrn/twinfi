@@ -27,6 +27,7 @@ import re
 import secrets
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from .. import state as state_store
 from ..core import fsutil, paths, shell
 from ..core.errors import SetupError
 from ..schema import Ipv6Record
@@ -230,6 +231,8 @@ def _remembered() -> Optional[Tuple[str, Ipv6Record]]:
 
 def clean_up() -> None:
     """Undo what a share that was never stopped (twinfi was killed) left behind; never fails."""
+    if state_store.damaged():
+        return  # it may be a hotspot that still runs (as reap_stale leaves it)
     left = _remembered()
     if left:
         logger.info("Undoing the IPv6 sharing a run that didn't stop left on %s.", left[0])

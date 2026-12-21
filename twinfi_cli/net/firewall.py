@@ -22,6 +22,7 @@ import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple, Union
 
+from .. import state as state_store
 from ..core import fsutil, paths, shell
 from ..core.errors import SetupError
 from ..schema import FirewallRecord, conforms
@@ -197,6 +198,9 @@ def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]], ipv6: boo
 class FirewalldBackend:
     name = "firewalld"
 
+    def __init__(self) -> None:
+        self._planned: Optional[List[str]] = None  # the zones plan() wrote down, which apply() then changes
+
     @staticmethod
     def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
         return []
@@ -216,6 +220,21 @@ class FirewalldBackend:
         spec = ["-i", ap_iface, "-o", ap_iface, "-j", "DROP"]
         return FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", "0", *spec)
 
+    def unmasqueraded_zones(self) -> List[str]:
+        """The uplinks' zones that don't masquerade yet: those :meth:`apply` will make masquerade."""
+        zones = set()
+        for dev in self.uplink_interfaces():
+            zone = shell.out(["firewall-cmd", f"--get-zone-of-interface={dev}"])
+            zones.add(zone or shell.out(["firewall-cmd", "--get-default-zone"]))
+        return [
+            zone for zone in sorted(z for z in zones if z) if not self._fw(f"--zone={zone}", "--query-masquerade").ok
+        ]
+
+    def plan(self, ap_iface: str, isolate: bool = False) -> UndoData:
+        """What :meth:`apply` will change, so it can be written down first: undoing it all is safe."""
+        self._planned = self.unmasqueraded_zones()
+        return {"masquerade_zones": list(self._planned), **({ISOLATED: [ap_iface]} if isolate else {})}
+
     def apply(self, ap_iface: str, subnet: str, isolate: bool = False) -> UndoData:
         self._fw("--zone=trusted", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
         added: List[str] = []
@@ -224,14 +243,9 @@ class FirewalldBackend:
             if isolate:
                 self._hairpin("add", ap_iface).check("firewalld: keeping devices apart")
                 isolated.append(ap_iface)
-            zones = set()
-            for dev in self.uplink_interfaces():
-                zone = shell.out(["firewall-cmd", f"--get-zone-of-interface={dev}"])
-                zones.add(zone or shell.out(["firewall-cmd", "--get-default-zone"]))
-            for zone in sorted(z for z in zones if z):
-                if not self._fw(f"--zone={zone}", "--query-masquerade").ok:
-                    self._fw(f"--zone={zone}", "--add-masquerade").check(f"firewalld: masquerade on {zone}")
-                    added.append(zone)
+            for zone in self._planned if self._planned is not None else self.unmasqueraded_zones():
+                self._fw(f"--zone={zone}", "--add-masquerade").check(f"firewalld: masquerade on {zone}")
+                added.append(zone)
         except SetupError:
             self.revert(ap_iface, subnet, {"masquerade_zones": added, ISOLATED: isolated})
             raise
@@ -276,20 +290,32 @@ def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
     clean_up()  # what a start that was killed left: never a second copy of the rules
     backend = detect()
     previous = _forwarding()
-    record: FirewallRecord = {
-        "backend": backend.name,
-        "ip_forward_prev": previous,
-        "data": {ISOLATED: [ap_iface]} if isolate else {},
-    }
-    _remember(ap_iface, subnet, record)  # before any change
+    # Written down before any change, so what a killed start leaves is undone in full.
+    if isinstance(backend, FirewalldBackend):
+        planned = backend.plan(ap_iface, isolate)
+    else:
+        planned = {ISOLATED: [ap_iface]} if isolate else {}
+    record: FirewallRecord = {"backend": backend.name, "ip_forward_prev": previous, "data": planned}
+    try:
+        _remember(ap_iface, subnet, record)
+    except OSError as exc:
+        raise SetupError(f"Could not write {paths.FIREWALL_SHARED}: {exc}") from exc
+    applied = False
     try:
         enable_forwarding()
         record["data"] = backend.apply(ap_iface, subnet, isolate)
-    except SetupError:
+        applied = True
+        _remember(ap_iface, subnet, record)  # with all the backend's undo data
+    except (SetupError, OSError) as exc:
+        # A SetupError from apply has taken back its own rules; anything else may not have. The
+        # planned or applied undo data then: removing a rule that was never added does nothing.
+        if applied or not isinstance(exc, SetupError):
+            backend.revert(ap_iface, subnet, record["data"])
         restore_forwarding(previous)
-        fsutil.remove(paths.FIREWALL_SHARED)
-        raise
-    _remember(ap_iface, subnet, record)  # with all the backend's undo data
+        _forget()
+        if isinstance(exc, SetupError):
+            raise
+        raise SetupError(f"Could not write {paths.FIREWALL_SHARED}: {exc}") from exc
     return record
 
 
@@ -315,11 +341,21 @@ def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
     left = _remembered()
     if left is not None and left != (ap_iface, subnet, record):
         _revert(*left)  # a start killed after this one was saved: its rules too
-    fsutil.remove(paths.FIREWALL_SHARED)
+    _forget()
+
+
+def _forget() -> None:
+    """Forget what apply wrote down; never fails (a record left is undone again: harmless)."""
+    try:
+        fsutil.remove(paths.FIREWALL_SHARED)
+    except OSError as exc:
+        logger.warning("Could not remove %s: %s", paths.FIREWALL_SHARED, exc)
 
 
 def clean_up() -> None:
     """Undo what a start that was killed before it saved its state left behind; never fails."""
+    if state_store.damaged():
+        return  # it may be a hotspot that still runs: its rules stay (as reap_stale leaves it)
     left = _remembered()
     if left is not None:
         logger.info("Removing the NAT rules a start that didn't finish left on %s.", left[0])
