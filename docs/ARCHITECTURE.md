@@ -278,7 +278,10 @@ nftables. Each backend's `apply` returns data its `revert` uses, so teardown
 only removes what twinfi added. For example, masquerading is removed only from
 zones where twinfi enabled it. Its `caveats` name rules outside twinfi's that
 may still block clients (another nftables chain with `policy drop`); they are
-added to the hotspot's notes.
+added to the hotspot's notes. What `apply` changes (rules and forwarding) is
+written to `/run/twinfi/firewall-shared.json` before it is changed, so if
+twinfi is killed before the state is saved, the next start or stop removes
+it instead of the next start adding a second copy, as with IPv6 below.
 
 With the profile's `isolate` set, the radio stops passing frames between
 devices (hostapd's `ap_isolate`, NetworkManager's `wifi.ap-isolation`), and

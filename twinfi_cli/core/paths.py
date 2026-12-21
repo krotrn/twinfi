@@ -40,6 +40,7 @@ USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the s
 # The watcher: history counted since it last saved HISTORY (cheap to write often; kept across hotspots).
 HISTORY_PENDING = RUN_DIR / "history-pending.json"
 IPV6_SHARED = RUN_DIR / "ipv6-shared.json"  # what IPv6 sharing changed, until it's put back (survives a crash)
+FIREWALL_SHARED = RUN_DIR / "firewall-shared.json"  # the same for the IPv4 NAT rules and forwarding
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
