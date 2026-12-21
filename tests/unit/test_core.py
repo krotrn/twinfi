@@ -85,6 +85,16 @@ class FsUtilTests(unittest.TestCase):
                     fsutil.atomic_write(Path(td) / "f", "x")
             self.assertEqual(os.listdir(td), [])
 
+    def test_atomic_write_closes_the_file_when_setting_its_mode_fails(self) -> None:
+        # A long-running watcher writes often: a descriptor leaked on each failure adds up.
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "f"
+            before = len(os.listdir("/proc/self/fd"))
+            with mock.patch("os.fchmod", side_effect=PermissionError("read-only")), self.assertRaises(PermissionError):
+                fsutil.atomic_write(target, "x")
+            self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+            self.assertEqual(os.listdir(d), [])
+
     def test_atomic_write_interrupted_after_the_rename_keeps_the_interruption(self) -> None:
         real_replace = os.replace
 
