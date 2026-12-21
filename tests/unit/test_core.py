@@ -115,6 +115,23 @@ class FsUtilTests(unittest.TestCase):
         fsutil.remove(Path("/nonexistent/twinfi/file"))
 
 
+class RunDirTests(unittest.TestCase):
+    def setUp(self) -> None:
+        isolate_paths(self)
+        old = os.umask(0o077)  # sudo keeps the user's umask: a strict one is common
+        self.addCleanup(os.umask, old)
+
+    def test_anyone_can_read_the_run_dir_whatever_the_umask(self) -> None:
+        # `twinfi status` and `twinfi usage` read the state in it without root.
+        paths.ensure_run_dir()
+        self.assertEqual(stat.S_IMODE(paths.RUN_DIR.stat().st_mode), 0o755)
+
+    def test_a_run_dir_already_there_keeps_its_mode(self) -> None:
+        paths.RUN_DIR.mkdir(mode=0o700, parents=True)  # as the administrator set it
+        paths.ensure_run_dir()
+        self.assertEqual(stat.S_IMODE(paths.RUN_DIR.stat().st_mode), 0o700)
+
+
 class LogTests(unittest.TestCase):
     def test_root_writes_json_record(self) -> None:
         isolate_paths(self)

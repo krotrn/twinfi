@@ -77,5 +77,7 @@ RESOLV_CONF = Path("/etc/resolv.conf")  # the host's DNS search domains are pass
 
 def ensure_run_dir() -> Path:
     """Create the runtime dir: root-writable, world-readable (state has no secrets)."""
-    RUN_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if not RUN_DIR.is_dir():
+        RUN_DIR.mkdir(parents=True, exist_ok=True)
+        RUN_DIR.chmod(0o755)  # mkdir's mode is cut by the umask: commands read it without root
     return RUN_DIR
