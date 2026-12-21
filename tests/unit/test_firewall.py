@@ -1,9 +1,11 @@
 import json
 import unittest
+import unittest.mock as mock
+from pathlib import Path
 from typing import List
 
 from tests.support import FakeShell, isolate_paths
-from twinfi_cli.core import paths
+from twinfi_cli.core import fsutil, paths, shell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import firewall
 from twinfi_cli.schema import FirewallRecord
@@ -153,6 +155,90 @@ class KilledStartTests(unittest.TestCase):
         self.assertEqual(record["ip_forward_prev"], "0")
         nat = [call[4] for call in self.sh.matching("iptables", "-w", "-t", "nat")]
         self.assertEqual(nat, ["-I", "-D", "-I"])
+
+    def test_a_record_that_cant_be_written_before_the_change_changes_nothing(self) -> None:
+        with mock.patch.object(fsutil, "atomic_write", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(SetupError, "No space left"):
+                firewall.apply(AP, NET)
+        self.assertFalse(self.sh.matching("iptables", "-w", "-t"))
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def test_a_record_that_cant_be_written_after_the_change_undoes_it(self) -> None:
+        real = fsutil.atomic_write
+        writes: List[int] = []
+
+        def write(path: Path, text: str, mode: int = 0o644) -> None:
+            writes.append(1)
+            if len(writes) == 2:  # the one with all the backend's undo data
+                raise OSError(28, "No space left on device")
+            real(path, text, mode)
+
+        with mock.patch.object(fsutil, "atomic_write", side_effect=write), self.assertRaises(SetupError):
+            firewall.apply(AP, NET)
+        ops = [call[4] for call in self.sh.matching("iptables", "-w", "-t")]
+        self.assertEqual(ops.count("-D"), ops.count("-I"))
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_a_rule_command_that_raises_partway_takes_back_the_rules_added(self) -> None:
+        added: List[int] = []
+
+        def insert(argv: List[str]) -> shell.Result:
+            added.append(1)
+            if len(added) == 4:
+                raise PermissionError("cannot run iptables")
+            return shell.Result(argv, 0, "", "")
+
+        self.sh.on("iptables", "-w", "-t", "nat", "-I", fn=insert)
+        self.sh.on("iptables", "-w", "-t", "filter", "-I", fn=insert)
+        with self.assertRaises(SetupError):
+            firewall.apply(AP, NET)
+        calls = self.sh.matching("iptables", "-w", "-t")
+        inserted = [[c[5], *c[7:]] for c in calls if c[4] == "-I"][:3]  # chain and rule, past "-I CHAIN 1"
+        deleted = [c[5:] for c in calls if c[4] == "-D"]
+        self.assertEqual(len(inserted), 3)
+        self.assertTrue(all(spec in deleted for spec in inserted))
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def test_a_running_hotspot_with_a_damaged_state_keeps_its_rules(self) -> None:
+        # The damaged state may be a hotspot that still runs: as reap_stale, don't touch it.
+        firewall.apply(AP, NET)
+        paths.STATE_PATH.write_text("{not json")
+        firewall.clean_up()
+        self.assertFalse([c for c in self.sh.matching("iptables", "-w", "-t") if c[4] == "-D"])
+        self.assertTrue(paths.FIREWALL_SHARED.exists())
+
+    def test_stop_finishes_when_the_record_cant_be_removed(self) -> None:
+        record = firewall.apply(AP, NET)
+        with mock.patch.object(fsutil, "remove", side_effect=PermissionError("read-only file system")):
+            firewall.revert(AP, NET, record)  # no exception: stop must always finish
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def test_firewalld_zones_are_written_down_before_masquerade_is_added(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1")
+        sh.on("firewall-cmd", "--get-zone-of-interface=wlo1", stdout="public")
+        sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
+
+        def killed(argv: List[str]) -> shell.Result:
+            raise SystemExit(-9)  # the process dies right here
+
+        sh.on("firewall-cmd", "--zone=public", "--add-masquerade", fn=killed)
+        with self.assertRaises(SystemExit):
+            firewall.apply(AP, NET)
+        sh.on("firewall-cmd", "--zone=public", "--add-masquerade")
+        firewall.clean_up()
+        self.assertTrue(sh.called("firewall-cmd", "--zone=public", "--remove-masquerade"))
+
+    def test_firewalld_changes_the_zones_it_wrote_down(self) -> None:
+        # Asked once: what is written down and what is changed can't differ.
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1")
+        sh.on("firewall-cmd", "--get-zone-of-interface=wlo1", stdout="public")
+        sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
+        record = firewall.apply(AP, NET)
+        self.assertEqual(len(sh.matching("firewall-cmd", "--zone=public", "--query-masquerade")), 1)
+        self.assertEqual(record["data"], {"masquerade_zones": ["public"]})
 
     def test_revert_also_removes_rules_it_finds_written_down_for_another_hotspot(self) -> None:
         saved = firewall.apply(AP, NET)

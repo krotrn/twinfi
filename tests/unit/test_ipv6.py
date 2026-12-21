@@ -213,6 +213,14 @@ class ShareTests(unittest.TestCase):
         ipv6.clean_up()  # nothing left: does nothing
         self.assertEqual(len(sh.matching("ip6tables", "-w", "-t", "nat", "-D")), 1)
 
+    def test_a_running_hotspot_with_a_damaged_state_keeps_its_ipv6(self) -> None:
+        FakeShell(["iptables", "ip6tables", "ip"]).install(self)
+        ipv6.share(AP, self.NET)
+        paths.STATE_PATH.write_text("{not json")  # may be a hotspot that still runs
+        ipv6.clean_up()
+        self.assertEqual(sysctl("all", "forwarding"), "1")
+        self.assertTrue(paths.IPV6_SHARED.exists())
+
     def test_an_interface_gone_is_nothing_to_put_back(self) -> None:
         FakeShell(["iptables", "ip6tables", "ip"]).install(self)
         record = ipv6.share(AP, self.NET)

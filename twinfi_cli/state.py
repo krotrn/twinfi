@@ -141,6 +141,11 @@ def load() -> Optional[HotspotState]:
         return None
 
 
+def damaged() -> bool:
+    """A state file that exists but can't be read: it may be a hotspot that still runs."""
+    return paths.STATE_PATH.exists() and load() is None
+
+
 def save(state: HotspotState) -> None:
     paths.ensure_run_dir()
     fsutil.atomic_write(paths.STATE_PATH, json.dumps(state.to_dict(), indent=2) + "\n", mode=0o644)
