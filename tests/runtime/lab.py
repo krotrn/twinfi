@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -159,22 +160,10 @@ class Phone:
     # ── WiFi ──────────────────────────────────────────────────────────────────
 
     def start_supplicant(self, ssid: str, password: str, key_mgmt: str = "WPA-PSK") -> None:
-        """Start wpa_supplicant for one network; ``key_mgmt`` "SAE" is WPA3 only (with protected frames)."""
+        """Start wpa_supplicant and give it one network, as a phone's settings would over its control
+        interface. ``key_mgmt`` "SAE" is WPA3 only (with protected frames), "NONE" an open network."""
         self.stop_supplicant()
-        pmf = 2 if key_mgmt == "SAE" else 1
-        self.conf.write_text(
-            f"ctrl_interface=DIR={self.ctrl_dir}\n"
-            "update_config=0\n"
-            "network={\n"
-            f'    ssid="{ssid}"\n'
-            f'    psk="{password}"\n'
-            f"    key_mgmt={key_mgmt}\n"
-            f"    ieee80211w={pmf}\n"
-            "    scan_ssid=1\n"
-            "}\n",
-            encoding="utf-8",
-        )
-        self.conf.chmod(0o600)
+        self.conf.write_text(f"ctrl_interface=DIR={self.ctrl_dir}\nupdate_config=0\n", encoding="utf-8")
         self.sh(
             "wpa_supplicant",
             "-B",
@@ -192,6 +181,14 @@ class Phone:
             "-d",
         )
         wait_until(lambda: self.wpa_status() != {}, 10, f"{self.name}'s wpa_supplicant control socket")
+        network = self.wpa_cli("add_network").split()[-1]
+        settings = [("ssid", f'"{ssid}"'), ("key_mgmt", key_mgmt), ("scan_ssid", "1")]
+        if key_mgmt != "NONE":
+            settings += [("psk", f'"{password}"'), ("ieee80211w", "2" if key_mgmt == "SAE" else "1")]
+        for key, value in settings:
+            if self.wpa_cli("set_network", network, key, value).strip() != "OK":
+                raise AssertionError(f"{self.name}'s wpa_supplicant refused {key}={value if key != 'psk' else '…'}")
+        self.wpa_cli("enable_network", network)
 
     def stop_supplicant(self) -> None:
         try:
@@ -202,7 +199,7 @@ class Phone:
             os.kill(pid, signal.SIGTERM)
             wait_until(lambda: not Path(f"/proc/{pid}").exists(), 5, "wpa_supplicant to exit", poll=0.1)
         except ProcessLookupError:
-            pass
+            pass  # it had exited already
         self.pidfile.unlink(missing_ok=True)
 
     def wpa_cli(self, *args: str) -> str:
@@ -237,7 +234,7 @@ class Phone:
             try:
                 os.kill(int(pid), signal.SIGKILL)
             except (ProcessLookupError, ValueError):
-                pass
+                pass  # it exited meanwhile
         run(["ip", "-n", self.ns, "addr", "flush", "dev", self.iface], check=False)
         run(["ip", "-n", self.ns, "-6", "route", "flush", "dev", self.iface], check=False)
         run(["ip", "-n", self.ns, "link", "set", self.iface, "down"], check=False)
@@ -328,3 +325,153 @@ class Phone:
 def json_document(text: str) -> object:
     data: object = json.loads(text)
     return data
+
+
+# ── the computer twinfi runs on ───────────────────────────────────────────────
+
+RUN_DIR = Path("/run/twinfi")
+UNITS = ("twinfi-hostapd.service", "twinfi-dnsmasq.service", "twinfi-watch.service")
+# A developer's own settings and history, moved aside while the tests run.
+BACKUPS = {
+    Path("/etc/twinfi"): Path("/etc/twinfi.runtime-backup"),
+    Path("/var/lib/twinfi"): Path("/var/lib/twinfi.runtime-backup"),
+}
+IPV6_CONF = Path("/proc/sys/net/ipv6/conf")
+IP_FORWARD = Path("/proc/sys/net/ipv4/ip_forward")
+
+
+def keep_own_settings() -> None:
+    """Move this computer's own twinfi settings and history aside (:func:`restore_own_settings`)."""
+    if run([twinfi_binary(), "status", "--check"], check=False).returncode == 0:
+        raise RuntimeError("A hotspot is running: stop it before the runtime tests")
+    for path, backup in BACKUPS.items():
+        if path.exists() and not backup.exists():
+            path.rename(backup)
+
+
+def restore_own_settings() -> None:
+    for path, backup in BACKUPS.items():
+        shutil.rmtree(path, ignore_errors=True)
+        if backup.exists():
+            backup.rename(path)
+
+
+def ap_interface(lab: Lab) -> str:
+    """The virtual interface twinfi's hostapd mode creates on the lab's radio."""
+    return f"{lab.ap_if[:12]}_ap"
+
+
+def _sysctl(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _write(path: Path, value: str) -> None:
+    try:
+        path.write_text(value + "\n", encoding="utf-8")
+    except OSError:
+        pass  # the interface is gone
+
+
+def _per_interface(setting: str) -> Dict[str, str]:
+    values = {entry.name: _sysctl(entry / setting) for entry in sorted(IPV6_CONF.iterdir())}
+    return {name: value for name, value in values.items() if value is not None}
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The settings of this computer a hotspot changes, and must put back."""
+
+    ip_forward: Optional[str]
+    accept_ra: Dict[str, str]  # per interface ("all" and "default" too)
+    forwarding: Dict[str, str]
+
+    @classmethod
+    def take(cls) -> Snapshot:
+        return cls(_sysctl(IP_FORWARD), _per_interface("accept_ra"), _per_interface("forwarding"))
+
+    def differences(self, now: Snapshot) -> List[str]:
+        """What ``now`` has that differs from this snapshot, in words."""
+        found = []
+        if now.ip_forward != self.ip_forward:
+            found.append(f"net.ipv4.ip_forward is {now.ip_forward}, was {self.ip_forward}")
+        for kind, before, after in (
+            ("accept_ra", self.accept_ra, now.accept_ra),
+            ("forwarding", self.forwarding, now.forwarding),
+        ):
+            found += [
+                f"net.ipv6.conf.{name}.{kind} is {after[name]}, was {value}"
+                for name, value in before.items()
+                if name in after and after[name] != value
+            ]
+        return found
+
+    def restore(self) -> None:
+        for name, value in self.accept_ra.items():
+            _write(IPV6_CONF / name / "accept_ra", value)
+        for name, value in self.forwarding.items():
+            _write(IPV6_CONF / name / "forwarding", value)
+        if self.ip_forward is not None:
+            _write(IP_FORWARD, self.ip_forward)
+
+
+def firewall_rules() -> List[str]:
+    """twinfi's firewall rules, whichever backend added them."""
+    found = []
+    for tool in ("iptables-save", "ip6tables-save"):
+        if shutil.which(tool):
+            found += [f"{tool}: {line}" for line in run([tool]).stdout.splitlines() if "twinfi" in line]
+    if shutil.which("nft"):
+        found += [f"nft: {line}" for line in run(["nft", "list", "tables"]).stdout.splitlines() if "twinfi" in line]
+    return found
+
+
+def twinfi_processes() -> Dict[int, str]:
+    """Programs run for a hotspot (hostapd, dnsmasq), by pid: their command lines name twinfi's run directory."""
+    found = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue  # it exited meanwhile
+        if f"{RUN_DIR}/" in cmdline:
+            found[int(entry.name)] = cmdline
+    return found
+
+
+def active_units() -> List[str]:
+    return [unit for unit in UNITS if run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0]
+
+
+def _remove_iptables_rules() -> None:
+    for tool in ("iptables", "ip6tables"):
+        if not shutil.which(tool):
+            continue
+        table = ""
+        for line in run([f"{tool}-save"]).stdout.splitlines():
+            if line.startswith("*"):
+                table = line[1:]
+            elif line.startswith("-A ") and "twinfi" in line:
+                run([tool, "-w", "-t", table, "-D", *shlex.split(line)[1:]], check=False)
+
+
+def scrub(lab: Lab, snapshot: Snapshot) -> None:
+    """Remove what a failed test left, so the next one starts clean (its own checks have run)."""
+    for unit in UNITS:
+        run(["systemctl", "stop", unit], check=False)
+    for pid in twinfi_processes():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # it exited meanwhile
+    for family in ("ip", "ip6"):
+        run(["nft", "delete", "table", family, "twinfi"], check=False)
+    _remove_iptables_rules()
+    run(["iw", "dev", ap_interface(lab), "del"], check=False)
+    run(["ip", "addr", "flush", "dev", lab.ap_if], check=False)
+    shutil.rmtree(RUN_DIR, ignore_errors=True)
+    snapshot.restore()
