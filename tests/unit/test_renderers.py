@@ -297,6 +297,10 @@ class SubnetTests(unittest.TestCase):
         text = "2: wlo1    inet 192.168.1.5/24 brd 192.168.1.255\ndefault via 192.168.1.1 dev wlo1\n0.0.0.0/0 dev x\n"
         self.assertEqual([str(n) for n in subnet.parse_networks(text)], ["192.168.1.0/24"])
 
+    def test_parse_networks_skips_what_only_looks_like_a_network(self) -> None:
+        text = "inet 300.1.2.3/24 scope global\nunreachable 10.9.0.0/33\ninet 192.168.1.5/24 brd 192.168.1.255\n"
+        self.assertEqual([str(n) for n in subnet.parse_networks(text)], ["192.168.1.0/24"])
+
     def test_addresses(self) -> None:
         self.assertEqual(
             subnet.addresses(ipaddress.IPv4Network("10.42.42.0/24")), ("10.42.42.1", "10.42.42.10", "10.42.42.200")
