@@ -524,6 +524,16 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   (menu layout, start/stop, Settings, close-to-tray, Quit) (Broadway, or Xvfb where GTK lacks Broadway), with GTK
   criticals made fatal. It saves a screenshot of each view. CI runs it on
   Ubuntu 22.04, Debian 12, Ubuntu 24.04, Fedora and Arch.
+- `tests/runtime/`: the real thing, as root, on the kernel's virtual WiFi
+  radios (`mac80211_hwsim`). twinfi runs hostapd, dnsmasq and NAT on one
+  radio; "phones" on the others, each in a network namespace of its own, join
+  with wpa_supplicant and reach a fake internet behind a veth pair. They cover
+  joining (WPA2 and WPA3), DHCP, DNS and NAT with iptables and nftables,
+  blocking, isolation, IPv6 with NAT66, a start killed part-way and speed
+  limits, and check that stop leaves the computer as it was. Skipped unless
+  `TWINFI_RUNTIME=1`; the CI workflow `runtime.yml` runs them on every pull
+  request. `tests/runtime/README.md` says how to run them on your computer.
+  A bug they find gets a unit test too, so `make check` keeps it covered.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 (`make check` runs lint, type check and coverage, as CI does). CI enforces

@@ -80,7 +80,7 @@ class LabTest(unittest.TestCase):
         if pidfile.exists():
             run(["kill", pidfile.read_text(encoding="utf-8").strip()], check=False)
             wait_until(lambda: not shutil.which("pgrep") or self._hostapd_gone(), 10, "the lab's hostapd to exit")
-            pidfile.unlink()
+            pidfile.unlink(missing_ok=True)  # hostapd removes it as it exits
         run(["ip", "addr", "flush", "dev", self.lab.ap_if], check=False)
         run(["ip", "link", "set", self.lab.ap_if, "down"], check=False)
         run(["iw", "dev", self.lab.ap_if, "set", "type", "managed"], check=False)
@@ -247,8 +247,9 @@ class HotspotTest(RuntimeCase):
         for directory in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"):
             for program in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
                 hidden = program.name.startswith(("iptables", "ip6tables", "firewall-cmd"))
-                if not hidden and not (tools / program.name).exists():
-                    (tools / program.name).symlink_to(program)
+                link = tools / program.name
+                if not hidden and not link.is_symlink():  # a link may dangle: is_symlink, not exists
+                    link.symlink_to(program)
         self.twinfi_env["TWINFI_PATH"] = str(tools)
         # Docker's iptables policy drops forwarded traffic, and twinfi's nftables table
         # can't override another table's drop: twinfi says so in a note. Not under test here.
@@ -362,7 +363,7 @@ class Ipv6Test(RuntimeCase):
         self.assertIsNotNone(prefix, f"no IPv6 for devices: {hotspot['notes']}")
         assert prefix is not None
         network = ipaddress.IPv6Network(prefix)
-        self.assertIn(network, ipaddress.IPv6Network("fd00::/8"))
+        self.assertTrue(network.subnet_of(ipaddress.IPv6Network("fd00::/8")), network)
         # Forwarding is on, and the uplink keeps taking router advertisements.
         self.assertEqual(Snapshot.take().forwarding["all"], "1")
         if self.before.accept_ra.get(up) == "1":
