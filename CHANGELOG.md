@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
 ### Added
 
 - IPv6 for devices: `sudo twinfi config --set ipv6=yes` gives devices IPv6
