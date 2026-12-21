@@ -524,6 +524,20 @@ class NmStrategyTests(unittest.TestCase):
         self.assertIn("IPv6 for devices needs hostapd mode", " ".join(state.notes))
         self.assertEqual(state.ipv6, {})
 
+    def test_tries_anyway_when_networkmanager_is_slow_to_adopt_the_interface(self) -> None:
+        sh = ap_mode_shell(self)
+        with (
+            mock.patch("twinfi_cli.net.nm.wait_until_available", return_value=False),
+            self.assertLogs("twinfi_cli.net.strategies.nm_hotspot", "WARNING") as logs,
+            Transaction() as tx,
+        ):
+            state = strategies.NmVirtualStrategy().start(ctx(), tx)
+            tx.commit()
+        self.assertIn("hasn't adopted wlo1_ap yet", logs.output[0])
+        # Activation often works a moment later; failing here would give up a hotspot that would start.
+        self.assertTrue(sh.matching("nmcli", "--wait"))
+        self.assertEqual(state.ap_interface, "wlo1_ap")
+
     def test_activation_failure_rolls_back(self) -> None:
         sh = ap_mode_shell(self)
         sh.on("nmcli", "--wait", rc=4, stderr="Error: Connection activation failed")

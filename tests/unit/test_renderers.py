@@ -76,6 +76,14 @@ class HostapdTests(unittest.TestCase):
         ):
             self.assertIn(line, lines)
 
+    def test_80mhz_without_short_guard_interval_does_not_claim_it(self) -> None:
+        mode = RadioMode(width=80, secondary=1, center=155, short_gi=(20, 40))
+        lines = hostapd.render(conf(channel=Channel(149, "a"), mode=mode)).splitlines()
+        # hostapd refuses to start when asked for a VHT capability the card lacks.
+        self.assertFalse([line for line in lines if line.startswith("vht_capab")])
+        self.assertIn("vht_oper_chwidth=1", lines)
+        self.assertIn("vht_oper_centr_freq_seg0_idx=155", lines)
+
     def test_40mhz_leaves_the_80mhz_options_out(self) -> None:
         text = hostapd.render(conf(channel=Channel(149, "a"), mode=RadioMode(width=40, secondary=1)))
         self.assertIn("ht_capab=[HT40+]\n", text)

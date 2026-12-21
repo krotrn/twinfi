@@ -32,6 +32,14 @@ class ParseBandsTests(unittest.TestCase):
         )
         self.assertEqual(bands.parse(text)["a"], BandCapability(he=True))
 
+    def test_6ghz_band_is_left_out_and_lends_nothing_to_5ghz(self) -> None:
+        text = (
+            "\tBand 2:\n\t\tCapabilities: 0x1ff\n\t\t\tHT20/HT40\n"
+            "\tBand 4:\n\t\tHE Iftypes: AP\n\t\t\t\tHE40/HE80/5GHz\n\t\tVHT Capabilities (0x0):\n"
+        )
+        # No AP mode on 6 GHz under Linux; its Wi-Fi 6 must not make 5 GHz look capable.
+        self.assertEqual(bands.parse(text), {"a": BandCapability(ht40=True)})
+
     def test_no_bands(self) -> None:
         self.assertEqual(bands.parse(""), {})
 
