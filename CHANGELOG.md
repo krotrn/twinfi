@@ -189,6 +189,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A start that was killed after it added its NAT rules, but before it saved
+  the hotspot's state, left them behind: the next start added a second copy,
+  and its stop removed only one, also leaving IPv4 forwarding on. twinfi now
+  writes down what it changes before changing it, and the next start or
+  stop removes it.
 - Changing `idle_stop`, `data_cap` or `data_cap_period` while the hotspot
   runs no longer says to restart it (in the app too): the watcher follows
   them as they change, and a restart would reset every device's count.

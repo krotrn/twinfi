@@ -58,6 +58,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "CAP_DAY": run / "cap-day.json",
         "HISTORY_PENDING": run / "history-pending.json",
         "IPV6_SHARED": run / "ipv6-shared.json",
+        "FIREWALL_SHARED": run / "firewall-shared.json",
         "HISTORY_LOCK": run / "history.lock",
         "DATA_DIR": root / "lib",
         "HISTORY": root / "lib" / "history.json",

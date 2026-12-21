@@ -12,6 +12,8 @@ from tests.integration.base import PHONE, FakeWorldTestCase, alive
 from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.core import paths
+from twinfi_cli.net import dnsmasq
+from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot
 
 
@@ -493,6 +495,36 @@ class Ipv6Tests(FakeWorldTestCase):
         self.assertNotIn("enable-ra", paths.DNSMASQ_CONF.read_text())
         self.assertFalse(self.world.get("ip6tables"))
         self.twinfi("stop")
+
+
+class KilledStartTests(FakeWorldTestCase):
+    """A start killed (kill -9) with its NAT rules in place, before it saved its state."""
+
+    def killed_start(self) -> None:
+        # Nothing is undone and nothing saved, as when the process dies there.
+        with (
+            mock.patch.object(Transaction, "rollback"),
+            mock.patch.object(dnsmasq, "render", side_effect=KeyboardInterrupt),
+        ):
+            self.assertEqual(self.twinfi("start")[0], 130)
+        self.assertEqual(len(self.world["iptables"]), 6)
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
+        self.assertFalse(paths.STATE_PATH.exists())
+
+    def test_the_next_start_and_stop_leave_no_rules(self) -> None:
+        self.killed_start()
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(len(self.world["iptables"]), 6, "the start added a second copy of the rules")
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertEqual(self.world["iptables"], [])
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_stop_removes_its_rules(self) -> None:
+        self.killed_start()
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertEqual(self.world["iptables"], [])
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
 
 class IsolateOldNetworkManagerTests(FakeWorldTestCase):

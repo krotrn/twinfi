@@ -15,7 +15,7 @@ from .. import state as state_store
 from ..config import model, store
 from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, PermissionDenied, TwinfiError
-from ..net import clients, iface, ipv6, strategies
+from ..net import clients, firewall, iface, ipv6, strategies
 from ..net.strategies import Strategy
 from ..schema import Config
 from ..state import HotspotState
@@ -101,7 +101,9 @@ def reap_stale() -> None:
     if st is None:
         if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
             state_store.clear()
-            ipv6.clean_up()  # a start killed before it saved its state; any mode's start
+            # A start killed before it saved its state; any mode's start.
+            ipv6.clean_up()
+            firewall.clean_up()
         return
     if is_alive(st):
         raise AlreadyRunning(
@@ -111,6 +113,7 @@ def reap_stale() -> None:
     output.warn("Cleaning up a hotspot that stopped unexpectedly.")
     strategies.for_state(st).stop(st)
     ipv6.clean_up()  # should its state not have said it all
+    firewall.clean_up()
     state_store.clear()
 
 
@@ -123,7 +126,9 @@ def stop() -> Optional[HotspotState]:
         st = state_store.load()
         if st is None:
             if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
-                ipv6.clean_up()  # a start killed before it saved its state may have left it
+                # A start killed before it saved its state may have left them.
+                ipv6.clean_up()
+                firewall.clean_up()
             return None
         if st.client_limits and state_store.interface_exists(st.ap_interface):
             clients.clear_limits(st)

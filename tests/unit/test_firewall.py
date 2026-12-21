@@ -1,3 +1,4 @@
+import json
 import unittest
 from typing import List
 
@@ -118,6 +119,63 @@ class IptablesTests(unittest.TestCase):
             self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
             self.assertEqual(firewall.caveats(AP, record), [])
         self.assertEqual(sh.calls, [])
+
+
+class KilledStartTests(unittest.TestCase):
+    """What apply changed is known in /run until it's undone, so a killed start's rules can be removed."""
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        self.sh = FakeShell(["iptables"]).install(self)
+
+    def test_apply_writes_down_what_it_changes_and_revert_forgets_it(self) -> None:
+        record = firewall.apply(AP, NET, isolate=True)
+        self.assertEqual(paths.FIREWALL_SHARED.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(paths.FIREWALL_SHARED.read_text()), {"ap": AP, "subnet": NET, "record": record})
+        firewall.revert(AP, NET, record)
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_clean_up_removes_the_rules_of_a_start_that_never_saved_its_state(self) -> None:
+        firewall.apply(AP, NET, isolate=True)  # then the process was killed
+        firewall.clean_up()
+        deleted = self.sh.matching("iptables", "-w", "-t")[len(firewall.IptablesBackend.rules(AP, NET, True)) :]
+        self.assertEqual(len(deleted), len(firewall.IptablesBackend.rules(AP, NET, True)))
+        self.assertTrue(all(call[4] == "-D" for call in deleted))
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+        calls = len(self.sh.calls)
+        firewall.clean_up()  # nothing left: does nothing
+        self.assertEqual(len(self.sh.calls), calls)
+
+    def test_the_next_apply_removes_them_first_and_keeps_the_forwarding_from_before(self) -> None:
+        firewall.apply(AP, NET)  # killed
+        record = firewall.apply(AP, NET)
+        self.assertEqual(record["ip_forward_prev"], "0")
+        nat = [call[4] for call in self.sh.matching("iptables", "-w", "-t", "nat")]
+        self.assertEqual(nat, ["-I", "-D", "-I"])
+
+    def test_revert_also_removes_rules_it_finds_written_down_for_another_hotspot(self) -> None:
+        saved = firewall.apply(AP, NET)
+        other: FirewallRecord = {"backend": "iptables", "ip_forward_prev": "0", "data": {}}
+        paths.FIREWALL_SHARED.write_text(json.dumps({"ap": "wlan0_ap", "subnet": "192.168.43.0/24", "record": other}))
+        firewall.revert(AP, NET, saved)
+        deleted = [call[6:] for call in self.sh.matching("iptables", "-w", "-t", "nat", "-D")]
+        self.assertEqual([call[1] for call in deleted], [NET, "192.168.43.0/24"])
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_a_failed_apply_leaves_nothing_to_clean_up(self) -> None:
+        self.sh.on("iptables", "-w", "-t", "filter", "-I", "INPUT", rc=1, stderr="no xt_comment")
+        with self.assertRaises(SetupError):
+            firewall.apply(AP, NET)
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_a_damaged_record_is_ignored(self) -> None:
+        for text in ("{not json", "[]", json.dumps({"ap": AP, "subnet": NET, "record": {"backend": 1}})):
+            paths.FIREWALL_SHARED.parent.mkdir(parents=True, exist_ok=True)
+            paths.FIREWALL_SHARED.write_text(text)
+            with self.subTest(text):
+                firewall.clean_up()
+        self.assertEqual(self.sh.calls, [])
 
 
 class FirewalldTests(unittest.TestCase):

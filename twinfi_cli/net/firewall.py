@@ -9,17 +9,22 @@ nothing the user configured.
 * iptables (legacy or nft shim): rules inserted at the top of each chain,
   tagged ``twinfi``, so they come before ufw/docker policies.
 * nftables: a private ``ip twinfi`` table.
+
+What :func:`apply` changes is also written to /run before it is changed, so a
+start killed before it saved the hotspot's state is undone by the next start
+or stop (:func:`clean_up`), as IPv6 sharing does.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple, Union
 
-from ..core import paths, shell
+from ..core import fsutil, paths, shell
 from ..core.errors import SetupError
-from ..schema import FirewallRecord
+from ..schema import FirewallRecord, conforms
 
 # A backend's own record of what it changed, for its revert().
 UndoData = Dict[str, List[str]]
@@ -268,14 +273,31 @@ def by_name(name: str) -> Optional[Backend]:
 def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
     """Enable forwarding + NAT; with ``isolate``, never route between two devices on ``ap_iface``.
     Returns undo data for :func:`revert`."""
+    clean_up()  # what a start that was killed left: never a second copy of the rules
     backend = detect()
-    previous = enable_forwarding()
+    previous = _forwarding()
+    record: FirewallRecord = {
+        "backend": backend.name,
+        "ip_forward_prev": previous,
+        "data": {ISOLATED: [ap_iface]} if isolate else {},
+    }
+    _remember(ap_iface, subnet, record)  # before any change
     try:
-        data = backend.apply(ap_iface, subnet, isolate)
+        enable_forwarding()
+        record["data"] = backend.apply(ap_iface, subnet, isolate)
     except SetupError:
         restore_forwarding(previous)
+        fsutil.remove(paths.FIREWALL_SHARED)
         raise
-    return {"backend": backend.name, "ip_forward_prev": previous, "data": data}
+    _remember(ap_iface, subnet, record)  # with all the backend's undo data
+    return record
+
+
+def _forwarding() -> str:
+    try:
+        return paths.IP_FORWARD.read_text().strip()
+    except OSError as exc:
+        raise SetupError(f"Could not enable IPv4 forwarding: {exc}") from exc
 
 
 def caveats(ap_iface: str, record: FirewallRecord, ipv6: bool = False) -> List[str]:
@@ -289,6 +311,22 @@ def caveats(ap_iface: str, record: FirewallRecord, ipv6: bool = False) -> List[s
 
 def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
     """Undo :func:`apply`. Never fails on a damaged record: stop must always finish."""
+    _revert(ap_iface, subnet, record)
+    left = _remembered()
+    if left is not None and left != (ap_iface, subnet, record):
+        _revert(*left)  # a start killed after this one was saved: its rules too
+    fsutil.remove(paths.FIREWALL_SHARED)
+
+
+def clean_up() -> None:
+    """Undo what a start that was killed before it saved its state left behind; never fails."""
+    left = _remembered()
+    if left is not None:
+        logger.info("Removing the NAT rules a start that didn't finish left on %s.", left[0])
+        revert(*left)
+
+
+def _revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
     if not record:
         return
     backend = by_name(record.get("backend", ""))
@@ -300,3 +338,26 @@ def revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
     else:
         backend.revert(ap_iface, subnet, record.get("data", {}))
     restore_forwarding(record.get("ip_forward_prev", ""))
+
+
+# ── what apply changed, kept in /run until it's undone ────────────────────────
+
+
+def _remember(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
+    paths.ensure_run_dir()
+    document = {"ap": ap_iface, "subnet": subnet, "record": record}
+    fsutil.atomic_write(paths.FIREWALL_SHARED, json.dumps(document), mode=0o600)
+
+
+def _remembered() -> Optional[Tuple[str, str, FirewallRecord]]:
+    """The interface, subnet and record of the last :func:`apply` not undone yet, if any."""
+    try:
+        data: object = json.loads(paths.FIREWALL_SHARED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    ap_iface, subnet, record = data.get("ap"), data.get("subnet"), data.get("record")
+    if not (isinstance(ap_iface, str) and ap_iface and isinstance(subnet, str) and conforms(record, FirewallRecord)):
+        return None
+    return ap_iface, subnet, record
