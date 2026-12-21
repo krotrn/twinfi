@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import unittest
 import unittest.mock as mock
 from datetime import date
@@ -119,6 +120,48 @@ class UsageCommandTests(unittest.TestCase):
         self.assertEqual(state_store.load_pending_history()["days"], {"2026-01-01": {"y": 2}})
         paths.HISTORY_PENDING.write_text('{"saves": 1, "devices": [], "days": {}}')
         self.assertEqual(state_store.load_pending_history(), {"saves": 0, "hotspot": None, "devices": {}, "days": {}})
+
+    def test_no_history_yet_has_had_no_saves(self) -> None:
+        # Not one: a watcher's first pending days (saves 0) would be taken as saved already.
+        self.assertEqual(state_store.load_history(), {"saves": 0, "days": {}})
+
+    def test_true_is_no_count(self) -> None:
+        # JSON's true is a Python int: a hand-edited file mustn't count it as 1.
+        paths.HISTORY.parent.mkdir(parents=True, exist_ok=True)
+        paths.HISTORY.write_text('{"saves": true, "days": {"2026-01-01": {"y": 2}}}')
+        self.assertEqual(state_store.load_history(), {"saves": 0, "days": {}})
+        paths.HISTORY.write_text('{"saves": 1, "days": {"2026-01-01": {"x": true, "y": 2}}}')
+        self.assertEqual(state_store.load_history()["days"], {"2026-01-01": {"y": 2}})
+
+    def test_reading_a_damaged_history_leaves_it_be(self) -> None:
+        # `twinfi usage` only reads: only the watcher, saving over it, moves a damaged file aside.
+        paths.HISTORY.parent.mkdir(parents=True, exist_ok=True)
+        paths.HISTORY.write_text("{damaged")
+        self.assertEqual(state_store.load_history(), {"saves": 0, "days": {}})
+        self.assertEqual(paths.HISTORY.read_text(), "{damaged")
+        self.assertEqual(list(paths.DATA_DIR.glob("history.json.corrupt-*")), [])
+
+    def test_a_damaged_pending_record_is_nothing(self) -> None:
+        paths.HISTORY_PENDING.parent.mkdir(parents=True, exist_ok=True)
+        nothing: PendingHistory = {"saves": 0, "hotspot": None, "devices": {}, "days": {}}
+        for saves in ('"x"', "true", "null"):
+            paths.HISTORY_PENDING.write_text(f'{{"saves": {saves}, "hotspot": "A", "devices": {{}}, "days": {{}}}}')
+            self.assertEqual(state_store.load_pending_history(), nothing, saves)
+        # The parts that are wrong are left out, and the rest kept.
+        paths.HISTORY_PENDING.write_text('{"saves": 2, "hotspot": 5, "devices": {}, "days": []}')
+        self.assertEqual(state_store.load_pending_history(), {"saves": 2, "hotspot": None, "devices": {}, "days": {}})
+        paths.HISTORY_PENDING.write_text('{"saves": 2, "hotspot": "A", "devices": {}, "days": {}}')
+        self.assertEqual(state_store.load_pending_history()["hotspot"], "A")
+
+    def test_anyone_can_read_the_history_whatever_the_umask(self) -> None:
+        # `twinfi usage` reads them without root.
+        old = os.umask(0o077)
+        self.addCleanup(os.umask, old)
+        state_store.save_history({"saves": 1, "days": {}})
+        state_store.save_pending_history({"saves": 1, "hotspot": None, "devices": {}, "days": {}})
+        self.assertEqual(paths.DATA_DIR.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(paths.HISTORY.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(paths.HISTORY_PENDING.stat().st_mode & 0o777, 0o644)
 
     def test_uninstall_removes_it_unless_settings_are_kept(self) -> None:
         state_store.save_history({"saves": 1, "days": {"2026-01-20": {PHONE: 1}}})
