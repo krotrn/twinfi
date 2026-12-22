@@ -3,16 +3,18 @@
 import contextlib
 import itertools
 import json
+import os
+import signal
 import stat
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 
 from tests.integration import fakeworld
-from tests.integration.base import PHONE, FakeWorldTestCase, alive
+from tests.integration.base import PHONE, FakeWorldTestCase, alive, alive_pid
 from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.core import paths
-from twinfi_cli.net import dnsmasq
+from twinfi_cli.net import dnsmasq, hostapd, nm
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot
 
@@ -525,6 +527,66 @@ class KilledStartTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("stop")[0], 0)
         self.assertEqual(self.world["iptables"], [])
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def assert_hostapd_left_nothing(self) -> None:
+        self.assertFalse(alive(paths.HOSTAPD_PID), "hostapd still runs")
+        self.assertNotIn("wlo1_ap", self.world["ifaces"])
+        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY, nm.unmanaged_conf_path()):
+            self.assertFalse(path.exists(), path.name)
+
+    def test_stop_stops_its_hostapd(self) -> None:
+        self.killed_start()
+        pid = paths.HOSTAPD_PID.read_text()
+        self.assertTrue(alive_pid(pid))
+        self.assertIn("wlo1_ap", self.world["ifaces"])
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertFalse(alive_pid(pid), "hostapd still runs")
+        self.assert_hostapd_left_nothing()
+
+    def test_a_start_with_another_method_stops_its_hostapd(self) -> None:
+        self.killed_start()
+        pid = paths.HOSTAPD_PID.read_text()
+        self.assertEqual(self.twinfi("start", "--method", "nmcli")[0], 0)
+        self.assertFalse(alive_pid(pid), "the killed start's hostapd still runs")
+        self.assertFalse(paths.HOSTAPD_CONF.exists())
+        self.assertEqual(self.twinfi("stop")[0], 0)
+
+    def test_stop_deletes_the_interface_of_a_start_killed_before_hostapd_conf(self) -> None:
+        with (
+            mock.patch.object(Transaction, "rollback"),
+            mock.patch.object(hostapd, "render", side_effect=KeyboardInterrupt),
+        ):
+            self.assertEqual(self.twinfi("start")[0], 130)
+        self.assertIn("wlo1_ap", self.world["ifaces"])
+        self.assertFalse(paths.HOSTAPD_CONF.exists())
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assert_hostapd_left_nothing()
+
+    def test_stop_stops_its_dnsmasq(self) -> None:
+        # Killed at the last moment: everything runs, nothing is saved.
+        with (
+            mock.patch.object(Transaction, "rollback"),
+            mock.patch.object(state_store, "save", side_effect=KeyboardInterrupt),
+        ):
+            self.assertEqual(self.twinfi("start")[0], 130)
+        pid = paths.DNSMASQ_PID.read_text()
+        self.assertTrue(alive_pid(pid))
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertFalse(alive_pid(pid), "dnsmasq still runs")
+        self.assertFalse(paths.DNSMASQ_CONF.exists())
+        self.assert_hostapd_left_nothing()
+
+    def test_stop_leaves_a_hostapd_it_did_not_start_alone(self) -> None:
+        # Only the pidfile twinfi wrote names its hostapd: nothing found, nothing stopped.
+        self.killed_start()
+        pid = paths.HOSTAPD_PID.read_text()
+        self.addCleanup(os.kill, int(pid), signal.SIGKILL)  # no pidfile left for _kill_daemons
+        paths.HOSTAPD_PID.unlink()
+        paths.HOSTAPD_CONF.unlink()
+        nm.unmanaged_conf_path().unlink()
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertTrue(alive_pid(pid))
+        self.assertIn("wlo1_ap", self.world["ifaces"])
 
 
 class IsolateOldNetworkManagerTests(FakeWorldTestCase):

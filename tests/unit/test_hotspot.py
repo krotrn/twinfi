@@ -15,7 +15,7 @@ from twinfi_cli.core.errors import AlreadyRunning, HardwareError, PermissionDeni
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import clients, ipv6
-from twinfi_cli.net.strategies import StartContext
+from twinfi_cli.net.strategies import StartContext, hostapd_ap, sharing
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot, lifecycle, overview
 from twinfi_cli.state import HotspotState
@@ -51,6 +51,29 @@ class StartTests(ServiceTestCase):
             ):
                 lifecycle.reap_stale()
             self.assertEqual(clean_up.call_count, 2)
+
+    def test_stops_the_daemons_a_killed_start_left(self) -> None:
+        # No state, so no method to ask: every method's leftovers, at start and at stop.
+        with (
+            mock.patch.object(sharing, "clean_up") as dnsmasq_left,
+            mock.patch.object(hostapd_ap, "clean_up") as hostapd_left,
+        ):
+            lifecycle.reap_stale()
+            self.assertIsNone(lifecycle.stop())
+        self.assertEqual(dnsmasq_left.call_count, 2)
+        self.assertEqual(hostapd_left.call_count, 2)
+
+    def test_a_damaged_state_file_keeps_its_daemons(self) -> None:
+        paths.ensure_run_dir()
+        paths.STATE_PATH.write_text("{not json")
+        with (
+            mock.patch.object(sharing, "clean_up") as dnsmasq_left,
+            mock.patch.object(hostapd_ap, "clean_up") as hostapd_left,
+        ):
+            lifecycle.reap_stale()
+            self.assertIsNone(lifecycle.stop())
+        dnsmasq_left.assert_not_called()
+        hostapd_left.assert_not_called()
 
     def test_first_available_strategy_wins(self) -> None:
         a, b = FakeStrategy("a", reason="missing"), FakeStrategy("b")

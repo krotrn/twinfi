@@ -114,6 +114,9 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
     start_patch(testcase, mock.patch.object(paths, "PACMAN_CONF", old / "pacman.conf"))
     # Never reach the real system bus (a developer's wpa_supplicant) from tests.
     start_patch(testcase, mock.patch("twinfi_cli.net.wpa.dbus_available", return_value=False))
+    # Nor the host's systemd: a stop or start with no hotspot stops what a killed start
+    # left, and the transient units it would stop are the developer's own hotspot's.
+    start_patch(testcase, mock.patch.dict("os.environ", {"TWINFI_SUPERVISOR": "pidfile"}))
     return root
 
 

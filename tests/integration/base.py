@@ -21,12 +21,24 @@ HOME_24GHZ: fakeworld.Link = {"ssid": "Home", "freq": 2437}
 PHONE = "aa:bb:cc:dd:ee:ff"  # a client of the fake hotspot
 
 
+def alive_pid(pid: str) -> bool:
+    """Is the process with this pid (as a pidfile holds it) running?
+
+    A zombie isn't: a daemon is reparented to PID 1, which in a container may
+    never reap it after it is killed.
+    """
+    try:
+        status = Path(f"/proc/{int(pid)}/status").read_text()
+    except (OSError, ValueError):
+        return False
+    return "\nState:\tZ" not in status
+
+
 def alive(pidfile: Path) -> bool:
     """Is the process a pidfile names running?"""
     try:
-        os.kill(int(pidfile.read_text()), 0)
-        return True
-    except (OSError, ValueError):
+        return alive_pid(pidfile.read_text())
+    except OSError:
         return False
 
 

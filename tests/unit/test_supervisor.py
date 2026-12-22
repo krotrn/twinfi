@@ -5,7 +5,7 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-from tests.support import FakeShell
+from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import supervisor
 
@@ -72,6 +72,12 @@ class SystemdSupervisorTests(unittest.TestCase):
         self.assertEqual(sup.logs(d), "line1\nline2")
         sup.stop(d)
         self.assertTrue(sh.called("systemctl", "stop", "twinfi-hostapd.service"))
+
+    def test_isolated_tests_never_reach_the_hosts_systemd(self) -> None:
+        isolate_paths(self)
+        FakeShell(["systemd-run"]).install(self)  # as on a systemd host
+        with mock.patch.object(Path, "is_dir", return_value=True):
+            self.assertIsInstance(supervisor.get(), supervisor.PidfileSupervisor)
 
     def test_get(self) -> None:
         self.assertIsInstance(supervisor.get("systemd"), supervisor.SystemdSupervisor)

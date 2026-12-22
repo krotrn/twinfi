@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `twinfi stop` after a start that was killed before it saved its state now
+  stops the hostapd and dnsmasq that start left running, deletes its virtual
+  interface and gives it back to NetworkManager. The next start, in any mode,
+  does the same first. Before, only the NAT and IPv6 rules were removed.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added

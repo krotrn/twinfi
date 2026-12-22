@@ -9,9 +9,9 @@ from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import hostapd, ipv6, strategies, wpa
+from twinfi_cli.net import hostapd, ipv6, nm, strategies, wpa
 from twinfi_cli.net.channels import Channel
-from twinfi_cli.net.strategies import p2p_group
+from twinfi_cli.net.strategies import hostapd_ap, p2p_group, sharing
 from twinfi_cli.net.supervisor import Daemon
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.state import HotspotState
@@ -490,6 +490,66 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse(strategies.P2pStrategy().daemons_running(st))
         self.assertTrue(strategies.NmVirtualStrategy().daemons_running(st))  # NetworkManager's own
         self.assertTrue(strategies.NmSingleStrategy().daemons_running(st))
+
+
+class KilledStartCleanUpTests(unittest.TestCase):
+    """hostapd_ap.clean_up: what a hostapd start killed before it saved its state left."""
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        self.sup = FakeSup()
+        mock.patch("twinfi_cli.net.supervisor.get", return_value=self.sup).start()
+        self.pidfile_stops: List[str] = []
+        mock.patch(
+            "twinfi_cli.net.supervisor.PidfileSupervisor.stop",
+            lambda _self, d: self.pidfile_stops.append(d.name),
+        ).start()
+        self.addCleanup(mock.patch.stopall)
+        self.sh = ap_mode_shell(self)
+        paths.ensure_run_dir()
+        (paths.SYSFS_NET / "wlo1_ap").mkdir(parents=True)
+
+    def deleted(self) -> bool:
+        return ["iw", "dev", "wlo1_ap", "del"] in self.sh.calls
+
+    def test_the_interface_hostapd_conf_names(self) -> None:
+        paths.HOSTAPD_CONF.write_text("interface=wlo1_ap\nssid=Cafe\n")
+        hostapd_ap.clean_up()
+        self.assertTrue(self.deleted())
+        self.assertFalse(paths.HOSTAPD_CONF.exists())
+
+    def test_killed_before_hostapd_conf_the_one_kept_from_networkmanager(self) -> None:
+        # keep_away writes NetworkManager's conf before the interface is created.
+        nm.unmanaged_conf_path().parent.mkdir(parents=True, exist_ok=True)
+        nm.unmanaged_conf_path().write_text(nm.render_unmanaged_conf("wlo1_ap"))
+        hostapd_ap.clean_up()
+        self.assertTrue(self.deleted())
+        self.assertFalse(nm.unmanaged_conf_path().exists())
+        reload = self.sh.calls.index(["nmcli", "general", "reload", "conf"])
+        self.assertLess(self.sh.calls.index(["iw", "dev", "wlo1_ap", "del"]), reload, "NM adopts it first")
+
+    def test_nothing_named_nothing_deleted(self) -> None:
+        hostapd_ap.clean_up()
+        self.assertFalse(self.deleted())
+
+    def test_a_damaged_hostapd_conf_does_not_stop_it(self) -> None:
+        paths.HOSTAPD_CONF.write_bytes(b"interface=wlo1_ap\n\xff\xfe")
+        hostapd_ap.clean_up()  # no UnicodeDecodeError
+        self.assertTrue(self.deleted())
+        self.assertFalse(paths.HOSTAPD_CONF.exists())
+
+    def test_stops_hostapd_by_its_pidfile_too(self) -> None:
+        # The killed start may have used pidfiles where this one finds systemd.
+        hostapd_ap.clean_up()
+        self.assertEqual(self.sup.stopped, ["hostapd"])
+        self.assertEqual(self.pidfile_stops, ["hostapd"])
+
+    def test_dnsmasq_by_both_too(self) -> None:
+        paths.DNSMASQ_CONF.write_text("interface=wlo1_ap\n")
+        sharing.clean_up()
+        self.assertEqual(self.sup.stopped, ["dnsmasq"])
+        self.assertEqual(self.pidfile_stops, ["dnsmasq"])
+        self.assertFalse(paths.DNSMASQ_CONF.exists())
 
 
 class NmStrategyTests(unittest.TestCase):
