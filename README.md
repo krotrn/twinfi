@@ -6,6 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/twinfi)](https://pypi.org/project/twinfi/)
 [![Python](https://img.shields.io/pypi/pyversions/twinfi)](https://pypi.org/project/twinfi/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/krotrn/twinfi/blob/main/LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/krotrn)
 
 twinfi is a command-line tool and GTK 4 desktop app for Linux that shares your
 internet over a Wi-Fi hotspot while the same Wi-Fi card stays connected to

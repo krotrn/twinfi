@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - The app's Settings show the schedule and set or remove it (times and days),
   as `twinfi schedule` does. `status --json` reports it as `schedule`.
+- A *Support twinfi* link in the app's About window.
 
 ### Fixed
 
