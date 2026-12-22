@@ -222,9 +222,10 @@ def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:
 def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
     name, comments = "twinfi", "Run a Wi-Fi hotspot while staying connected to Wi-Fi."
     website, issues = "https://github.com/krotrn/twinfi", "https://github.com/krotrn/twinfi/issues"
+    support = "https://www.buymeacoffee.com/krotrn"
     developers, license_type = ["krotrn and contributors"], Gtk.License.MIT_X11
     if HAS_ABOUT_DIALOG:
-        Adw.AboutDialog(
+        dialog = Adw.AboutDialog(
             application_name=name,
             application_icon=app_id,
             version=version,
@@ -233,9 +234,11 @@ def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
             issue_url=issues,
             developers=developers,
             license_type=license_type,
-        ).present(parent)
+        )
+        dialog.add_link("Support twinfi", support)
+        dialog.present(parent)
     elif HAS_ABOUT_WINDOW:
-        Adw.AboutWindow(
+        window = Adw.AboutWindow(
             transient_for=parent,
             application_name=name,
             application_icon=app_id,
@@ -245,9 +248,11 @@ def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
             issue_url=issues,
             developers=developers,
             license_type=license_type,
-        ).present()
+        )
+        window.add_link("Support twinfi", support)
+        window.present()
     else:
-        Gtk.AboutDialog(
+        about = Gtk.AboutDialog(
             transient_for=parent,
             modal=True,
             program_name=name,
@@ -257,4 +262,6 @@ def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
             website=website,
             authors=developers,
             license_type=license_type,
-        ).present()
+        )
+        about.add_credit_section("Support twinfi", [f"Buy Me a Coffee {support}"])
+        about.present()
