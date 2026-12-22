@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import Optional
 
@@ -31,6 +32,42 @@ def _security_note(ctx: StartContext, offered_wpa3: bool, wpa3: bool) -> Optiona
     if ctx.security == "auto":
         return "Security: WPA2 only. WPA3 needs a password; a 64-digit hex key works with WPA2 only."
     return None
+
+
+def _left_interface() -> Optional[str]:
+    """The interface a killed hostapd start created, if twinfi's own files name it.
+
+    hostapd.conf names it; a start killed before writing that has already kept
+    it from NetworkManager (``nm.keep_away`` runs before the interface exists).
+    """
+    for path, pattern in (
+        (paths.HOSTAPD_CONF, r"^interface=(\S+)$"),
+        (nm.unmanaged_conf_path(), r"interface-name:(\S+)$"),
+    ):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")  # a damaged file mustn't stop a stop
+        except OSError:
+            continue
+        match = re.search(pattern, text, re.MULTILINE)
+        if match:
+            return match.group(1)
+    return None
+
+
+def clean_up() -> None:
+    """Undo what a hostapd start that was killed before it saved its state left behind.
+
+    Only what twinfi's own files name: the hostapd its unit or pidfile runs and
+    the interface it created. The interface goes before NetworkManager is let
+    back, or NetworkManager would adopt it. Never fails.
+    """
+    ap = _left_interface()
+    supervisor.stop_left_behind(hostapd_daemon())
+    if ap and iface.exists(ap):
+        iface.delete(ap)
+    _remove_acl_files()
+    fsutil.remove(paths.HOSTAPD_CONF)
+    nm.release()
 
 
 class HostapdStrategy(Strategy):

@@ -127,3 +127,15 @@ def get(kind: Optional[str] = None) -> Supervisor:
     if Path("/run/systemd/system").is_dir() and shell.have("systemd-run"):
         return SystemdSupervisor()
     return PidfileSupervisor()
+
+
+def stop_left_behind(d: Daemon) -> None:
+    """Stop ``d`` however a start that died may have run it.
+
+    With no state there's no record of which supervisor ran it: the one found
+    now, and its pidfile (which names it only if it is still that program).
+    """
+    sup = get()
+    sup.stop(d)
+    if sup.kind != PidfileSupervisor.kind:
+        PidfileSupervisor().stop(d)

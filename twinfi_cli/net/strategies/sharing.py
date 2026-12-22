@@ -110,6 +110,12 @@ def _remove_dnsmasq_files() -> None:
         fsutil.remove(path)
 
 
+def clean_up() -> None:
+    """Stop the dnsmasq a start that was killed before it saved its state left running; never fails."""
+    supervisor.stop_left_behind(dnsmasq_daemon())
+    _remove_dnsmasq_files()
+
+
 def unshare_connection(state: HotspotState) -> None:
     ipv6.unshare(state.ap_interface, state.ipv6)
     if state.subnet:

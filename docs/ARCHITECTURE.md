@@ -160,7 +160,12 @@ Configuration (`/etc/twinfi/config.json`, world-readable) and secrets
 `net/supervisor.py` runs hostapd and dnsmasq as transient systemd units
 (`twinfi-hostapd.service`, `twinfi-dnsmasq.service`, `Restart=on-failure`,
 logs in the journal). On non-systemd systems it falls back to pidfiles, and
-checks a pid against `/proc/<pid>/cmdline` before signalling it.
+checks a pid against `/proc/<pid>/cmdline` before signalling it. If twinfi
+is killed after starting them but before the state is saved, the next start
+or stop stops them through their unit and their pidfile (it can't know which
+ran them), and deletes the interface `hostapd.conf` names, or the one kept from
+NetworkManager if it was killed before writing that (`_clean_up_killed_start`
+in `services/lifecycle.py`).
 
 ### The service watches, not just starts
 

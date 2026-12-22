@@ -16,7 +16,7 @@ from ..config import model, store
 from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, PermissionDenied, TwinfiError
 from ..net import clients, firewall, iface, ipv6, strategies
-from ..net.strategies import Strategy
+from ..net.strategies import Strategy, hostapd_ap, sharing
 from ..schema import Config
 from ..state import HotspotState
 
@@ -101,9 +101,7 @@ def reap_stale() -> None:
     if st is None:
         if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
             state_store.clear()
-            # A start killed before it saved its state; any mode's start.
-            ipv6.clean_up()
-            firewall.clean_up()
+            _clean_up_killed_start()
         return
     if is_alive(st):
         raise AlreadyRunning(
@@ -117,6 +115,18 @@ def reap_stale() -> None:
     state_store.clear()
 
 
+def _clean_up_killed_start() -> None:
+    """Undo what a start that was killed before it saved its state left behind, whatever its method.
+
+    Without a state there is no record of what ran: each part removes only what
+    twinfi's own files (pidfiles, journals, configs) say it started.
+    """
+    ipv6.clean_up()
+    firewall.clean_up()
+    sharing.clean_up()
+    hostapd_ap.clean_up()
+
+
 # ── stop ──────────────────────────────────────────────────────────────────────
 
 
@@ -126,9 +136,7 @@ def stop() -> Optional[HotspotState]:
         st = state_store.load()
         if st is None:
             if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
-                # A start killed before it saved its state may have left them.
-                ipv6.clean_up()
-                firewall.clean_up()
+                _clean_up_killed_start()
             return None
         if st.client_limits and state_store.interface_exists(st.ap_interface):
             clients.clear_limits(st)
