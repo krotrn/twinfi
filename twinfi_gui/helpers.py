@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 
@@ -205,10 +206,6 @@ def device_cap_options(own: Optional[int], profile: Optional[int]) -> Choices:
     return Choices([Choice("", f"As the profile ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
 
 
-def device_cap_text(mb: int) -> str:
-    return f"own data cap {units.megabytes(mb)}" if mb else "no data cap"
-
-
 def device_caps(data: Status) -> Optional[Dict[str, int]]:
     """MAC -> own cap in MB (0: none) in the profile the CLI saves them in: the running hotspot's.
     None if that isn't the active profile, whose settings are all the status has."""
@@ -363,13 +360,6 @@ def format_rate(kbps: Optional[int]) -> str:
     return f"{kbps / 1000:g} Mbit/s" if kbps >= 1000 else f"{kbps} kbit/s"
 
 
-def devices_summary(clients: Sequence[ClientJson], idle_stop_at: Optional[str]) -> str:
-    """The Hotspot tab's "Connected devices": how many, and when idle_stop ends a hotspot with none."""
-    count = len(clients)
-    stops = units.clock(idle_stop_at)
-    return f"{count} · stops at {stops} unless a device connects" if stops else str(count)
-
-
 def client_title(client: ClientJson) -> str:
     """The name you gave the device, else the one it gives itself."""
     return client.get("name") or client.get("hostname") or "Unknown device"
@@ -453,19 +443,57 @@ def joined_message(clients: Sequence[ClientJson]) -> str:
     return f"{len(names)} devices joined the hotspot: {', '.join(names)}"
 
 
-def client_subtitle(client: ClientJson, own_cap: Optional[int] = None) -> str:
-    """Where the device is and its limits (``own_cap``: its own data cap in MB, 0: none), then
-    (on a second line) what it uses: the radio's numbers."""
-    parts = [client.get("ip") or "no address yet", client.get("mac", "")]
-    limit = client.get("limit_kbps")
-    if client.get("capped"):
-        parts.append(f"used its data cap, slowed to {format_rate(limit or 0)}")
+class Badge(NamedTuple):
+    """A short state on a tint; ``style``: "success", "warning" or "" for neutral."""
+
+    text: str
+    style: str = ""
+
+
+def client_badges(client: ClientJson, own_cap: Optional[int] = None) -> List[Badge]:
+    """The device's limits (``own_cap``: its own data cap in MB; 0: none; None: the profile's)."""
+    limit, badges = client["limit_kbps"], []
+    if client["capped"]:
+        badges.append(Badge(f"Data cap used, slowed to {format_rate(limit)}", "warning"))
     elif limit:
-        parts.append(f"limited to {format_rate(limit)}")
+        badges.append(Badge(f"{format_rate(limit)} limit"))
     if own_cap is not None:
-        parts.append(device_cap_text(own_cap))
-    usage = client_usage(client)
-    return " · ".join(p for p in parts if p) + (f"\n{usage}" if usage else "")
+        badges.append(Badge(f"{units.megabytes(own_cap)} cap" if own_cap else "No data cap"))
+    return badges
+
+
+def client_address(client: ClientJson) -> str:
+    return f"{client['ip'] or 'no address yet'} · {client['mac']}"
+
+
+# What a device's name gives away, first match first: "iPad" before "computer", say. The names
+# are whole words (digits and punctuation end one), or start one where marked with "*".
+_DEVICE_ICONS = (
+    ("video-display-symbolic", "tv webos* chromecast* roku* firetv* bravia* television*"),
+    ("tablet-symbolic", "ipad* tablet* tab kindle*"),
+    ("phone-symbolic", "phone* iphone* android* pixel* galaxy* oneplus* redmi* xiaomi* poco* moto* nokia* huawei*"),
+    ("input-gaming-symbolic", "ps playstation* xbox* nintendo* switch steamdeck*"),
+    ("printer-symbolic", "printer* epson* brother* canon* laserjet* officejet*"),
+    ("computer-symbolic", "desktop* laptop* pc macbook* mac imac* thinkpad* notebook* windows* ubuntu* fedora*"),
+)
+UNKNOWN_DEVICE_ICON = "network-wireless-symbolic"
+
+
+def device_icon(client: ClientJson) -> str:
+    """An icon for the kind of device, if its names say: the one you gave it, then its own."""
+    for name in (client["name"], client["hostname"]):
+        words = re.findall(r"[a-z]+", name.lower())
+        for icon, kinds in _DEVICE_ICONS:
+            for kind in kinds.split():
+                if any(word.startswith(kind[:-1]) if kind.endswith("*") else word == kind for word in words):
+                    return icon
+    return UNKNOWN_DEVICE_ICON
+
+
+def signal_icon(dbm: Optional[int]) -> str:
+    """The icon for :func:`units.signal_quality`; "" if the signal isn't known."""
+    bars = {"good": "excellent", "fair": "ok", "weak": "weak"}.get(units.signal_quality(dbm))
+    return f"network-wireless-signal-{bars}-symbolic" if bars else ""
 
 
 def client_usage(client: ClientJson) -> str:
@@ -500,6 +528,48 @@ def hero_text(data: Optional[Status]) -> Tuple[str, str, str]:
         subtitle = f"{hotspot['ssid']} · {devices} connected" + (f" · {used} used" if used else "")
         return "Hotspot is on", subtitle, "network-wireless-hotspot-symbolic"
     return "Hotspot is off", "Share this computer's internet over Wi-Fi.", "network-wireless-offline-symbolic"
+
+
+class StatusCard(NamedTuple):
+    """The top of the Hotspot tab."""
+
+    title: str
+    subtitle: str  # "": none
+    icon: str
+    badge: Badge
+
+
+def status_card(data: Optional[Status], busy: bool = False) -> StatusCard:
+    """The running network's name, or that there is none; ``data`` None: twinfi couldn't be run."""
+    title, subtitle, icon = hero_text(data)
+    hotspot = data["hotspot"] if data else None
+    badge = Badge("On", "success") if hotspot else Badge("Off") if data else Badge("Unavailable", "warning")
+    if data and hotspot:
+        stops = units.clock(data["idle_stop_at"])
+        title, subtitle = hotspot["ssid"], f"Stops at {stops} unless a device connects" if stops else ""
+    return StatusCard(title, subtitle, icon, Badge("Working…") if busy else badge)
+
+
+class StatTile(NamedTuple):
+    label: str
+    value: str
+
+
+def stat_tiles(data: Optional[Status], now: datetime) -> List[StatTile]:
+    """The running hotspot in numbers; none while it's off."""
+    hotspot = data["hotspot"] if data else None
+    if not data or not hotspot:
+        return []
+    try:
+        seconds: Optional[int] = max(int((now - datetime.fromisoformat(hotspot["started_at"])).total_seconds()), 0)
+    except (TypeError, ValueError):  # not a time, or one without a zone
+        seconds = None
+    return [
+        StatTile("Devices", str(len(data["clients"]))),
+        StatTile("Data used", units.data_size(data["data_used_bytes"]) or "–"),
+        StatTile("Running for", units.duration(seconds) or "–"),
+        StatTile("Band", band_label(hotspot["band"])),
+    ]
 
 
 def uplink(data: Status) -> Optional[str]:

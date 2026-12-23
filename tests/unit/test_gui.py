@@ -15,12 +15,12 @@ import tempfile
 import types
 import unittest
 import unittest.mock as mock
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tuple
 
 from tests import documents
-from twinfi_cli import units
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import validate
 from twinfi_cli.core import shell
@@ -50,13 +50,12 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(helpers.format_rate(8000), "8 Mbit/s")
         self.assertEqual(helpers.format_rate(500), "500 kbit/s")
         self.assertEqual(helpers.format_rate(None), "")
-        client = documents.client("aa", limit_kbps=1500)
+        client = documents.client("aa")
         self.assertEqual(helpers.client_title(client), "Unknown device")
         self.assertEqual(helpers.client_title(documents.client("aa", hostname="android-3f2a")), "android-3f2a")
         self.assertEqual(helpers.client_title(documents.client("aa", hostname="x", name="Mom's phone")), "Mom's phone")
         self.assertEqual(helpers.saved_device("aa", {"aa": "Tablet"}), ("Tablet", "aa"))
         self.assertEqual(helpers.saved_device("bb", {"aa": "Tablet"}), ("bb", ""))
-        self.assertEqual(helpers.client_subtitle(client), "no address yet · aa · limited to 1.5 Mbit/s")
         used = documents.client(
             "aa",
             ip="10.0.0.2",
@@ -65,17 +64,13 @@ class HelperTests(unittest.TestCase):
             signal_dbm=-52,
             connected_seconds=1502,
         )
-        self.assertEqual(helpers.client_subtitle(used), "10.0.0.2 · aa\n↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min")
+        self.assertEqual(helpers.client_usage(used), "↓ 1.2 GB ↑ 84.2 MB · good signal · 25 min")
         self.assertEqual(helpers.client_usage(documents.client("aa", signal_dbm=-80)), "weak signal")
         # More than this connection: it reconnected, so the total since the start is worth saying.
         back = documents.client("aa", download_bytes=300_000_000, upload_bytes=0, used_bytes=1_800_000_000)
         self.assertEqual(helpers.client_usage(back), "↓ 300 MB ↑ 0 B · 1.8 GB since start")
         same = documents.client("aa", download_bytes=300_000_000, upload_bytes=0, used_bytes=300_000_000)
         self.assertEqual(helpers.client_usage(same), "↓ 300 MB ↑ 0 B")
-        capped = documents.client("aa", limit_kbps=256, capped=True)
-        self.assertEqual(
-            helpers.client_subtitle(capped), "no address yet · aa · used its data cap, slowed to 256 kbit/s"
-        )
 
     def test_hero_text(self) -> None:
         self.assertEqual(helpers.hero_text(None)[0], "Status unavailable")
@@ -282,14 +277,6 @@ class HelperTests(unittest.TestCase):
             helpers.capped_message(["aa:00:00:00:00:03"], nameless),
             "aa:00:00:00:00:03 used its data cap and was slowed",
         )
-
-    def test_devices_summary(self) -> None:
-        phone = documents.client("aa:00:00:00:00:01")
-        self.assertEqual(helpers.devices_summary([phone], None), "1")
-        stops = "2026-01-02T10:30:00+00:00"
-        summary = helpers.devices_summary([], stops)
-        self.assertTrue(summary.startswith("0 · stops at "), summary)
-        self.assertIn(units.clock(stops), summary)
 
     def test_joined_message(self) -> None:
         phone, other = documents.client("aa:00:00:00:00:01", hostname="Pixel"), documents.client("aa:00:00:00:00:02")
@@ -630,17 +617,74 @@ class BackendTests(unittest.TestCase):
                 hotspot["profile"] = profile
                 self.assertEqual(helpers.device_caps(documents.status(hotspot=hotspot, config=config)), expected)
 
-    def test_a_devices_own_cap_in_its_row(self) -> None:
-        client = documents.client("aa", limit_kbps=1500)
+    def test_device_badges(self) -> None:
+        badge, badges = helpers.Badge, helpers.client_badges
+        plain, limited = documents.client("aa"), documents.client("aa", limit_kbps=1500)
+        self.assertEqual(badges(plain), [])
+        self.assertEqual(badges(limited), [badge("1.5 Mbit/s limit")])
+        self.assertEqual(badges(limited, 500), [badge("1.5 Mbit/s limit"), badge("500 MB cap")])
+        self.assertEqual(badges(plain, 0), [badge("No data cap")])
+        # Slowed by its cap: that speed isn't a limit you set.
+        slowed = documents.client("aa", limit_kbps=256, capped=True)
+        self.assertEqual(badges(slowed), [badge("Data cap used, slowed to 256 kbit/s", "warning")])
+
+    def test_client_address(self) -> None:
+        self.assertEqual(helpers.client_address(documents.client("aa", ip="10.0.0.2")), "10.0.0.2 · aa")
+        self.assertEqual(helpers.client_address(documents.client("aa")), "no address yet · aa")
+
+    def test_device_icon_from_its_name(self) -> None:
+        for name, icon in (
+            ("pixel-8", "phone-symbolic"),
+            ("Mias-iPhone", "phone-symbolic"),
+            ("Galaxy-Tab-S9", "tablet-symbolic"),
+            ("iPad", "tablet-symbolic"),
+            ("DESKTOP-4F2K", "computer-symbolic"),
+            ("Karans-MacBook-Pro", "computer-symbolic"),
+            ("LG-webOS-TV", "video-display-symbolic"),
+            ("PS5-123", "input-gaming-symbolic"),
+            ("EPSON-printer", "printer-symbolic"),
+            ("stvincent", "network-wireless-symbolic"),  # "tv" inside a word says nothing
+            ("", "network-wireless-symbolic"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(helpers.device_icon(documents.client("aa", hostname=name)), icon)
+        named = documents.client("aa", hostname="android-3f2a", name="Living room TV")
+        self.assertEqual(helpers.device_icon(named), "video-display-symbolic")  # your name for it says more
+
+    def test_signal_icon(self) -> None:
+        self.assertEqual(helpers.signal_icon(-52), "network-wireless-signal-excellent-symbolic")
+        self.assertEqual(helpers.signal_icon(-65), "network-wireless-signal-ok-symbolic")
+        self.assertEqual(helpers.signal_icon(-80), "network-wireless-signal-weak-symbolic")
+        self.assertEqual(helpers.signal_icon(None), "")
+
+    def test_status_card(self) -> None:
+        self.assertEqual(helpers.status_card(None).badge.text, "Unavailable")
+        off = helpers.status_card(documents.status())
+        self.assertEqual((off.title, off.badge), ("Hotspot is off", helpers.Badge("Off")))
+        hotspot = documents.hotspot(ssid="Home")
+        on = helpers.status_card(documents.status(hotspot=hotspot))
+        self.assertEqual((on.title, on.badge), ("Home", helpers.Badge("On", "success")))
+        self.assertEqual(on.subtitle, "")
+        stops = helpers.status_card(documents.status(hotspot=hotspot, idle_stop_at="2026-01-02T10:30:00+00:00"))
+        self.assertRegex(stops.subtitle, r"^Stops at \d\d:\d\d unless a device connects$")
+        self.assertEqual(helpers.status_card(documents.status(), busy=True).badge.text, "Working…")
+
+    def test_stat_tiles(self) -> None:
+        self.assertEqual(helpers.stat_tiles(documents.status(), datetime.now(timezone.utc)), [])
+        hotspot = documents.hotspot()
+        hotspot["started_at"] = "2026-01-02T10:00:00+00:00"
+        status = documents.status(hotspot=hotspot, clients=[documents.client("aa")], data_used_bytes=1_200_000_000)
+        now = datetime(2026, 1, 2, 13, 5, tzinfo=timezone.utc)
         self.assertEqual(
-            helpers.client_subtitle(client, 500), "no address yet · aa · limited to 1.5 Mbit/s · own data cap 500 MB"
+            [tuple(tile) for tile in helpers.stat_tiles(status, now)],
+            [("Devices", "1"), ("Data used", "1.2 GB"), ("Running for", "3 h 5 min"), ("Band", "2.4 GHz")],
         )
-        self.assertEqual(helpers.client_subtitle(documents.client("aa"), 0), "no address yet · aa · no data cap")
-        capped = documents.client("aa", limit_kbps=256, capped=True)
-        self.assertEqual(
-            helpers.client_subtitle(capped, 500),
-            "no address yet · aa · used its data cap, slowed to 256 kbit/s · own data cap 500 MB",
-        )
+        hotspot["started_at"] = "nonsense"
+        status["data_used_bytes"] = None
+        values = {tile.label: tile.value for tile in helpers.stat_tiles(status, now)}
+        self.assertEqual((values["Running for"], values["Data used"]), ("–", "–"))
+        hotspot["started_at"] = "2026-01-02T14:00:00+00:00"  # the clock was put back
+        self.assertEqual(helpers.stat_tiles(status, now)[2].value, "0 s")
 
     def test_a_cap_nothing_follows_says_so(self) -> None:
         """From the CLI's own warnings, which know whether this hotspot is watched."""
@@ -772,6 +816,7 @@ BASELINE_ADW = {
     "HeaderBar",
     "PreferencesGroup",
     "PreferencesPage",
+    "PreferencesRow",
     "StatusPage",
     "Toast",
     "ToastOverlay",

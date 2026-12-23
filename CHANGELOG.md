@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
 - The app's Settings show the schedule and set or remove it (times and days),
   as `twinfi schedule` does. `status --json` reports it as `schedule`.
 - A *Support twinfi* link in the app's About window.
+- A new look for the app: a sidebar (a bottom bar in a narrow window), a status
+  card and the hotspot's numbers at a glance, and clearer device rows with an
+  icon, signal and badges for limits and caps. Save in Settings is offered only
+  once something changed.
 - The app's Devices tab shows a device's own data cap and sets or removes it,
   as `twinfi clients cap` and `uncap` do.
 

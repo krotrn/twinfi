@@ -8,7 +8,7 @@ behaviour while older ones still work:
 | Helper              | Modern widget (libadwaita)           | Fallback                          |
 | ------------------- | ------------------------------------ | --------------------------------- |
 | ``toolbar``         | ToolbarView (1.4)                    | vertical Gtk.Box                  |
-| ``adaptive_tabs``   | ViewSwitcher + ViewSwitcherBar + Breakpoint (1.4) | narrow ViewSwitcher in header |
+| ``app_layout``      | OverlaySplitView + ViewSwitcherBar + Breakpoint (1.4) | ViewSwitcher in header |
 | ``EntryField``      | EntryRow / PasswordEntryRow (1.2)    | ActionRow + Gtk.Entry             |
 | ``switch_row``      | SwitchRow (1.4)                      | ActionRow + Gtk.Switch            |
 | ``button_row``      | ButtonRow (1.6)                      | ActionRow + Gtk.Button            |
@@ -23,14 +23,14 @@ Outside this module the GUI uses only widgets present in libadwaita 1.1;
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, Optional, Tuple, Union
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 ADW_VERSION = (Adw.get_major_version(), Adw.get_minor_version())
 HAS_ENTRY_ROW = hasattr(Adw, "EntryRow")
 HAS_TOOLBAR_VIEW = hasattr(Adw, "ToolbarView")
-HAS_BREAKPOINT = hasattr(Adw, "Breakpoint") and hasattr(Adw, "ViewSwitcherBar")
+HAS_BREAKPOINT = hasattr(Adw, "Breakpoint") and hasattr(Adw, "OverlaySplitView")
 HAS_SWITCH_ROW = hasattr(Adw, "SwitchRow")
 HAS_BUTTON_ROW = hasattr(Adw, "ButtonRow")
 HAS_SPINNER = hasattr(Adw, "Spinner")
@@ -39,7 +39,9 @@ HAS_ABOUT_DIALOG = hasattr(Adw, "AboutDialog")
 HAS_ABOUT_WINDOW = hasattr(Adw, "AboutWindow")
 
 ICONS_DIR = Path(__file__).resolve().parent / "data" / "icons"
-NARROW_WIDTH = "max-width: 550sp"
+STYLE = Path(__file__).resolve().parent / "data" / "style.css"
+NARROW_WIDTH = "max-width: 680sp"
+MEDIUM_WIDTH = "max-width: 840sp"  # beside the sidebar there is room for two tiles in a row, not four
 
 
 def register_bundled_icons(app_id: str) -> None:
@@ -51,6 +53,15 @@ def register_bundled_icons(app_id: str) -> None:
     if display is not None and ICONS_DIR.is_dir():
         Gtk.IconTheme.get_for_display(display).add_search_path(str(ICONS_DIR))
     Gtk.Window.set_default_icon_name(app_id)
+
+
+def load_styles() -> None:
+    """Add the app's stylesheet to libadwaita's."""
+    display = Gdk.Display.get_default()
+    if display is not None:
+        provider = Gtk.CssProvider()
+        provider.load_from_path(str(STYLE))
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
 def ensure_font_dpi() -> None:
@@ -91,21 +102,79 @@ def toolbar(top: Gtk.Widget, content: Gtk.Widget, bottom: Optional[Gtk.Widget] =
     return box
 
 
-def adaptive_tabs(window: Adw.ApplicationWindow, header: Adw.HeaderBar, stack: Adw.ViewStack) -> Optional[Gtk.Widget]:
-    """Tabs in the header on wide windows and in a bottom bar on narrow ones.
+def app_layout(
+    window: Adw.ApplicationWindow,
+    header: Adw.HeaderBar,
+    stack: Adw.ViewStack,
+    content: Gtk.Widget,
+    wide_rows: Sequence[Gtk.Box] = (),
+    tiles: Sequence[Gtk.FlowBox] = (),
+) -> Gtk.Widget:
+    """The window's content: ``stack``'s pages in a sidebar, or in a bottom bar when it's narrow.
 
-    Returns the bottom bar widget (or None) for ``toolbar``.
+    ``wide_rows`` are boxes laid out as rows, stacked while the window is narrow; ``tiles``
+    show four side by side, or two.
     """
     if not HAS_BREAKPOINT:
         header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.NARROW))
-        return None
-    header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        for box in wide_rows:
+            box.set_orientation(Gtk.Orientation.VERTICAL)
+        return toolbar(header, content)
     bar = Adw.ViewSwitcherBar(stack=stack)
+    title = Adw.WindowTitle()
+    header.set_title_widget(title)
+    split = Adw.OverlaySplitView(min_sidebar_width=190, max_sidebar_width=220)
+    split.set_sidebar(toolbar(Adw.HeaderBar(title_widget=Adw.WindowTitle(title="twinfi")), _sidebar(stack, title)))
+    split.set_content(toolbar(header, content, bar))
     breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(NARROW_WIDTH))
     breakpoint.add_setter(bar, "reveal", True)
-    breakpoint.add_setter(header, "show-title", False)
-    window.add_breakpoint(breakpoint)
-    return bar
+    breakpoint.add_setter(split, "collapsed", True)
+    breakpoint.add_setter(split, "show-sidebar", False)
+    breakpoint.add_setter(split, "enable-show-gesture", False)
+    for box in wide_rows:
+        breakpoint.add_setter(box, "orientation", Gtk.Orientation.VERTICAL)
+    medium = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(MEDIUM_WIDTH))
+    for flow in tiles:
+        flow.set_min_children_per_line(4)
+        for each in (medium, breakpoint):
+            each.add_setter(flow, "min-children-per-line", 2)
+            each.add_setter(flow, "max-children-per-line", 2)
+    window.add_breakpoint(medium)
+    window.add_breakpoint(breakpoint)  # last: of those that match, the last one applies
+    return split
+
+
+def _sidebar(stack: Adw.ViewStack, title: Adw.WindowTitle) -> Gtk.Widget:
+    """A list of ``stack``'s pages that shows the chosen one, and names it in ``title``."""
+    sidebar = Gtk.ListBox()
+    sidebar.add_css_class("navigation-sidebar")
+    sidebar.add_css_class("app-sidebar")
+    pages: List[Adw.ViewStackPage] = []
+    child = stack.get_first_child()
+    while child is not None:
+        pages.append(stack.get_page(child))
+        child = child.get_next_sibling()
+    for page in pages:
+        row = Gtk.Box(spacing=12)
+        row.append(Gtk.Image(icon_name=page.get_icon_name()))
+        row.append(Gtk.Label(label=page.get_title() or "", xalign=0))
+        sidebar.append(row)
+
+    def show(*_: object) -> None:
+        name = stack.get_visible_child_name()
+        for index, page in enumerate(pages):
+            if page.get_name() == name:
+                sidebar.select_row(sidebar.get_row_at_index(index))
+                title.set_title(page.get_title() or "")
+
+    def chosen(_sidebar: Gtk.ListBox, row: Optional[Gtk.ListBoxRow]) -> None:
+        if row is not None:
+            stack.set_visible_child_name(pages[row.get_index()].get_name() or "")
+
+    show()
+    stack.connect("notify::visible-child", show)
+    sidebar.connect("row-selected", chosen)
+    return sidebar
 
 
 # ── rows ──────────────────────────────────────────────────────────────────────
@@ -135,6 +204,9 @@ class EntryField:
 
     def set_text(self, text: str) -> None:
         self._entry.set_text(text)
+
+    def on_change(self, changed: Callable[[], object]) -> None:
+        self._entry.connect("changed", lambda *_: changed())
 
 
 # Quoted: evaluated at import, and libadwaita < 1.4 has no SwitchRow.

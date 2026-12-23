@@ -1,0 +1,56 @@
+/* twinfi's own styling, on top of libadwaita's. Only colours that libadwaita or the
+   text colour provide, so light, dark, high contrast and the user's accent all work;
+   and only what GTK 4.6 understands. Loaded by compat.load_styles(). */
+
+.status-card {
+  padding: 24px;
+  border-radius: 16px;
+}
+
+.status-card .status-icon {
+  padding: 16px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.1);
+}
+
+.stat-tiles flowboxchild {
+  padding: 0;
+}
+
+.stat-tile {
+  padding: 14px 16px;
+  border-radius: 12px;
+}
+
+.device-row {
+  padding: 12px;
+}
+
+.device-row .device-icon {
+  padding: 10px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.08);
+}
+
+/* A word on a tint. The text keeps the normal colour, so it reads on any tint. */
+.badge {
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: 0.85em;
+  font-weight: 600;
+  background-color: alpha(currentColor, 0.1);
+}
+
+.badge.success {
+  color: @window_fg_color;
+  background-color: alpha(@success_bg_color, 0.3);
+}
+
+.badge.warning {
+  color: @window_fg_color;
+  background-color: alpha(@warning_bg_color, 0.35);
+}
+
+.app-sidebar row {
+  padding: 4px 6px;
+}

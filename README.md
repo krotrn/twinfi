@@ -376,7 +376,7 @@ twinfi status --json | jq -r '.clients[].ip'
 Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
 
 - **Hotspot**: one button to start/stop, whether you're still connected to
-  your WiFi, connection details, a profile switcher, and **Share**: a QR code
+  your WiFi, devices, data and running time at a glance, a profile switcher, and **Share**: a QR code
   phones can scan, plus the password.
 - **Devices**: everything connected, with a menu per device to limit its
   speed, give it its own data cap, disconnect it, or block it. Blocked devices
@@ -393,7 +393,7 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   recovery after sleep), *Show in the tray at login*, and what your WiFi
   card supports.
 
-The window adapts to its size (tabs move to the bottom on narrow windows),
+The window adapts to its size (the sidebar becomes tabs at the bottom of a narrow one),
 and follows your light/dark preference. Shortcuts: <kbd>Ctrl</kbd>+<kbd>R</kbd>
 or <kbd>F5</kbd> refresh, <kbd>Ctrl</kbd>+<kbd>Q</kbd> quit.
 
