@@ -108,6 +108,7 @@ def _disable_systemd() -> None:
 
 
 def _enable_openrc(binary: str) -> None:
+    fsutil.remove(paths.STOP_REQUEST)  # its watcher may be running, waiting for this after a stop
     _install(OPENRC_SCRIPT, render("twinfi.openrc", binary), 0o755)
     _run(["rc-update", "add", "twinfi", "default"], "Added twinfi to the default runlevel")
     _run(["rc-service", "twinfi", "start"], "Started twinfi")
@@ -127,6 +128,7 @@ def _runit_service_dir() -> Optional[Path]:
 
 
 def _enable_runit(binary: str) -> None:
+    fsutil.remove(paths.STOP_REQUEST)  # its watcher may be running, waiting for this after a stop
     _install(RUNIT_DIR / "run", render("twinfi.runit", binary), 0o755)
     service_dir = _runit_service_dir()
     if service_dir is None:

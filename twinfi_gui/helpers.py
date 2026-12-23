@@ -361,12 +361,12 @@ class Internet(NamedTuple):
     text: str
 
 
-def internet(data: Status, client: ClientJson) -> Internet:
+def internet(data: Status, client: ClientJson, connected: bool = True) -> Internet:
     """Whether the device has internet now, and why not."""
     paused = paused_devices(data)
     if paused is None:
         return Internet(client["paused"], "No internet now" if client["paused"] else _PAUSE_TEXT)
-    if client["mac"] in paused and not client["paused"]:
+    if client["mac"] in paused and connected and not client["paused"]:
         return Internet(True, "Paused, but it still has internet: this kernel can't stop it")
     if client["mac"] in paused:
         return Internet(True, "No internet until you resume it")

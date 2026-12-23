@@ -526,7 +526,10 @@ class ServiceCommandTests(unittest.TestCase):
 
     def test_openrc(self) -> None:
         service.PM_SLEEP_HOOK.parent.mkdir(parents=True, exist_ok=True)
+        paths.ensure_run_dir()
+        paths.STOP_REQUEST.write_text("")
         self.enable("openrc")
+        self.assertFalse(paths.STOP_REQUEST.exists())  # a watcher that waits after a stop goes on
         self.assertIn('command="/opt/twinfi/bin/twinfi"', service.OPENRC_SCRIPT.read_text())
         self.assertTrue(self.sh.called("rc-update", "add", "twinfi", "default"))
         self.assertTrue(service.PM_SLEEP_HOOK.exists())

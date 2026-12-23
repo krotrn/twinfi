@@ -732,6 +732,10 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(of(True, running="travel"), (True, "No internet now"))  # why isn't known
         # Paused in the settings, but the kernel couldn't: the page mustn't claim it.
         self.assertEqual(of(False, macs=["aa"]), (True, "Paused, but it still has internet: this kernel can't stop it"))
+        left = documents.status(hotspot=documents.hotspot(), config=documents.status_config(paused_macs=["aa"]))
+        self.assertEqual(
+            helpers.internet(left, documents.client("aa"), connected=False).text, "No internet until you resume it"
+        )
         self.assertEqual([b.text for b in helpers.client_badges(documents.client("aa", paused=True))], ["No internet"])
 
     def test_pausing_through_the_cli(self) -> None:

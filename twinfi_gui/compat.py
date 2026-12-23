@@ -308,6 +308,12 @@ class Dialog:
             window = Adw.Window(transient_for=parent, modal=True, title=title, default_width=width, resizable=False)
             window.set_content(content)
             self.widget = window
+        self.closed = False
+        self.widget.connect("close-request" if isinstance(self.widget, Adw.Window) else "closed", self._on_closed)
+
+    def _on_closed(self, *_: object) -> bool:
+        self.closed = True
+        return False
 
     def present(self) -> None:
         if isinstance(self.widget, Adw.Window):
@@ -316,6 +322,7 @@ class Dialog:
             self.widget.present(self.parent)
 
     def close(self) -> None:
+        self.closed = True  # Adw.Dialog says so only once it has slid away
         self.widget.close()
 
 
