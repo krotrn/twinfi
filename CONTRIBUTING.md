@@ -91,16 +91,22 @@ view but can't take screenshots (Debian 12), or takes them through Xvfb and
 ImageMagick (Ubuntu 22.04). CI runs it on Ubuntu 22.04, Debian 12, Ubuntu
 24.04, Fedora and Arch and uploads the screenshots as artifacts.
 
-To update the README screenshots, render them with the stock theme so your
-own GTK settings don't leak in:
+To update the README screenshots and the app's tour (`app.gif`, made with
+ImageMagick), render them with the stock theme so your own GTK settings don't
+leak in:
 
 ```bash
 XDG_CONFIG_HOME=$(mktemp -d) python3 scripts/gui_smoke.py /tmp/shots
-cp /tmp/shots/on-hotspot.png docs/screenshots/hotspot.png
-cp /tmp/shots/on-clients.png docs/screenshots/devices.png
-cp /tmp/shots/on-share.png   docs/screenshots/share.png
-cp /tmp/shots/narrow.png     docs/screenshots/narrow.png
-cp /tmp/shots/off-single-radio-settings.png docs/screenshots/settings.png
+cp /tmp/shots/speed.png        docs/screenshots/hotspot.png
+cp /tmp/shots/on-clients.png   docs/screenshots/devices.png
+cp /tmp/shots/device.png       docs/screenshots/device.png
+cp /tmp/shots/usage.png        docs/screenshots/usage.png
+cp /tmp/shots/off-settings.png docs/screenshots/settings.png
+cp /tmp/shots/on-share.png     docs/screenshots/share.png
+cp /tmp/shots/narrow.png       docs/screenshots/narrow.png
+convert -delay 250 -loop 0 docs/screenshots/{hotspot,devices,device,usage,settings}.png \
+  /tmp/shots/settings-network.png -background white -alpha remove +dither -colors 128 \
+  -layers Optimize docs/screenshots/app.gif
 ```
 
 ## Guidelines

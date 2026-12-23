@@ -631,6 +631,7 @@ def check_device_caps(app: Adw.Application, out: Path) -> None:
     config["client_caps"] = {phone: 750, tv: 0}  # 750 MB: not one of the app's presets
     status = smoke_status(smoke_hotspot(blocked=()), CLIENTS, config=config)
     backend = FakeBackend(status, DETECT_OK)
+    backend.history = smoke_history()
     win = TwinfiWindow(app, backend)
     win.present()
     pump(0.8)
