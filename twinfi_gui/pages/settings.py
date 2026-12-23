@@ -26,6 +26,7 @@ from ..helpers import (
     deletable_profiles,
     idle_stop_options,
     idle_stop_value,
+    ipv6_note,
     load_gui_prefs,
     login_entry_path,
     parse_macs,
@@ -106,6 +107,8 @@ class SettingsPage:
             "Keep devices apart",
             "Devices reach the internet but not each other; needs hostapd or NetworkManager 1.28",
         )
+        self.ipv6_row, self.ipv6 = switch_row("IPv6")
+        self._describe_ipv6()
         self._build_watched_rows()
         # Comma-separated MACs; empty: anyone with the password. Needs hostapd mode.
         self.allowed = EntryField("Only these devices may join (MAC addresses)")
@@ -123,6 +126,7 @@ class SettingsPage:
             self.iface,
             self.hidden_row,
             self.isolate_row,
+            self.ipv6_row,
             self.idle_stop,
             self.data_cap,
             self.cap_period,
@@ -150,6 +154,7 @@ class SettingsPage:
             "data_cap_period": self.cap_period.get_selected,
             "hidden": self.hidden.get_active,
             "isolate": self.isolate.get_active,
+            "ipv6": self.ipv6.get_active,
         }
         for entry in (self.ssid, self.password, self.allowed):
             entry.on_change(self._offer_save)
@@ -166,7 +171,7 @@ class SettingsPage:
             self.cap_period,
         ):
             combo.connect("notify::selected", lambda *_: self._offer_save())
-        for toggle in (self.hidden, self.isolate):
+        for toggle in (self.hidden, self.isolate, self.ipv6):
             toggle.connect("notify::active", lambda *_: self._offer_save())
         self._offer_save()
 
@@ -334,6 +339,10 @@ class SettingsPage:
     def _on_method_selected(self, *_: object) -> None:
         self._describe_method()
         self._describe_security()
+        self._describe_ipv6()
+
+    def _describe_ipv6(self) -> None:
+        self.ipv6_row.set_subtitle(ipv6_note(self._chosen(self.method, METHODS)))
 
     def _describe_method(self) -> None:
         self.method.set_subtitle(METHODS.at(self.method.get_selected()).about)
@@ -381,6 +390,7 @@ class SettingsPage:
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
             self._sync("isolate", self.isolate.get_active(), bool(config.get("isolate")), self.isolate.set_active)
+            self._sync("ipv6", self.ipv6.get_active(), bool(config.get("ipv6")), self.ipv6.set_active)
             self._sync_idle_stop(config.get("idle_stop"))
             self._sync_data_cap(config.get("data_cap"))
             self._sync_choice("data_cap_period", self.cap_period, DATA_CAP_PERIOD, config.get("data_cap_period"))
@@ -487,6 +497,7 @@ class SettingsPage:
             interface=self._ifaces[index - 1] if 0 < index <= len(self._ifaces) else "",
             hidden=self.hidden.get_active(),
             isolate=self.isolate.get_active(),
+            ipv6=self.ipv6.get_active(),
             allowed_macs=allowed,
             idle_stop=self._chosen(self.idle_stop, self._idle_choices),
             data_cap=self._chosen(self.data_cap, self._cap_choices),

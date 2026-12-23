@@ -390,7 +390,7 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   graph, and by device, as `twinfi usage` counts it.
 - **Settings**: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
-  interface, *Stop when unused*, the devices allowed to join, profiles
+  interface, IPv6, *Stop when unused*, the devices allowed to join, profiles
   (create and delete), notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi

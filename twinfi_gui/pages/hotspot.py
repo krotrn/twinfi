@@ -10,7 +10,7 @@ from gi.repository import Adw, Gtk, Pango
 from twinfi_cli.schema import Detect, Status, StatusConfig
 
 from ..compat import copy_to_clipboard, esc, switch_row
-from ..helpers import format_speed, stat_tiles, status_card, uplink
+from ..helpers import addresses, format_speed, stat_tiles, status_card, uplink
 from ..protocols import Window
 from .charts import ChartCard
 from .widgets import Tiles, clear
@@ -130,8 +130,9 @@ class HotspotPage:
             self.ssid_row.set_subtitle(esc(hotspot["ssid"]))
             self.channel_row.set_subtitle(str(hotspot["channel"]))
             self.iface_row.set_subtitle(esc(f"{hotspot['ap_interface']} ({hotspot['method']})"))
-            self.addr_row.set_visible(bool(hotspot.get("subnet")))
-            self.addr_row.set_subtitle(esc(hotspot.get("subnet") or ""))
+            networks = addresses(hotspot)
+            self.addr_row.set_visible(bool(networks))
+            self.addr_row.set_subtitle(esc(networks))
         self._update_profiles(data.get("config") if data else None)
 
         cap = detect.get("capability") if detect else None

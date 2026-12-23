@@ -442,6 +442,7 @@ class BackendTests(unittest.TestCase):
             interface="",
             hidden=True,
             isolate=True,
+            ipv6=True,
             allowed_macs=["aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"],
             idle_stop="30",
             data_cap="2000",
@@ -456,6 +457,7 @@ class BackendTests(unittest.TestCase):
                 "interface": "auto",
                 "hidden": "yes",
                 "isolate": "yes",
+                "ipv6": "yes",
                 "method": "p2p",
                 "channel": "157",
                 "width": "20",
@@ -492,6 +494,22 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(helpers.DATA_CAP_PERIOD.values, ["session", "daily"])
         self.assertIn("midnight", helpers.DATA_CAP_PERIOD.at(1).about)
 
+    def test_ipv6_note_says_which_methods_have_it(self) -> None:
+        for method in ("hostapd", "p2p"):
+            self.assertIn("if this computer has it", helpers.ipv6_note(method))
+        self.assertIn("hostapd or Wi-Fi Direct", helpers.ipv6_note("auto"))
+        for method in ("nmcli", "nmcli-single"):
+            self.assertIn("IPv4 only", helpers.ipv6_note(method))
+
+    def test_addresses(self) -> None:
+        hotspot = documents.hotspot()
+        hotspot["subnet"] = None
+        self.assertEqual(helpers.addresses(hotspot), "")
+        hotspot["subnet"] = "192.168.42.0/24"
+        self.assertEqual(helpers.addresses(hotspot), "192.168.42.0/24")
+        hotspot["ipv6"] = {"prefix": "fd00:1:2:3::/64"}
+        self.assertEqual(helpers.addresses(hotspot), "192.168.42.0/24 · fd00:1:2:3::/64")
+
     def test_unwatched_note(self) -> None:
         form = helpers.NetworkForm(
             ssid="S",
@@ -504,6 +522,7 @@ class BackendTests(unittest.TestCase):
             interface="",
             hidden=False,
             isolate=False,
+            ipv6=False,
             allowed_macs=[],
             idle_stop="off",
             data_cap="off",

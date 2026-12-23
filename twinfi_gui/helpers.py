@@ -14,7 +14,16 @@ from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
-from twinfi_cli.schema import AutostartJson, ClientJson, Detect, ScheduleJson, Status, StatusConfig, UsageDays
+from twinfi_cli.schema import (
+    AutostartJson,
+    ClientJson,
+    Detect,
+    HotspotJson,
+    ScheduleJson,
+    Status,
+    StatusConfig,
+    UsageDays,
+)
 from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
@@ -156,6 +165,14 @@ CHANNELS = {
 CHANNELS["auto"] = CHANNELS["bg"] + CHANNELS["a"]
 
 
+def ipv6_note(method: str) -> str:
+    """What the IPv6 switch does with the method chosen."""
+    if method in ("nmcli", "nmcli-single"):
+        return "This method shares IPv4 only: choose hostapd or Wi-Fi Direct"
+    note = "Devices get IPv6 too, if this computer has it"
+    return f"{note}; needs hostapd or Wi-Fi Direct" if method == "auto" else note
+
+
 def channel_options(band: str) -> Choices:
     """The channel setting's choices on ``band``, "auto" first."""
     channels = CHANNELS.get(band, CHANNELS["bg"])
@@ -294,6 +311,7 @@ class NetworkForm:
     interface: str  # "": automatic
     hidden: bool
     isolate: bool  # devices reach the internet but not each other
+    ipv6: bool  # devices get IPv6 too
     allowed_macs: List[str]  # empty: anyone with the password
     idle_stop: str  # "off" or minutes
     data_cap: str  # "off" or MB per device
@@ -325,6 +343,7 @@ class NetworkForm:
             "interface": self.interface or "auto",
             "hidden": "yes" if self.hidden else "no",
             "isolate": "yes" if self.isolate else "no",
+            "ipv6": "yes" if self.ipv6 else "no",
             "method": self.method,
             "channel": self.channel,
             "width": self.width,
@@ -781,6 +800,12 @@ class SpeedTracker:
         if now[0] < before[0] or now[1] < before[1]:  # it reconnected: counted from 0 again
             return now
         return now[0] - before[0], now[1] - before[1]
+
+
+def addresses(hotspot: HotspotJson) -> str:
+    """The networks devices get addresses from: IPv4, and IPv6 if they have it."""
+    prefix = hotspot["ipv6"].get("prefix")
+    return " · ".join(network for network in (hotspot["subnet"], str(prefix or "")) if network)
 
 
 def uplink(data: Status) -> Optional[str]:
