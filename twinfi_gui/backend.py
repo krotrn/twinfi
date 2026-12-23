@@ -26,6 +26,7 @@ class Result:
     ok: bool
     message: str
     stdout: str = ""
+    stderr: str = ""  # a success's warnings
     config: Optional[ConfigJson] = None  # from secrets()
 
 
@@ -123,7 +124,7 @@ class TwinfiBackend:
             # e.g. a timed-out action already running as root, which this user can't kill
             return Result(False, f"Could not run twinfi: {exc.strerror or exc}")
         if proc.returncode == 0:
-            return Result(True, success, proc.stdout)
+            return Result(True, success, proc.stdout, proc.stderr)
         if not proc.stdout:
             reason = pkexec_failure(proc.returncode, proc.stderr)
             if reason:
@@ -134,6 +135,14 @@ class TwinfiBackend:
         """Say so when the change waits for a restart (the CLI tells, knowing what changed)."""
         if result.ok and "Restart the hotspot to apply" in result.stdout:
             result.message = f"{result.message} Restart the hotspot to use them."
+        return result
+
+    def _watched(self, result: Result) -> Result:
+        """Say so when no watcher will follow what was set (the CLI tells, knowing what runs)."""
+        if result.ok and "No watcher runs for the hotspot" in result.stderr:
+            result.message = "Saved, but nothing watches this hotspot. Stop and start it to have it followed."
+        elif result.ok and "On this system only the service" in result.stderr:
+            result.message = "Saved, but on this system only a hotspot started by Start at boot follows it."
         return result
 
     def start(self, allow_disconnect: bool = False) -> Result:
@@ -196,6 +205,13 @@ class TwinfiBackend:
 
     def unlimit(self, client: str) -> Result:
         return self.privileged("clients", "unlimit", client, success="Speed limit removed.")
+
+    def cap(self, client: str, value: str) -> Result:
+        """Give a device its own data cap: MB, "off" for none, or "" for the profile's again."""
+        if not value:
+            return self.privileged("clients", "uncap", client, success="The device has the profile's data cap again.")
+        success = "The device has no data cap." if value == "off" else "Data cap set."
+        return self._watched(self.privileged("clients", "cap", client, value, success=success))
 
     def rename(self, mac: str, name: str) -> Result:
         """Name a device; an empty ``name`` forgets its name."""

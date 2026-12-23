@@ -184,13 +184,39 @@ def data_cap_value(mb: Optional[int]) -> str:
     return str(mb) if mb else "off"
 
 
+def _cap_sizes(mb: Optional[int]) -> List[Choice]:
+    sizes = sorted(set(DATA_CAP_PRESETS) | ({mb} if mb else set()))
+    return [Choice(str(s), units.megabytes(s), "Then that device is slowed") for s in sizes]
+
+
 def data_cap_options(mb: Optional[int]) -> Choices:
     """The data_cap row's choices, "no cap" first; a size set with the CLI is kept as a choice."""
-    sizes = sorted(set(DATA_CAP_PRESETS) | ({mb} if mb else set()))
-    return Choices(
-        [Choice("off", "No cap", "Devices use as much as they like")]
-        + [Choice(str(s), units.megabytes(s), "Then that device is slowed") for s in sizes]
-    )
+    return Choices([Choice("off", "No cap", "Devices use as much as they like"), *_cap_sizes(mb)])
+
+
+def device_cap_value(mb: Optional[int]) -> str:
+    """A device's own cap (``client_caps``) as a choice: "" none of its own, "off" no cap for it, or MB."""
+    return "" if mb is None else data_cap_value(mb)
+
+
+def device_cap_options(own: Optional[int], profile: Optional[int]) -> Choices:
+    """A device's cap: the profile's (``profile`` MB) first, none, or its own; one set with the CLI is kept."""
+    inherited = units.megabytes(profile) if profile else "no cap"
+    return Choices([Choice("", f"As the profile ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
+
+
+def device_cap_text(mb: int) -> str:
+    return f"own data cap {units.megabytes(mb)}" if mb else "no data cap"
+
+
+def device_caps(data: Status) -> Optional[Dict[str, int]]:
+    """MAC -> own cap in MB (0: none) in the profile the CLI saves them in: the running hotspot's.
+    None if that isn't the active profile, whose settings are all the status has."""
+    hotspot, config = data["hotspot"], data["config"]
+    running = hotspot["profile"] if hotspot else None
+    if running in config["profiles"] and running != config["active_profile"]:
+        return None
+    return config["client_caps"] or {}
 
 
 _SCHEDULE_DAYS = (
@@ -427,14 +453,17 @@ def joined_message(clients: Sequence[ClientJson]) -> str:
     return f"{len(names)} devices joined the hotspot: {', '.join(names)}"
 
 
-def client_subtitle(client: ClientJson) -> str:
-    """Where the device is, then (on a second line) what it uses: the radio's numbers."""
+def client_subtitle(client: ClientJson, own_cap: Optional[int] = None) -> str:
+    """Where the device is and its limits (``own_cap``: its own data cap in MB, 0: none), then
+    (on a second line) what it uses: the radio's numbers."""
     parts = [client.get("ip") or "no address yet", client.get("mac", "")]
     limit = client.get("limit_kbps")
     if client.get("capped"):
         parts.append(f"used its data cap, slowed to {format_rate(limit or 0)}")
     elif limit:
         parts.append(f"limited to {format_rate(limit)}")
+    if own_cap is not None:
+        parts.append(device_cap_text(own_cap))
     usage = client_usage(client)
     return " · ".join(p for p in parts if p) + (f"\n{usage}" if usage else "")
 

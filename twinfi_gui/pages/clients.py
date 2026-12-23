@@ -1,4 +1,4 @@
-"""Clients tab: one row per connected device with speed-limit / disconnect / block actions."""
+"""Clients tab: one row per connected device with name / speed-limit / data-cap / disconnect / block actions."""
 
 from __future__ import annotations
 
@@ -6,12 +6,21 @@ from typing import Callable, Collection, Dict, List, Mapping, Optional
 
 from gi.repository import Adw, Gtk
 
+from twinfi_cli import units
 from twinfi_cli.config import validate
 from twinfi_cli.schema import ClientJson, Detect, Status
 
 from ..backend import Result, TwinfiBackend
 from ..compat import esc
-from ..helpers import client_subtitle, client_title, format_rate, saved_device
+from ..helpers import (
+    client_subtitle,
+    client_title,
+    device_cap_options,
+    device_cap_value,
+    device_caps,
+    format_rate,
+    saved_device,
+)
 from ..protocols import Window
 
 
@@ -54,6 +63,7 @@ class ClientRow:
         self.remove_btn.connect("clicked", lambda *_: self._act(lambda b: b.unlimit(self.mac)))
         limit_buttons.append(self.apply_btn)
         limit_buttons.append(self.remove_btn)
+        self._build_cap()
         disconnect = Gtk.Button(label="Disconnect")
         disconnect.add_css_class("flat")
         disconnect.connect("clicked", lambda *_: self._act(lambda b: b.disconnect(self.mac)))
@@ -62,16 +72,51 @@ class ClientRow:
         self.block.add_css_class("error")
         self.block.connect("clicked", lambda *_: self._act(lambda b: b.disconnect(self.mac, block=True)))
         widgets: List[Gtk.Widget] = [name_label, self.name, self.save_name, Gtk.Separator()]
-        widgets += [label, self.rate, limit_buttons, Gtk.Separator(), disconnect, self.block]
+        widgets += [label, self.rate, limit_buttons, Gtk.Separator(), self.cap_box, disconnect, self.block]
         for w in widgets:
             box.append(w)
         self.popover.set_child(box)
+
+    def _build_cap(self) -> None:
+        """The device's own data cap."""
+        self._own_cap: Optional[int] = None  # MB; 0: no cap for it; None: the profile's
+        self._profile_cap: Optional[int] = None
+        self.cap_choices = device_cap_options(None, None)
+        self._cap_model = Gtk.StringList.new(self.cap_choices.labels)
+        self.cap = Gtk.DropDown(model=self._cap_model)
+        self.apply_cap = Gtk.Button(label="Set Data Cap")
+        self.apply_cap.connect("clicked", lambda *_: self._set_cap())
+        self.popover.connect("show", lambda *_: self._show_cap())
+        label = Gtk.Label(label="Data cap", xalign=0)
+        label.add_css_class("heading")
+        self.cap_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cap_widgets: List[Gtk.Widget] = [label, self.cap, self.apply_cap, Gtk.Separator()]
+        for w in cap_widgets:
+            self.cap_box.append(w)
+
+    def _show_cap(self) -> None:
+        self.cap_choices = device_cap_options(self._own_cap, self._profile_cap)
+        self._cap_model.splice(0, self._cap_model.get_n_items(), self.cap_choices.labels)
+        self.cap.set_selected(self.cap_choices.index(device_cap_value(self._own_cap)))
+
+    def _set_cap(self) -> None:
+        value = self.cap_choices.at(self.cap.get_selected()).value
+        if value == device_cap_value(self._own_cap):
+            self.popover.popdown()
+            return
+        self._act(lambda b: b.cap(self.mac, value))
+
+    def update_cap(self, caps: Optional[Mapping[str, int]], profile_cap: Optional[int]) -> None:
+        """The devices' own ``caps`` (None: unknown, so not offered) and the profile's."""
+        self.cap_box.set_visible(caps is not None)
+        self._own_cap = caps.get(self.mac) if caps else None
+        self._profile_cap = profile_cap
 
     def update(self, client: ClientJson, can_block: bool) -> None:
         self._given_name = client.get("name") or ""
         self.name.set_placeholder_text(client.get("hostname") or "Unknown device")
         self.widget.set_title(esc(client_title(client)))
-        self.widget.set_subtitle(esc(client_subtitle(client)))
+        self.widget.set_subtitle(esc(client_subtitle(client, self._own_cap)))
         self.remove_btn.set_sensitive(bool(client.get("limit_kbps")))
         self.block.set_visible(can_block)
 
@@ -99,6 +144,8 @@ class ClientsPage:
         self.unblock_buttons: Dict[str, Gtk.Button] = {}
         self.limit_rows: Dict[str, Adw.ActionRow] = {}
         self.unlimit_buttons: Dict[str, Gtk.Button] = {}
+        self.cap_rows: Dict[str, Adw.ActionRow] = {}
+        self.uncap_buttons: Dict[str, Gtk.Button] = {}
         self._names: Mapping[str, str] = {}  # MAC -> the name you gave the device
 
         self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
@@ -113,9 +160,13 @@ class ClientsPage:
         self.limits = Adw.PreferencesGroup(
             title="Speed limits", description="Saved for devices that aren't connected; they apply when they join."
         )
+        self.caps = Adw.PreferencesGroup(
+            title="Data caps", description="Devices with a cap of their own that aren't connected."
+        )
         self.page.add(self.group)
         self.page.add(self.blocked)
         self.page.add(self.limits)
+        self.page.add(self.caps)
         self.widget.add_named(self.page, "list")
 
     def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
@@ -129,7 +180,9 @@ class ClientsPage:
         connected = {c["mac"] for c in clients}
         saved = (config.get("client_limits") if config else None) or {}
         limits = {mac: kbps for mac, kbps in saved.items() if mac not in connected}
-        if not hotspot and not blocked and not limits:
+        own_caps = device_caps(data) if data else None
+        caps = {mac: mb for mac, mb in (own_caps or {}).items() if mac not in connected}
+        if not hotspot and not blocked and not limits and not caps:
             self.empty.set_title("Hotspot is off")
             self.empty.set_description("Devices that join your hotspot appear here.")
             self.widget.set_visible_child_name("empty")
@@ -141,8 +194,9 @@ class ClientsPage:
             self._sync_rows([], False)
             self._sync_blocked(blocked)
             self._sync_limits(limits)
+            self._sync_caps(caps)
             return
-        if not clients and not blocked and not limits:
+        if not clients and not blocked and not limits and not caps:
             self.empty.set_icon_name("network-wireless-hotspot-symbolic")
             self.empty.set_title("No devices yet")
             self.empty.set_description(
@@ -155,11 +209,18 @@ class ClientsPage:
 
         can_block = hotspot.get("method") == "hostapd"
         self.group.set_description(None if can_block else "Blocking devices needs hostapd mode.")
-        self._sync_rows(clients, can_block)
+        self._sync_rows(clients, can_block, own_caps, config.get("data_cap") if config else None)
         self._sync_blocked(blocked)
         self._sync_limits(limits)
+        self._sync_caps(caps)
 
-    def _sync_rows(self, clients: List[ClientJson], can_block: bool) -> None:
+    def _sync_rows(
+        self,
+        clients: List[ClientJson],
+        can_block: bool,
+        caps: Optional[Mapping[str, int]] = None,
+        profile_cap: Optional[int] = None,
+    ) -> None:
         seen = set()
         for client in clients:
             mac = client["mac"]
@@ -167,6 +228,7 @@ class ClientsPage:
             if mac not in self.rows:
                 self.rows[mac] = ClientRow(self, mac)
                 self.group.add(self.rows[mac].widget)
+            self.rows[mac].update_cap(caps, profile_cap)
             self.rows[mac].update(client, can_block)
         for mac in list(self.rows):
             if mac not in seen:
@@ -198,24 +260,42 @@ class ClientsPage:
         row.set_title(esc(title))
         row.set_subtitle(esc(subtitle))
 
-    def _sync_limits(self, limits: Dict[str, int]) -> None:
-        for mac in list(self.limit_rows):
-            if mac not in limits:
-                self.limits.remove(self.limit_rows.pop(mac))
-                self.unlimit_buttons.pop(mac, None)
-        for mac, kbps in limits.items():
-            if mac not in self.limit_rows:
+    def _sync_limits(self, limits: Mapping[str, int]) -> None:
+        texts = {mac: f"Limited to {format_rate(kbps)}" for mac, kbps in limits.items()}
+        backend = self.window.backend
+        self._sync_saved(self.limits, self.limit_rows, self.unlimit_buttons, texts, "Remove limit", backend.unlimit)
+
+    def _sync_caps(self, caps: Mapping[str, int]) -> None:
+        texts = {mac: units.megabytes(mb) if mb else "No data cap" for mac, mb in caps.items()}
+        backend = self.window.backend
+        self._sync_saved(
+            self.caps, self.cap_rows, self.uncap_buttons, texts, "Remove cap", lambda mac: backend.cap(mac, "")
+        )
+
+    def _sync_saved(
+        self,
+        group: Adw.PreferencesGroup,
+        rows: Dict[str, Adw.ActionRow],
+        buttons: Dict[str, Gtk.Button],
+        texts: Mapping[str, str],
+        label: str,
+        remove: Callable[[str], Result],
+    ) -> None:
+        """A row in ``group`` per device of ``texts`` (MAC -> what is saved for it), with a button to ``remove`` it."""
+        for mac in list(rows):
+            if mac not in texts:
+                group.remove(rows.pop(mac))
+                buttons.pop(mac, None)
+        for mac, text in texts.items():
+            if mac not in rows:
                 row = Adw.ActionRow()
-                button = Gtk.Button(label="Remove limit", valign=Gtk.Align.CENTER)
-                button.connect(
-                    "clicked", lambda _b, m=mac: self.window.run_privileged(lambda: self.window.backend.unlimit(m))
-                )
+                button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+                button.connect("clicked", lambda _b, m=mac: self.window.run_privileged(lambda: remove(m)))
                 row.add_suffix(button)
-                self.limit_rows[mac] = row
-                self.unlimit_buttons[mac] = button
-                self.limits.add(row)
+                rows[mac] = row
+                buttons[mac] = button
+                group.add(row)
             title, named_mac = saved_device(mac, self._names)
-            self.limit_rows[mac].set_title(esc(title))
-            limit = f"Limited to {format_rate(kbps)}"
-            self.limit_rows[mac].set_subtitle(esc(f"{named_mac} · {limit}" if named_mac else limit))
-        self.limits.set_visible(bool(self.limit_rows))
+            rows[mac].set_title(esc(title))
+            rows[mac].set_subtitle(esc(f"{named_mac} · {text}" if named_mac else text))
+        group.set_visible(bool(rows))

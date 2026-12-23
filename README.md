@@ -379,8 +379,9 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   your WiFi, connection details, a profile switcher, and **Share**: a QR code
   phones can scan, plus the password.
 - **Devices**: everything connected, with a menu per device to limit its
-  speed, disconnect it, or block it. Blocked devices can be unblocked here,
-  and saved speed limits of devices that aren't connected removed. When a
+  speed, give it its own data cap, disconnect it, or block it. Blocked devices
+  can be unblocked here, and saved speed limits and data caps of devices that
+  aren't connected removed. When a
   device joins, or is slowed for using its data cap, the app says which one,
   with a desktop notification while it's in the tray (turn it off under
   *Settings*, *Notifications*, *Device news*).
