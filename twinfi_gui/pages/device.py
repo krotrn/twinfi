@@ -11,7 +11,7 @@ from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
 
 from ..backend import Result, TwinfiBackend
-from ..compat import EntryField
+from ..compat import EntryField, describe
 from ..helpers import (
     PASS_LENGTHS,
     Badge,
@@ -218,6 +218,7 @@ class DevicePage:
         if usage is not None:
             self.used.set_label(usage.text)
             self.bar.set_fraction(usage.fraction)
+            describe(self.bar, usage.text)
             (self.bar.add_css_class if client["capped"] else self.bar.remove_css_class)("full")
 
         if start:

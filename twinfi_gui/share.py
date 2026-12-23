@@ -8,7 +8,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from twinfi_cli.share import wifi_share_string
 
-from .compat import Dialog, copy_to_clipboard
+from .compat import Dialog, copy_to_clipboard, describe
 from .helpers import qr_pixels
 
 
@@ -45,6 +45,7 @@ class ShareDialog:
             frame.add_css_class("card")
             picture = Gtk.Picture.new_for_paintable(texture)
             picture.set_size_request(240, 240)
+            describe(picture, f"QR code to join {ssid}")
             frame.append(picture)
             body.append(frame)
             hint = Gtk.Label(label="Point a phone camera at the code to join.", wrap=True)
@@ -68,6 +69,7 @@ class ShareDialog:
             row.add_suffix(label)
             button = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Copy")
             button.add_css_class("flat")
+            describe(button, f"Copy the {title.lower()}")
             button.connect("clicked", lambda _b, v=value: copy_to_clipboard(body, v))
             row.add_suffix(button)
             group.add(row)

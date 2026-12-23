@@ -74,7 +74,7 @@ if gi.version_info < (3, 44, 0):
     SCREENSHOTS["enabled"] = False
 from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
-from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
+from twinfi_gui.helpers import APP_ID, SHORTCUTS, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
 from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
@@ -669,7 +669,7 @@ def open_device(win: TwinfiWindow, mac: str) -> DevicePage:
 
 
 def badge_texts(badges: Badges) -> List[str]:
-    return [badge.text for badge in badges._shown]
+    return [badge.text for badge in badges.shown]
 
 
 def check_device_cap(win: TwinfiWindow, backend: FakeBackend, mac: str, out: Path) -> None:
@@ -726,15 +726,58 @@ def check_usage(app: Adw.Application, out: Path) -> None:
     assert "Mbit/s" in speed.title.get_label() and "Peak" in speed.top.get_label(), speed.title.get_label()
     assert not speed.bars.tips[5] and "Mbit/s" in speed.bars.tips[-1], speed.bars.tips  # the newest on the right
     screenshot(win, out / "speed.png")
+    assert "now download" in speed.bars.summary, speed.bars.summary  # what a screen reader says
     speed.bars._point_at(speed.bars.get_width() - 1)
     assert speed.bars.bar_at(speed.bars.get_width() - 1) == len(speed.bars.values) - 1
 
+    check_device_speeds(win, status, out)
     check_usage_tab(win, backend, phone["mac"], out)
     # The status can't be read: no speed "now", but the graph is back with the next one that can.
     win.hotspot_page.update(None, None)
     assert not win.hotspot_page.speed_group.get_visible(), "a speed with nothing known"
     win.hotspot_page.update(win.data, None)
     assert win.hotspot_page.speed_group.get_visible()
+    win.close()
+    pump(0.2)
+
+
+def check_device_speeds(win: TwinfiWindow, status: Status, out: Path) -> None:
+    """Which device uses the connection now, in the Devices list."""
+    phone, laptop = status["clients"]
+    now = time.clock_gettime(time.CLOCK_BOOTTIME) + 1000
+    laptop["download_bytes"], laptop["upload_bytes"] = 0, 0
+    win.speeds.add(status, now)
+    phone["download_bytes"] = (phone["download_bytes"] or 0) + 12_000_000
+    laptop["upload_bytes"] = 500_000
+    win.speeds.add(status, now + 5)
+    win.clients_page.update(status, None)
+    win.show_page("clients")
+    rows = win.clients_page.rows
+    assert "Using the most now" in badges(rows[phone["mac"]]), badges(rows[phone["mac"]])
+    assert "Using the most now" not in badges(rows[laptop["mac"]]), badges(rows[laptop["mac"]])
+    assert rows[laptop["mac"]].speed.get_label() == "Now ↓ 0 kbit/s ↑ 800 kbit/s", rows[laptop["mac"]].speed.get_label()
+    screenshot(win, out / "device-speeds.png")
+
+
+def check_shortcuts(app: Adw.Application, out: Path) -> None:
+    """Ctrl+1 to 4 go to the tabs, and every shortcut's action is there."""
+    win = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
+    win.present()
+    pump(0.5)
+    for shortcut in SHORTCUTS:
+        scope, _, action = shortcut.action.partition(".")
+        name, _, page = action.partition("::")
+        if scope == "win":
+            assert win.lookup_action(name) is not None, shortcut
+        if page:
+            win.activate_action("win.show-page", GLib.Variant("s", page))
+            assert win.stack.get_visible_child_name() == page, page
+    overlay = win.get_help_overlay()
+    assert overlay is not None, "no shortcuts window"
+    overlay.present()
+    pump(0.5)
+    screenshot(overlay, out / "shortcuts.png")
+    overlay.close()
     win.close()
     pump(0.2)
 
@@ -1197,6 +1240,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
         ("join notifications", lambda: check_joins(app)),
+        ("keyboard shortcuts", lambda: check_shortcuts(app, out)),
         ("about window", lambda: check_about(app, out)),
         ("system tray", lambda: check_tray(app)),
         ("tray icons", check_tray_icons),

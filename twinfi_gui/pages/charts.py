@@ -6,6 +6,8 @@ from typing import List, Optional, Sequence
 
 from gi.repository import Gdk, Graphene, Gtk
 
+from ..compat import describe
+
 HEIGHT = 110
 # How far each of a bar's top rows is set in: soft corners from plain rectangles (Gsk.RoundedRect
 # crashes from Python).
@@ -32,6 +34,7 @@ class Bars(Gtk.Widget):
         self.add_css_class("chart")
         self.values: Sequence[float] = ()
         self.tips: Sequence[str] = ()
+        self.summary = ""
         self._pointer: Optional[float] = None  # its x
         self.connect("query-tooltip", self._on_tooltip)
         motion = Gtk.EventControllerMotion()
@@ -39,9 +42,13 @@ class Bars(Gtk.Widget):
         motion.connect("leave", lambda *_: self._point_at(None))
         self.add_controller(motion)
 
-    def show_bars(self, values: Sequence[float], tips: Sequence[str]) -> None:
-        """``tips`` say what each bar is; "" where there is nothing to say."""
+    def show_bars(self, values: Sequence[float], tips: Sequence[str], summary: str) -> None:
+        """``tips`` say what each bar is; "" where there is nothing to say. ``summary`` is the graph in
+        words, for those who can't see it."""
         self.values, self.tips = values, tips
+        if summary != self.summary:
+            self.summary = summary
+            describe(self, summary)
         self.queue_draw()
         self.trigger_tooltip_query()
 

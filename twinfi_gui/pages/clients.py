@@ -10,8 +10,11 @@ from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Detect, Status
 
 from ..backend import Result
-from ..compat import esc
+from ..compat import describe, esc
 from ..helpers import (
+    Badge,
+    Speed,
+    busiest_device,
     client_address,
     client_badges,
     client_title,
@@ -19,6 +22,7 @@ from ..helpers import (
     data_cap_value,
     device_caps,
     device_icon,
+    device_speed,
     format_rate,
     guest_passes,
     saved_device,
@@ -45,7 +49,10 @@ class ClientRow:
             self.usage.add_css_class(style)
         self.badges = Badges()
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
-        for part in (self.title, self.usage, self.badges.widget):
+        self.speed = Gtk.Label(xalign=0, wrap=True)
+        for style in ("caption", "numeric"):
+            self.speed.add_css_class(style)
+        for part in (self.title, self.usage, self.speed, self.badges.widget):
             text.append(part)
         self.signal = Gtk.Image(valign=Gtk.Align.CENTER)
         row = Gtk.Box(spacing=12)
@@ -56,9 +63,16 @@ class ClientRow:
             row.append(w)
         self.widget.set_child(row)
 
-    def update(self, client: ClientJson, own_cap: Optional[int], pass_ends: Optional[str]) -> None:
+    def update(
+        self,
+        client: ClientJson,
+        own_cap: Optional[int],
+        pass_ends: Optional[str],
+        speed: Optional[Speed],
+        busiest: bool,
+    ) -> None:
         """``own_cap``: its own data cap in MB, if it has one (0: no cap for it); ``pass_ends``: when its
-        guest pass does, if it has one."""
+        guest pass does, if it has one; ``speed``: now, if known; ``busiest``: it uses most of it."""
         self.icon.set_from_icon_name(device_icon(client))
         self.title.set_label(client_title(client))
         # Without a name, its address tells it from the others.
@@ -69,7 +83,13 @@ class ClientRow:
         self.signal.set_from_icon_name(signal or None)
         self.signal.set_visible(bool(signal))
         self.signal.set_tooltip_text(f"{units.signal_quality(client['signal_dbm']).capitalize()} signal")
-        self.badges.show(client_badges(client, own_cap, pass_ends))
+        self.speed.set_label(device_speed(speed))
+        self.speed.set_visible(speed is not None)
+        badges = [Badge("Using the most now", "warning")] if busiest else []
+        self.badges.show(badges + client_badges(client, own_cap, pass_ends))
+        said = [self.title.get_label(), self.usage.get_label(), self.speed.get_label()]
+        signal_text = self.signal.get_tooltip_text() if signal else ""
+        describe(self.widget, ". ".join(t for t in (*said, signal_text, *(b.text for b in self.badges.shown)) if t))
 
 
 class ClientsPage:
@@ -200,7 +220,8 @@ class ClientsPage:
         self._sync_passes(passes)
 
     def _sync_rows(self, clients: List[ClientJson], caps: Mapping[str, int], passes: Mapping[str, str]) -> None:
-        seen = set()
+        seen, speeds = set(), self.window.speeds.devices
+        busiest = busiest_device(speeds)
         for client in clients:
             mac = client["mac"]
             seen.add(mac)
@@ -208,7 +229,7 @@ class ClientsPage:
                 self.rows[mac] = ClientRow()
                 self.group.add(self.rows[mac].widget)
                 self._listen()
-            self.rows[mac].update(client, caps.get(mac), passes.get(mac))
+            self.rows[mac].update(client, caps.get(mac), passes.get(mac), speeds.get(mac), mac == busiest)
         for mac in list(self.rows):
             if mac not in seen:
                 self.group.remove(self.rows.pop(mac).widget)
@@ -239,6 +260,7 @@ class ClientsPage:
                 self.unblock_buttons[mac] = button
                 self.blocked.add(row)
             self._label(self.blocked_rows[mac], mac)
+            describe(self.unblock_buttons[mac], f"Unblock {saved_device(mac, self._names)[0]}")
         self.blocked.set_visible(bool(self.blocked_rows))
 
     def _label(self, row: Adw.ActionRow, mac: str) -> None:
@@ -310,5 +332,6 @@ class ClientsPage:
                 group.add(row)
             title, named_mac = saved_device(mac, self._names)
             rows[mac].set_title(esc(title))
+            describe(buttons[mac], f"{label} for {title}")
             rows[mac].set_subtitle(esc(f"{named_mac} · {text}" if named_mac else text))
         group.set_visible(bool(rows))

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+from xml.sax.saxutils import escape
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
@@ -751,6 +752,7 @@ class SpeedTracker:
 
     def __init__(self) -> None:
         self.samples: List[Speed] = []
+        self.devices: Dict[str, Speed] = {}  # MAC -> its speed between the last two looks
         self.known = False  # does the driver report what devices use?
         self._hotspot = ""  # its started_at
         self._counts: Dict[str, Tuple[int, int]] = {}
@@ -764,6 +766,7 @@ class SpeedTracker:
         started = hotspot["started_at"] if hotspot else ""
         if started != self._hotspot:
             self.samples, self.known, self._hotspot, self._at = [], False, started, None
+            self.devices = {}
         counts = {
             c["mac"]: (c["download_bytes"], c["upload_bytes"])
             for c in data["clients"]
@@ -774,19 +777,27 @@ class SpeedTracker:
         if data["clients"] and not counts:  # the driver doesn't say, or it didn't this once
             if self._at is not None and now - self._at > SPEED_MAX_SECONDS:
                 self.samples, self.known, self._at = [], False, None
+                self.devices = {}
             return
         self.known = self.known or bool(counts)
         if self._at is not None:
             seconds = now - self._at
             if seconds < SPEED_MIN_SECONDS:
                 return
+            self.devices = {}
             if seconds <= SPEED_MAX_SECONDS:
-                last = self._counts
-                grown = [self._grown(last[mac], count) for mac, count in counts.items() if mac in last]
-                down, up = sum(d for d, _ in grown), sum(u for _, u in grown)
-                self.samples.append(Speed(down * 8 / seconds, up * 8 / seconds, self._at, now))
+                self._measure(counts, self._at, now)
         self.samples = [s for s in self.samples if s.end > now - SPEED_BARS * SPEED_BAR_SECONDS]
         self._counts, self._at = counts, now
+
+    def _measure(self, counts: Mapping[str, Tuple[int, int]], before: float, now: float) -> None:
+        """Each device's speed since the look at ``before``, and all of them together."""
+        for mac, count in counts.items():
+            if mac in self._counts:  # else it just joined: what it used before isn't of this time
+                down, up = (grown * 8 / (now - before) for grown in self._grown(self._counts[mac], count))
+                self.devices[mac] = Speed(down, up, before, now)
+        speeds = self.devices.values()
+        self.samples.append(Speed(sum(s.download for s in speeds), sum(s.upload for s in speeds), before, now))
 
     def bars(self) -> List[Optional[Speed]]:
         """The speed in each of the SPEED_BARS up to the last look; None where it isn't known."""
@@ -800,6 +811,94 @@ class SpeedTracker:
         if now[0] < before[0] or now[1] < before[1]:  # it reconnected: counted from 0 again
             return now
         return now[0] - before[0], now[1] - before[1]
+
+
+IDLE_BITS = 10_000  # below this, a device only keeps in touch
+BUSY_BITS = 1_000_000  # below this, a device slows nobody down
+
+
+def device_speed(speed: Optional[Speed]) -> str:
+    """A device's speed now, in its row; "" if it isn't known."""
+    if speed is None:
+        return ""
+    if speed.download + speed.upload < IDLE_BITS:
+        return "Not using data now"
+    return f"Now ↓ {format_speed(speed.download)} ↑ {format_speed(speed.upload)}"
+
+
+def busiest_device(devices: Mapping[str, Speed]) -> Optional[str]:
+    """The MAC of the device that uses more than half of what all use now, if that is a lot and there
+    are others: what to look at when the hotspot is slow."""
+    totals = {mac: speed.download + speed.upload for mac, speed in devices.items()}
+    if len(totals) < 2:
+        return None
+    busiest = max(totals, key=lambda mac: totals[mac])
+    return busiest if totals[busiest] >= BUSY_BITS and totals[busiest] > sum(totals.values()) / 2 else None
+
+
+# ── graphs in words, for screen readers ───────────────────────────────────────
+
+
+def speed_summary(bars: Sequence[Optional[Speed]]) -> str:
+    begin, now = "Speed over the last 5 minutes: ", bars[-1] if bars else None
+    if now is None:
+        return begin + "measuring"
+    peak = max(bar.download + bar.upload for bar in bars if bar)
+    return (
+        f"{begin}now download {format_speed(now.download)}, upload {format_speed(now.upload)}; "
+        f"peak {format_speed(peak)} together"
+    )
+
+
+def usage_summary(days: Sequence[DayUse]) -> str:
+    most = max(days, key=lambda use: use.used)
+    return (
+        f"Data used each day in the last {len(days)} days: today {units.data_size(days[-1].used)}; "
+        f"most on {day_text(most.day)}, {units.data_size(most.used)}; "
+        f"{units.data_size(sum(use.used for use in days))} in all"
+    )
+
+
+# ── keyboard shortcuts ────────────────────────────────────────────────────────
+
+
+class Shortcut(NamedTuple):
+    group: str
+    title: str
+    accels: Tuple[str, ...]
+    action: str = ""  # "": a page handles the keys itself
+
+
+SHORTCUTS = (
+    Shortcut("Go to", "Hotspot", ("<Control>1",), "win.show-page::hotspot"),
+    Shortcut("Go to", "Devices", ("<Control>2",), "win.show-page::clients"),
+    Shortcut("Go to", "Usage", ("<Control>3",), "win.show-page::usage"),
+    Shortcut("Go to", "Settings", ("<Control>4", "<Control>comma"), "win.show-page::settings"),
+    Shortcut("Go to", "Back to the list", ("Escape", "<Alt>Left")),
+    Shortcut("General", "Refresh", ("<Control>r", "F5"), "win.refresh"),
+    Shortcut("General", "Keyboard shortcuts", ("<Control>question", "F1"), "win.show-help-overlay"),
+    Shortcut("General", "Close the window", ("<Control>w",), "window.close"),
+    Shortcut("General", "Quit", ("<Control>q",), "app.quit"),
+)
+
+
+def shortcuts_ui() -> str:
+    """The shortcuts window as GtkBuilder XML: GTK < 4.14 can't be given its sections from code."""
+
+    def text(name: str, value: str) -> str:
+        return f'<property name="{name}">{escape(value)}</property>'
+
+    def row(shortcut: Shortcut) -> str:
+        keys = text("title", shortcut.title) + text("accelerator", " ".join(shortcut.accels))
+        return f'<child><object class="GtkShortcutsShortcut">{keys}</object></child>'
+
+    groups = ""
+    for group in dict.fromkeys(shortcut.group for shortcut in SHORTCUTS):
+        rows = "".join(row(shortcut) for shortcut in SHORTCUTS if shortcut.group == group)
+        groups += f'<child><object class="GtkShortcutsGroup">{text("title", group)}{rows}</object></child>'
+    section = f'<object class="GtkShortcutsSection">{text("section-name", "shortcuts")}{groups}</object>'
+    window = f'<object class="GtkShortcutsWindow" id="shortcuts">{text("modal", "1")}<child>{section}</child></object>'
+    return f"<interface>{window}</interface>"
 
 
 def addresses(hotspot: HotspotJson) -> str:

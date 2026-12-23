@@ -27,6 +27,8 @@ from typing import Callable, List, Optional, Sequence, Tuple, Union
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from .helpers import shortcuts_ui
+
 ADW_VERSION = (Adw.get_major_version(), Adw.get_minor_version())
 HAS_ENTRY_ROW = hasattr(Adw, "EntryRow")
 HAS_TOOLBAR_VIEW = hasattr(Adw, "ToolbarView")
@@ -175,6 +177,18 @@ def _sidebar(stack: Adw.ViewStack, title: Adw.WindowTitle) -> Gtk.Widget:
     stack.connect("notify::visible-child", show)
     sidebar.connect("row-selected", chosen)
     return sidebar
+
+
+def show_shortcuts_in(window: Gtk.ApplicationWindow) -> None:
+    """Give ``window`` the action win.show-help-overlay, which opens the keyboard shortcuts."""
+    shortcuts = Gtk.Builder.new_from_string(shortcuts_ui(), -1).get_object("shortcuts")
+    if isinstance(shortcuts, Gtk.ShortcutsWindow):
+        window.set_help_overlay(shortcuts)
+
+
+def describe(widget: Gtk.Widget, text: str) -> None:
+    """What a screen reader says for ``widget``: for a picture, or a button with only an icon."""
+    widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
 
 
 # ── rows ──────────────────────────────────────────────────────────────────────
