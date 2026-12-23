@@ -22,6 +22,7 @@ examples:
   sudo twinfi start                     start (keeps WiFi when the card allows it)
   sudo twinfi start --allow-disconnect  also allow modes that drop WiFi
   sudo twinfi stop
+  sudo twinfi restart                   apply changed settings
   twinfi status | twinfi clients
   sudo twinfi config --set ssid=MyHotspot
   sudo twinfi config --password-stdin
@@ -170,6 +171,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("detect", "Check what the WiFi hardware supports", "detect:cmd_detect", _json_option, ("iw",)),
     Command("start", "Start the hotspot", "hotspot:cmd_start", _start_arguments, ("iw", "ip")),
     Command("stop", "Stop the hotspot", "hotspot:cmd_stop", _stop_arguments),
+    Command("restart", "Stop the hotspot and start it again the same way", "hotspot:cmd_restart", tools=("iw", "ip")),
     Command(
         "run",
         "Start and supervise the hotspot in the foreground (used by the service)",

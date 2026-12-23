@@ -902,6 +902,8 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["timeout"], 180)
             self.b.stop()
             self.assertEqual(run.call_args.kwargs["timeout"], 120)
+            self.b.restart()
+            self.assertEqual(run.call_args.kwargs["timeout"], 240)
 
     def test_pkexec_failures(self) -> None:
         cases = [
@@ -928,9 +930,14 @@ class BackendTests(unittest.TestCase):
                 self.b.set_config({"band": "a"}).message, "Settings saved. Restart the hotspot to use them."
             )
             self.assertEqual(self.b.use_profile("travel").message, "Using profile “travel” from the next start.")
+            self.assertEqual(self.b.generate_password().message, "New password set. Restart the hotspot to use it.")
+            for result in (self.b.set_config({"band": "a"}), self.b.use_profile("t"), self.b.generate_password()):
+                self.assertTrue(result.restart)  # the window offers to do it
         now = subprocess.CompletedProcess([], 0, "", "")
         with mock.patch.object(subprocess, "run", return_value=now):
             self.assertEqual(self.b.set_config({"band": "a"}).message, "Settings saved.")
+            self.assertEqual(self.b.generate_password().message, "New password set.")
+            self.assertFalse(self.b.set_config({"band": "a"}).restart)
 
     def test_secrets(self) -> None:
         payload = documents.config_json(documents.status_config(), password="p4ssword")
@@ -990,6 +997,7 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.set_autostart(True), ["enable"]),
                 (lambda: self.b.set_autostart(False), ["disable"]),
                 (lambda: self.b.stop(), ["stop"]),
+                (lambda: self.b.restart(), ["restart"]),
                 (
                     lambda: self.b.set_schedule("22:00-06:00", "mon-fri"),
                     ["schedule", "22:00-06:00", "--days", "mon-fri"],
@@ -1021,6 +1029,7 @@ BASELINE_ADW = {
     "StatusPage",
     "Toast",
     "ToastOverlay",
+    "ToastPriority",
     "ViewStack",
     "ViewSwitcher",
     "ViewSwitcherPolicy",

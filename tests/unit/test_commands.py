@@ -98,6 +98,28 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.assertEqual(hotspot_cmd.cmd_stop(Args()), 0)
         self.assertEqual(order, ["guard", "hotspot"])
 
+    def test_restart_starts_as_before_with_the_active_profile(self) -> None:
+        running = make_state()
+        running.start_options = {"method": "p2p", "interface": "wlo1", "allow_disconnect": True, "profile": "travel"}
+        self.hotspot.current.return_value = running
+        self.hotspot.stop.return_value = running
+        self.hotspot.StartOptions = hotspot.StartOptions
+        self.hotspot.with_resume_options = hotspot.with_resume_options
+        self.hotspot.start.return_value.state.subnet = None
+        self.assertEqual(hotspot_cmd.cmd_restart(Args()), 0)
+        self.hotspot.stop.assert_called_once()
+        opts = self.hotspot.start.call_args[0][0]
+        self.assertEqual((opts.method, opts.interface, opts.allow_disconnect), ("p2p", "wlo1", True))
+        self.assertIsNone(opts.profile)  # `twinfi profile use` since then counts
+
+    def test_restart_starts_a_hotspot_that_is_off(self) -> None:
+        self.hotspot.current.return_value = None
+        self.hotspot.stop.return_value = None
+        self.hotspot.StartOptions = hotspot.StartOptions
+        self.hotspot.start.return_value.state.subnet = None
+        self.assertEqual(hotspot_cmd.cmd_restart(Args()), 0)
+        self.hotspot.start.assert_called_once()
+
 
 class ClientListTests(unittest.TestCase):
     def listing(self, *items: ClientJson) -> List[str]:

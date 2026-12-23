@@ -99,7 +99,7 @@ def cmd_update(args: Args) -> int:
     else:
         output.ok(f"twinfi {release.version} installed.")
     if hotspot.current():
-        output.info("The running hotspot uses the new version after a restart: sudo twinfi stop && sudo twinfi start")
+        output.info("The running hotspot uses the new version after a restart: sudo twinfi restart")
     output.blank()
     return 0
 

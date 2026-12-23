@@ -53,5 +53,5 @@ def cmd_profile(args: Args) -> int:
         store.save(config)
     output.ok(message)
     if action == "use" and hotspot.current():
-        output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
+        output.info("Restart the hotspot to apply: sudo twinfi restart")
     return 0

@@ -16,6 +16,7 @@ from ..helpers import (
     client_badges,
     client_title,
     client_usage,
+    data_cap_value,
     device_caps,
     device_icon,
     format_rate,
@@ -26,6 +27,8 @@ from ..helpers import (
 from ..protocols import Window
 from .device import DevicePage
 from .widgets import Badges
+
+Undo = Callable[[], Result]
 
 
 class ClientRow:
@@ -81,6 +84,8 @@ class ClientsPage:
         self.uncap_buttons: Dict[str, Gtk.Button] = {}
         self.pass_rows: Dict[str, Adw.ActionRow] = {}
         self.unpass_buttons: Dict[str, Gtk.Button] = {}
+        self._saved_limits: Mapping[str, int] = {}  # as shown, for Undo
+        self._saved_caps: Mapping[str, int] = {}
         self._listening = False
         self._names: Mapping[str, str] = {}  # MAC -> the name you gave the device
 
@@ -242,15 +247,29 @@ class ClientsPage:
         row.set_subtitle(esc(subtitle))
 
     def _sync_limits(self, limits: Mapping[str, int]) -> None:
+        self._saved_limits = limits
         texts = {mac: f"Limited to {format_rate(kbps)}" for mac, kbps in limits.items()}
         backend = self.window.backend
-        self._sync_saved(self.limits, self.limit_rows, self.unlimit_buttons, texts, "Remove limit", backend.unlimit)
+
+        def restore(mac: str) -> Undo:
+            kbps = self._saved_limits[mac]
+            return lambda: backend.limit(mac, kbps)
+
+        self._sync_saved(
+            self.limits, self.limit_rows, self.unlimit_buttons, texts, "Remove limit", backend.unlimit, restore
+        )
 
     def _sync_caps(self, caps: Mapping[str, int]) -> None:
+        self._saved_caps = caps
         texts = {mac: units.megabytes(mb) if mb else "No data cap" for mac, mb in caps.items()}
         backend = self.window.backend
+
+        def restore(mac: str) -> Undo:
+            value = data_cap_value(self._saved_caps[mac])
+            return lambda: backend.cap(mac, value)
+
         self._sync_saved(
-            self.caps, self.cap_rows, self.uncap_buttons, texts, "Remove cap", lambda mac: backend.cap(mac, "")
+            self.caps, self.cap_rows, self.uncap_buttons, texts, "Remove cap", lambda mac: backend.cap(mac, ""), restore
         )
 
     def _sync_passes(self, passes: Mapping[str, str]) -> None:
@@ -268,8 +287,14 @@ class ClientsPage:
         texts: Mapping[str, str],
         label: str,
         remove: Callable[[str], Result],
+        restore: Optional[Callable[[str], Undo]] = None,
     ) -> None:
-        """A row in ``group`` per device of ``texts`` (MAC -> what is saved for it), with a button to ``remove`` it."""
+        """A row in ``group`` per device of ``texts`` (MAC -> what is saved for it), with a button to ``remove``
+        it. ``restore`` gives what puts back what is saved for a device then."""
+
+        def removal(mac: str) -> None:
+            self.window.run_privileged(lambda: remove(mac), undo=restore(mac) if restore else None)
+
         for mac in list(rows):
             if mac not in texts:
                 group.remove(rows.pop(mac))
@@ -278,7 +303,7 @@ class ClientsPage:
             if mac not in rows:
                 row = Adw.ActionRow()
                 button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
-                button.connect("clicked", lambda _b, m=mac: self.window.run_privileged(lambda: remove(m)))
+                button.connect("clicked", lambda _b, m=mac: removal(m))
                 row.add_suffix(button)
                 rows[mac] = row
                 buttons[mac] = button

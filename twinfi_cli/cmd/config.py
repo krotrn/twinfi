@@ -177,7 +177,7 @@ def warn_unwatched(watched: List[str]) -> None:
         output.hint(f"A hotspot started with twinfi start or the app won't follow {them}.")
     elif hotspot.current() is not None and not guard.active() and not guard.service_watches():
         output.warn(f"No watcher runs for the hotspot, so it won't follow {them} unless sudo twinfi run started it.")
-        output.hint("Start it again to have it watched: sudo twinfi stop && sudo twinfi start")
+        output.hint("Start it again to have it watched: sudo twinfi restart")
 
 
 def show_profile(name: str, values: Mapping[str, object], reveal: bool) -> None:
@@ -233,7 +233,7 @@ def _change(settings: Dict[str, Optional[str]], generated: Optional[str]) -> Non
     if generated is not None:
         output.reveal_secret("New password", generated)
     if _needs_restart(before, config) and hotspot.current():
-        output.info("Restart the hotspot to apply: sudo twinfi stop && sudo twinfi start")
+        output.info("Restart the hotspot to apply: sudo twinfi restart")
     output.blank()
 
 

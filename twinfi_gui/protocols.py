@@ -56,8 +56,13 @@ class Window(Protocol):
     def run_async(self, work: Callable[[], T], done: Callable[[T], object], on_error: Callable[[Exception], T]) -> None:
         """Run ``work`` in a thread, then ``done`` with its result (or ``on_error``'s) on the main loop."""
 
-    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:
-        """Run a pkexec ``work`` while busy; report its outcome and refresh."""
+    def run_privileged(
+        self,
+        work: Callable[[], Result],
+        on_success: Optional[Callable[[], object]] = None,
+        undo: Optional[Callable[[], Result]] = None,
+    ) -> None:
+        """Run a pkexec ``work`` while busy; report its outcome, offering to ``undo`` it, and refresh."""
 
     def refresh(self) -> None:
         """Read the status again now."""
