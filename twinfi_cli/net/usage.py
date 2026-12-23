@@ -78,6 +78,11 @@ def over_cap(
     return over
 
 
+def total(usage: Mapping[str, UsageRecord], base: Optional[Mapping[str, int]] = None) -> int:
+    """Bytes all devices used together, since the start or since ``base``."""
+    return sum(since(usage, base or {}).values())
+
+
 def slowed_until(period: str) -> str:
     """How long a device past the data_cap stays slowed, with data_cap_period ``period``."""
     return "until midnight" if period == "daily" else "until the hotspot stops"

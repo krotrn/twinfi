@@ -67,6 +67,12 @@ def _show_hotspot(data: Status) -> None:
         output.detail(f"IPv6 {v6['prefix']}, gateway {v6.get('gateway')}")
     used = units.data_size(data["data_used_bytes"])
     output.detail(f"Clients connected: {len(data['clients'])}" + (f" · {used} used since the start" if used else ""))
+    if data["total_cap_bytes"]:
+        cap_used = units.data_size(data["total_cap_used_bytes"]) or "not counted"
+        # The settings in the status are the active profile's; another may run.
+        known = hs["profile"] in (None, data["config"]["active_profile"])
+        today = " today" if known and data["config"]["data_cap_period"] == "daily" else ""
+        output.detail(f"Total data cap: {cap_used} of {units.data_size(data['total_cap_bytes'])} used{today}")
     stops = units.clock(data["idle_stop_at"])
     if stops:
         output.detail(f"Stops at {stops} unless a device connects (idle_stop)")

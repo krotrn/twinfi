@@ -22,7 +22,7 @@ SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"}
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
-WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "client_caps"}
+WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
 
 def read_password_stdin() -> str:
@@ -67,6 +67,10 @@ _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
     "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
     "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
+    "total_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} for all devices together"),
+    "total_cap_action": lambda v: (
+        f"{v} (past total_cap {'the hotspot stops' if v == 'stop' else 'every device is slowed'})"
+    ),
     "data_cap_period": lambda v: (
         f"{v} (data_cap {'starts again at midnight' if v == 'daily' else 'lasts until the hotspot stops'})"
     ),
@@ -97,6 +101,7 @@ def unset_text(key: str) -> str:
         "guest_passes": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
+        "total_cap": "(off: no cap)",
     }.get(key, "(auto)")
 
 
@@ -158,7 +163,7 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
         output.ok(f"Set {key} = {shown} for profile '{model.active_name(config)}'")
     for message in applied:
         output.info(message)
-    watched = [key for key in ("idle_stop", "data_cap") if config.get(key) and key in settings]
+    watched = [key for key in ("idle_stop", "data_cap", "total_cap") if config.get(key) and key in settings]
     if "client_caps" in settings and any((config["client_caps"] or {}).values()):
         watched.append("client_caps")
     if "guest_passes" in settings and config["guest_passes"]:

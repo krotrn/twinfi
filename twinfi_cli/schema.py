@@ -28,6 +28,8 @@ class Settings(TypedDict):
     idle_stop: Optional[int]  # minutes with no device before the hotspot stops; None: never
     data_cap: Optional[int]  # MB each device may use before it is slowed; None: no cap
     data_cap_period: str  # "session" (until the hotspot stops) or "daily" (from midnight)
+    total_cap: Optional[int]  # MB all devices may use together, counted as data_cap_period says; None: no cap
+    total_cap_action: str  # past total_cap: "slow" (every device) or "stop" (the hotspot)
     isolate: bool  # devices on the hotspot can't reach each other
     ipv6: bool  # give devices IPv6 too (hostapd and Wi-Fi Direct modes)
     method: str  # "auto", "hostapd", "nmcli", "p2p" or "nmcli-single"
@@ -202,7 +204,7 @@ class ClientJson(TypedDict):
     # Since the hotspot started, both ways and across reconnects (counted by the watcher;
     # this connection's download + upload without one); None where the driver doesn't say.
     used_bytes: Optional[int]
-    capped: bool  # slowed for passing the data_cap
+    capped: bool  # slowed for passing the data_cap or the total_cap
     cap_bytes: Optional[int]  # its data cap: its own, else the profile's; None: none
     cap_used_bytes: Optional[int]  # what counts against it; None without a cap, or if not known
 
@@ -238,6 +240,10 @@ class Status(TypedDict):
     # Data every device used since the hotspot started, those gone included when a watcher
     # counted it; None while it's off or the driver doesn't say.
     data_used_bytes: Optional[int]
+    # The total_cap, and what all devices used of it; None while it's off, without a cap, or
+    # (the second) if it isn't known.
+    total_cap_bytes: Optional[int]
+    total_cap_used_bytes: Optional[int]
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
     schedule: ScheduleJson

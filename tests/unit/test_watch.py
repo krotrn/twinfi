@@ -16,7 +16,7 @@ from tests.support import isolate_paths
 from tests.unit.service_helpers import IFACE, make_state, stops_after
 from twinfi_cli import state as state_store
 from twinfi_cli.config import model, store
-from twinfi_cli.core import lock, paths
+from twinfi_cli.core import lock, output, paths
 from twinfi_cli.core.errors import AlreadyRunning, TwinfiError
 from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
@@ -762,6 +762,52 @@ class DataCapTests(unittest.TestCase):
             mock.patch.object(watch, "today", return_value=self.day),
         ):
             self.watcher._count_usage(st, self.mem)
+
+    def set_total(self, cap: str, action: str) -> None:
+        config = store.load()
+        model.set_field(config, "total_cap", cap)
+        model.set_field(config, "total_cap_action", action)
+        store.save(config)
+
+    def test_a_total_cap_slows_every_device(self) -> None:
+        self.set_total("3MB", "slow")
+        st, laptop = make_state(), "11:22:33:44:55:66"
+        self.count(st, None, (self.PHONE, 2_000_000), (laptop, 900_000))
+        self.slow.assert_not_called()
+        self.count(st, None, (laptop, 1_100_000))  # the phone left, but what it used counts
+        self.slow.assert_called_once_with(mock.ANY, {self.PHONE, laptop})
+        self.assertIsNone(self.mem.total_used_up)  # it goes on, slowly
+
+    def test_a_total_cap_stops_the_hotspot(self) -> None:
+        self.set_total("3MB", "stop")
+        st = make_state()
+        self.count(st, None, (self.PHONE, 2_000_000))
+        self.assertIsNone(self.mem.total_used_up)
+        self.count(st, None, (self.PHONE, 3_000_000))
+        self.slow.assert_not_called()
+        self.assertEqual(self.mem.total_used_up, 3)
+        with mock.patch.object(hotspot, "stop") as stop, mock.patch.object(hotspot, "request_stop") as request:
+            self.assertTrue(self.watcher._stop_used_up(3))
+            stop.assert_called_once()
+            request.assert_called_once()  # so nothing brings it back
+
+    def test_a_total_cap_a_day_starts_again_at_midnight(self) -> None:
+        self.set_total("3MB", "stop")
+        self.period, st = "daily", make_state(started_at=self.YESTERDAY)
+        self.count(st, None, (self.PHONE, 2_900_000))
+        self.day = date(2026, 1, 2)
+        self.count(st, None, (self.PHONE, 5_000_000))
+        self.assertIsNone(self.mem.total_used_up)
+
+    def test_says_once_when_most_of_the_total_cap_is_used(self) -> None:
+        self.set_total("10MB", "slow")
+        st = make_state()
+        with mock.patch.object(output, "info") as info:
+            for used in (7_000_000, 8_000_000, 8_500_000):
+                self.count(st, None, (self.PHONE, used))
+        said = [call.args[0] for call in info.call_args_list if "total_cap" in call.args[0]]
+        self.assertEqual(len(said), 1)
+        self.assertIn("80%", said[0])
 
     # Noon UTC: the same day in any time zone the tests run in.
     YESTERDAY = "2026-01-01T12:00:00+00:00"

@@ -19,7 +19,8 @@ Every few seconds the watcher checks that:
 
 It also counts the data each device uses (:mod:`twinfi_cli.net.usage`), for
 ``twinfi status``, and with the profile's ``data_cap`` set slows the devices
-that pass it.
+that pass it. With ``total_cap`` set, it slows every device or stops the
+hotspot once all of them together used that much.
 
 If any check fails it tears the hotspot down, lets the WiFi settle and starts
 it again. ``twinfi start`` runs the same watcher in the background (see
@@ -41,7 +42,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import IO, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
-from ..config import model, store
+from .. import units
+from ..config import model, store, validate
 from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
@@ -89,6 +91,8 @@ class Memory:
     history_elsewhere: bool = False  # another watcher keeps it (said once)
     history_saved: Optional[float] = None  # when the history was last saved
     cap_day: Optional[CapDay] = None  # where today began in ``usage`` (data_cap_period=daily)
+    total_said: bool = False  # that most of the total_cap is used
+    total_used_up: Optional[int] = None  # the total_cap (MB) that was used up, if that stops the hotspot
     hotspot: Optional[str] = None  # the started_at of the hotspot watched; see follow_hotspot
 
 
@@ -171,6 +175,12 @@ def device_caps(st: HotspotState) -> Dict[str, int]:
     return model.profile_or_active(store.load(), st.profile)["client_caps"] or {}
 
 
+def total_cap(st: HotspotState) -> Tuple[Optional[int], str]:
+    """The total_cap (MB) and total_cap_action of the profile ``st`` runs, read now, like :func:`data_cap`."""
+    settings = model.profile_or_active(store.load(), st.profile)
+    return settings["total_cap"], settings["total_cap_action"]
+
+
 def data_cap_period(st: HotspotState) -> str:
     """The data_cap_period of the profile ``st`` runs, read now, like :func:`data_cap`."""
     return model.profile_or_active(store.load(), st.profile)["data_cap_period"]
@@ -195,9 +205,9 @@ def _slow(st: HotspotState, over: Set[str]) -> None:
         slowed, released = hotspot.apply_data_cap(over)
     until = usage.slowed_until(data_cap_period(st))
     for mac in slowed:
-        output.info(f"{mac} used its data_cap; slowed to {clients.CAPPED_KBPS} Kbps {until}.")
+        output.info(f"{mac} is past the data cap; slowed to {clients.CAPPED_KBPS} Kbps {until}.")
     for mac in released:
-        output.info(f"{mac} is under the data_cap now; no longer slowed.")
+        output.info(f"{mac} is under the data cap now; no longer slowed.")
 
 
 def observe(st: Optional[HotspotState]) -> Observation:
@@ -221,6 +231,7 @@ def follow_hotspot(mem: Memory, started_at: str, own: Optional[str]) -> None:
         mem.usage = None
         mem.cap_day = None
         mem.idle_since = None
+        mem.total_said, mem.total_used_up = False, None
     mem.hotspot = started_at
 
 
@@ -438,6 +449,8 @@ class Watcher:
             if not action and st is not None:
                 self._count_usage(st, mem)
                 self._end_passes(st, mem)
+            if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
+                return 0
             idle = self._idle(st, mem) if not action and st is not None else None
             if idle and self._stop_idle(idle):
                 return 0
@@ -503,12 +516,28 @@ class Watcher:
                 _for_hotspot(st, lambda: state_store.save_usage(counted))
             base = day["base"] if data_cap_period(st) == "daily" else None
             over = usage.over_cap(counted, data_cap(st), base, device_caps(st))
+            if self._over_total(st, mem, usage.total(counted, base)):
+                over |= {*counted, *stations}
             if over != set(st.capped):
                 _slow(st, over)
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
             output.warn(f"Could not apply the data_cap: {exc.message}")
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("counting the data devices used", exc)
+
+    def _over_total(self, st: HotspotState, mem: Memory, used: int) -> bool:
+        """Did all devices together use up the total_cap (``used`` bytes), and does that slow them? With
+        total_cap_action=stop it is noted in ``mem`` instead. Says so once when most of it is used."""
+        cap, action = total_cap(st)
+        share = used / (cap * usage.MB) if cap else 0.0
+        mem.total_used_up = cap if action == "stop" and share >= 1 else None
+        if not cap or share < validate.TOTAL_CAP_WARN:
+            mem.total_said = False
+        elif not mem.total_said:
+            mem.total_said = True
+            then = "the hotspot stops" if action == "stop" else "every device is slowed"
+            output.info(f"{share:.0%} of the total_cap ({units.megabytes(cap)}) is used. When all of it is, {then}.")
+        return share >= 1 and action == "slow"
 
     def _note_history(self, st: HotspotState, mem: Memory, stations: Mapping[str, clients.StationStats]) -> None:
         """Add what devices used since the last count to today's history: noted in /run at once
@@ -580,8 +609,15 @@ class Watcher:
         return minutes if expired else None
 
     def _stop_idle(self, minutes: int) -> bool:
+        return self._stop_for(f"No device has been connected for {minutes} min (idle_stop)")
+
+    def _stop_used_up(self, cap: int) -> bool:
+        return self._stop_for(f"All devices together used {units.megabytes(cap)} (total_cap)")
+
+    @staticmethod
+    def _stop_for(why: str) -> bool:
         """Stop the hotspot as `twinfi stop` would, so nothing restarts it; False if it couldn't."""
-        output.info(f"No device has been connected for {minutes} min (idle_stop); stopping the hotspot.")
+        output.info(f"{why}; stopping the hotspot.")
         hotspot.request_stop()
         try:
             hotspot.stop()

@@ -354,6 +354,20 @@ class CapUsageTests(ServiceTestCase):
     def test_no_cap(self) -> None:
         self.assertEqual(set(self.caps().values()), {(None, None)})
 
+    def total(self, period: str = "session") -> Tuple[Optional[int], Optional[int]]:
+        config = store.load()
+        config["total_cap"], config["data_cap_period"] = 5, period
+        connected = [documents.client(self.PHONE, used_bytes=900)]
+        return overview.total_cap(config, make_state(), {self.PHONE: 700, self.LAPTOP: 50}, connected)
+
+    def test_all_devices_together(self) -> None:
+        self.assertEqual(overview.total_cap(store.load(), make_state(), {}, []), (None, None))
+        self.assertEqual(self.total(), (5_000_000, 950))
+        self.assertEqual(self.total("daily"), (5_000_000, None))  # no watcher noted the day
+        today = datetime.now().astimezone().date().isoformat()
+        state_store.save_cap_day({"day": today, "base": {self.PHONE: 600, self.LAPTOP: 50}})
+        self.assertEqual(self.total("daily"), (5_000_000, 300))
+
     def test_the_profiles_cap_and_a_devices_own(self) -> None:
         caps = self.caps(2, {self.PHONE: 5, self.LAPTOP: 0})
         self.assertEqual(caps[self.PHONE], (5_000_000, 900))

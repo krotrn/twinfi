@@ -10,10 +10,10 @@ from gi.repository import Adw, Gtk, Pango
 from twinfi_cli.schema import Detect, Status, StatusConfig
 
 from ..compat import copy_to_clipboard, describe, esc, switch_row
-from ..helpers import addresses, format_speed, speed_summary, stat_tiles, status_card, uplink
+from ..helpers import addresses, format_speed, speed_summary, stat_tiles, status_card, total_cap_usage, uplink
 from ..protocols import Window
 from .charts import ChartCard
-from .widgets import Tiles, clear
+from .widgets import CapCard, Tiles, clear
 
 
 class HotspotPage:
@@ -58,6 +58,8 @@ class HotspotPage:
         self.tile_group = Adw.PreferencesGroup()
         self.tile_group.add(self.tiles.widget)
         self.widget.add(self.tile_group)
+        self.cap_use = CapCard()
+        self.widget.add(self.cap_use.group)
         self.speed = ChartCard()
         self.speed.start.set_label("5 min ago")
         self.speed.end.set_label("Now")
@@ -166,6 +168,8 @@ class HotspotPage:
         tiles = stat_tiles(data, datetime.now(timezone.utc))
         self.tile_group.set_visible(bool(tiles))
         self.tiles.show(tiles)
+        cap = total_cap_usage(data)
+        self.cap_use.show(cap, cap is not None and cap.fraction >= 1)
 
     def _update_speed(self, on: bool) -> None:
         """All devices together: what they download and upload now, and both over the last minutes."""

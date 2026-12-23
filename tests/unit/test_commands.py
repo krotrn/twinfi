@@ -181,6 +181,8 @@ class RestartHintTests(unittest.TestCase):
         for key, value in (
             ("idle_stop", "30"),
             ("data_cap", "2GB"),
+            ("total_cap", "2GB"),
+            ("total_cap_action", "stop"),
             ("data_cap_period", "daily"),
             ("client_caps", "aa:bb:cc:dd:ee:ff=1GB"),
         ):
@@ -250,6 +252,10 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(config_cmd.display("metered", "yes"), "yes")
         self.assertIn("midnight", config_cmd.display("data_cap_period", "daily") or "")
         self.assertIn("hotspot stops", config_cmd.display("data_cap_period", "session") or "")
+        self.assertEqual(config_cmd.display("total_cap", 20_000), "20 GB for all devices together")
+        self.assertIn("off", config_cmd.unset_text("total_cap"))
+        self.assertIn("every device is slowed", config_cmd.display("total_cap_action", "slow") or "")
+        self.assertIn("the hotspot stops", config_cmd.display("total_cap_action", "stop") or "")
         caps = {"aa:bb:cc:dd:ee:ff": 1500, "11:22:33:44:55:66": 0}
         self.assertEqual(
             config_cmd.display("client_caps", caps), "aa:bb:cc:dd:ee:ff: 1.5 GB, 11:22:33:44:55:66: no cap"
