@@ -348,7 +348,12 @@ def _own_address(state: HotspotState) -> Optional[str]:
 def _pause_filters(ap_iface: str, pref: int, mac: str, gateway: Optional[str]) -> List[List[str]]:
     """No IP traffic to or from ``mac`` except DHCP with this computer, so it stays connected and
     keeps its address (port 67 elsewhere would be a way out). What isn't IP (the WPA handshake,
-    ARP) passes too."""
+    ARP) passes too.
+
+    ``police`` with one outcome either way, not plain "pass" and "drop": those need act_gact, which
+    not every kernel has, and this works wherever the speed limits do.
+    """
+    police = ["action", "police", "rate", "8kbit", "burst", "1k", "conform-exceed"]
     dhcp = [("ingress", ["src_mac", mac, "ip_proto", "udp", "dst_ip", "255.255.255.255", "dst_port", "67"])]
     if gateway:
         dhcp += [
@@ -357,15 +362,15 @@ def _pause_filters(ap_iface: str, pref: int, mac: str, gateway: Optional[str]) -
         ]
     add = ["tc", "filter", "add", "dev", ap_iface]
     passed = [
-        [*add, direction, "pref", str(pref), "protocol", "ip", "flower", *match, "action", "pass"]
+        [*add, direction, "pref", str(pref), "protocol", "ip", "flower", *match, *police, "pass/pass"]
         for direction, match in dhcp
     ]
     dropped: List[List[str]] = []
     for direction, device in (("ingress", "src_mac"), ("egress", "dst_mac")):
         base, match = [*add, direction], ["flower", device, mac]
         dropped += [
-            [*base, "pref", str(pref + 1), "protocol", "ip", *match, "action", "drop"],
-            [*base, "pref", str(pref + 2), "protocol", "ipv6", *match, "action", "drop"],
+            [*base, "pref", str(pref + 1), "protocol", "ip", *match, *police, "drop/drop"],
+            [*base, "pref", str(pref + 2), "protocol", "ipv6", *match, *police, "drop/drop"],
         ]
     return passed + dropped
 
@@ -385,7 +390,7 @@ def pause(state: HotspotState, mac: str) -> None:
             _delete_pause(state.ap_interface, pref)
             raise SetupError(
                 f"Could not pause {mac}: {result.message()}",
-                hints=["Needs tc flower support in the kernel (cls_flower, act_gact)."],
+                hints=["Needs tc flower support in the kernel (cls_flower, act_police)."],
             )
     state.paused[mac] = pref
 

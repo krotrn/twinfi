@@ -243,12 +243,12 @@ class ActionTests(unittest.TestCase):
         # DHCP first, so the device stays connected; then no IP either way. Nothing touches the
         # rest (EAPOL, ARP), and it all comes before the speed limits.
         self.assertEqual(
-            [("pass" in call, "drop" in call) for call in added], [(True, False)] * 3 + [(False, True)] * 4
+            [("pass/pass" in call, "drop/drop" in call) for call in added], [(True, False)] * 3 + [(False, True)] * 4
         )
         self.assertEqual({call.split("protocol ")[1].split()[0] for call in added}, {"ip", "ipv6"})
         self.assertLess(max(state.paused.values()) + 2, clients.PREF_BASE)
         # DHCP with this computer only: port 67 elsewhere would be a way out.
-        passed = [call for call in added if "pass" in call]
+        passed = [call for call in added if "pass/pass" in call]
         self.assertIn("dst_ip 255.255.255.255", passed[0])
         self.assertTrue("dst_ip 192.168.42.1" in passed[1] and "src_ip 192.168.42.1" in passed[2], passed)
         clients.resume(state, PHONE)
@@ -263,7 +263,7 @@ class ActionTests(unittest.TestCase):
             state = st("nmcli")
             state.gateway = None
             clients.pause(state, PHONE)
-            passed = [" ".join(call) for call in sh.matching("tc", "filter", "add") if "pass" in call]
+            passed = [" ".join(call) for call in sh.matching("tc", "filter", "add") if "pass/pass" in call]
             self.assertEqual(len(passed), passes)  # unknown: only what the device asks everyone
             self.assertEqual(sum("10.42.0.1 " in call for call in passed), passes - 1)
 
