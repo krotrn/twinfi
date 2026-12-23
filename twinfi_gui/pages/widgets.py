@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
-from gi.repository import Gdk, Gtk, Pango
+from gi.repository import Adw, Gdk, Gtk, Pango
 
 from ..compat import describe
-from ..helpers import Badge, StatTile
+from ..helpers import Badge, CapUsage, StatTile
 
 
 def clear(box: Gtk.Box) -> None:
@@ -80,6 +80,33 @@ class Tiles:
         tile.append(value)
         self.widget.append(Gtk.FlowBoxChild(child=tile, focusable=False))
         self.values[label] = value
+
+
+class CapCard:
+    """How much of a data cap is used, as a bar and in words."""
+
+    def __init__(self) -> None:
+        self.bar = Gtk.ProgressBar()
+        self.bar.add_css_class("cap-bar")
+        self.used = Gtk.Label(xalign=0, wrap=True)
+        self.used.add_css_class("numeric")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.add_css_class("card")
+        box.add_css_class("stat-tile")
+        box.append(self.used)
+        box.append(self.bar)
+        self.group = Adw.PreferencesGroup(title="Data cap")
+        self.group.add(box)
+
+    def show(self, usage: Optional[CapUsage], full: bool) -> None:
+        """``usage`` None: hidden. ``full``: devices are slowed for it."""
+        self.group.set_visible(usage is not None)
+        if usage is None:
+            return
+        self.used.set_label(usage.text)
+        self.bar.set_fraction(usage.fraction)
+        describe(self.bar, usage.text)
+        (self.bar.add_css_class if full else self.bar.remove_css_class)("full")
 
 
 class Badges:

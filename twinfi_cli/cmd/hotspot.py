@@ -88,7 +88,8 @@ def _start(opts: hotspot.StartOptions, as_json: bool) -> int:
 
 
 def _warn_unwatched(st: HotspotState) -> None:
-    """idle_stop and data_cap are the watcher's job: say so when nothing watches this hotspot."""
+    """idle_stop and the data caps are the watcher's job: say so when nothing watches this hotspot."""
+    total = watch.total_cap(st)[0]
     minutes, cap, own = watch.idle_minutes(st), watch.data_cap(st), any(watch.device_caps(st).values())
     if minutes:
         output.warn(f"idle_stop is {minutes} min, but nothing watches this hotspot, so it won't stop by itself.")
@@ -96,7 +97,9 @@ def _warn_unwatched(st: HotspotState) -> None:
         output.warn(f"data_cap is {units.megabytes(cap)}, but nothing watches this hotspot, so no device is slowed.")
     elif own:
         output.warn("Devices have their own data caps, but nothing watches this hotspot, so none is slowed.")
-    if minutes or cap or own:
+    if total:
+        output.warn(f"total_cap is {units.megabytes(total)}, but nothing watches this hotspot, so it isn't followed.")
+    if minutes or cap or own or total:
         output.hint("Start it with the watcher instead: sudo twinfi run (or sudo twinfi enable, at boot)")
 
 

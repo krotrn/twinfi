@@ -7,7 +7,7 @@ Shape on disk (config.json, world-readable)::
       "profiles": {"default": {"ssid": ..., "band": ..., "channel": ..., "width": ...,
                                "security": ..., "metered": ..., "method": ..., "interface": ..., "hidden": false,
                                "isolate": false, "ipv6": false, "idle_stop": null, "data_cap": null,
-                               "data_cap_period": "session",
+                               "data_cap_period": "session", "total_cap": null, "total_cap_action": "slow",
                                "allowed_macs": null, "blocked_macs": null,
                                "client_limits": null, "client_caps": null, "guest_passes": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
@@ -45,6 +45,8 @@ PROFILE_KEYS = (
     "idle_stop",
     "data_cap",
     "data_cap_period",
+    "total_cap",
+    "total_cap_action",
     "allowed_macs",
     "blocked_macs",
     "client_limits",
@@ -70,6 +72,8 @@ DEFAULT_PROFILE: Profile = {
     "idle_stop": None,  # minutes with no device connected before the watcher stops the hotspot; None: never
     "data_cap": None,  # MB each device may use before the watcher slows it; None: no cap
     "data_cap_period": "session",  # data_cap counts since the start; "daily": since midnight
+    "total_cap": None,  # MB all devices may use together, in the same period; None: no cap
+    "total_cap_action": "slow",  # past total_cap the watcher slows every device; "stop": it stops the hotspot
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
@@ -129,7 +133,7 @@ def _data_cap(val: object) -> Optional[int]:
 
 
 def _choice(key: str, val: object, default: str) -> str:
-    """band, channel, width, security, metered, data_cap_period or method."""
+    """band, channel, width, security, metered, data_cap_period, total_cap_action or method."""
     if val is None or val == "":
         return default
     try:
@@ -214,6 +218,8 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "idle_stop": _idle_stop(raw("idle_stop")),
         "data_cap": _data_cap(raw("data_cap")),
         "data_cap_period": _choice("data_cap_period", raw("data_cap_period"), DEFAULT_PROFILE["data_cap_period"]),
+        "total_cap": _data_cap(raw("total_cap")),
+        "total_cap_action": _choice("total_cap_action", raw("total_cap_action"), DEFAULT_PROFILE["total_cap_action"]),
         "allowed_macs": _mac_list(raw("allowed_macs")),
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
@@ -296,6 +302,8 @@ def settings_of(profile: Settings) -> Settings:
         "idle_stop": profile["idle_stop"],
         "data_cap": profile["data_cap"],
         "data_cap_period": profile["data_cap_period"],
+        "total_cap": profile["total_cap"],
+        "total_cap_action": profile["total_cap_action"],
         "allowed_macs": profile["allowed_macs"],
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],

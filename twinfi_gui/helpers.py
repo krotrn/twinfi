@@ -148,6 +148,15 @@ DATA_CAP_PERIOD = Choices.of(
 )
 
 
+TOTAL_CAP_ACTION = Choices.of(
+    validate.TOTAL_CAP_ACTIONS,
+    {
+        "slow": ("Slow all devices", "Enough for messages, not for video"),
+        "stop": ("Stop the hotspot", "Until you start it again"),
+    },
+)
+
+
 def security_note(security: str, method: str) -> str:
     """The Security row's subtitle: what the choice means with the chosen method."""
     if security == "auto" and method not in ("auto", "hostapd"):
@@ -213,6 +222,19 @@ def _cap_sizes(mb: Optional[int]) -> List[Choice]:
 def data_cap_options(mb: Optional[int]) -> Choices:
     """The data_cap row's choices, "no cap" first; a size set with the CLI is kept as a choice."""
     return Choices([Choice("off", "No cap", "Devices use as much as they like"), *_cap_sizes(mb)])
+
+
+TOTAL_CAP_PRESETS = (1000, 5000, 10000, 20000, 50000, 100000)  # MB
+
+
+def total_cap_options(mb: Optional[int]) -> Choices:
+    """The total_cap row's choices, "no cap" first; a size set with the CLI is kept as a choice."""
+    sizes = sorted(set(TOTAL_CAP_PRESETS) | ({mb} if mb else set()))
+    about = "Counted for all devices together"
+    return Choices(
+        [Choice("off", "No cap", "Devices together use as much as they like")]
+        + [Choice(str(size), units.megabytes(size), about) for size in sizes]
+    )
 
 
 def device_cap_value(mb: Optional[int]) -> str:
@@ -317,6 +339,8 @@ class NetworkForm:
     idle_stop: str  # "off" or minutes
     data_cap: str  # "off" or MB per device
     data_cap_period: str  # "session" or "daily"
+    total_cap: str  # "off" or MB for all devices
+    total_cap_action: str  # "slow" or "stop"
 
     def unwatched_note(self, autostart: Optional[AutostartJson]) -> Optional[str]:
         """What to say when this form asks for what only the watcher does, on a system where a
@@ -325,7 +349,10 @@ class NetworkForm:
             return None
         asked = [
             name
-            for name, value in (("Stop when unused", self.idle_stop), ("Data cap", self.data_cap))
+            for name, value in (
+                ("Stop when unused", self.idle_stop),
+                ("Data cap", self.data_cap if self.data_cap != "off" else self.total_cap),
+            )
             if value != "off"
         ]
         if not asked:
@@ -354,6 +381,8 @@ class NetworkForm:
             "idle_stop": self.idle_stop,
             "data_cap": self.data_cap,
             "data_cap_period": self.data_cap_period,
+            "total_cap": self.total_cap,
+            "total_cap_action": self.total_cap_action,
         }
 
 
@@ -519,10 +548,57 @@ def cap_usage(client: ClientJson, period: Optional[str]) -> Optional[CapUsage]:
     """How much of its data cap the device used (``period``: data_cap_period, None if not known);
     None without a cap, or if what it used isn't known."""
     cap, used = client["cap_bytes"], client["cap_used_bytes"]
-    if not cap or used is None:
-        return None
+    return _cap_use(cap, used, period) if cap and used is not None else None
+
+
+def _cap_use(cap: int, used: int, period: Optional[str]) -> CapUsage:
     amounts = " of ".join(units.data_size(count).replace(".0 ", " ") for count in (used, cap))
     return CapUsage(min(used / cap, 1.0), f"{amounts} used{_CAP_PERIODS.get(period or '', '')}")
+
+
+_TOTAL_CAP_ENDS = {"slow": "all devices are slowed", "stop": "the hotspot stops"}
+
+
+def total_cap_usage(data: Optional[Status]) -> Optional[CapUsage]:
+    """How much of the cap for all devices is used, and what happens then; None without one, or if it isn't known."""
+    cap = data["total_cap_bytes"] if data else None
+    used = data["total_cap_used_bytes"] if data else None
+    if not data or not cap or used is None:
+        return None
+    if _other_profile_runs(data):  # its settings aren't in the status
+        return _cap_use(cap, used, None)
+    config = data["config"]
+    use = _cap_use(cap, used, config["data_cap_period"])
+    ends = _TOTAL_CAP_ENDS.get(config["total_cap_action"])
+    if not ends:
+        return use
+    then = f"{ends[0].upper()}{ends[1:]}" if use.fraction >= 1 else f"When it's used up, {ends}"
+    return use._replace(text=f"{use.text}. {then}")
+
+
+class TotalCapTracker:
+    """When the cap for all devices is mostly, then all, used: news for the user, each once."""
+
+    def __init__(self) -> None:
+        self._share: Optional[float] = None  # as last seen; None: no running hotspot seen yet
+
+    def news(self, data: Optional[Status]) -> Optional[str]:
+        if data is None:
+            return None  # not known now
+        if not data["hotspot"]:
+            self._share = None
+            return None
+        cap, used = data["total_cap_bytes"], data["total_cap_used_bytes"]
+        share = used / cap if cap and used is not None else 0.0
+        before, self._share = self._share, share
+        if before is None:
+            return None
+        ends = _TOTAL_CAP_ENDS.get(data["config"]["total_cap_action"], "")
+        if before < 1 <= share:
+            return f"The hotspot's data cap is used up. {ends[:1].upper()}{ends[1:]}."
+        if before < validate.TOTAL_CAP_WARN <= share < 1:
+            return f"{share:.0%} of the hotspot's data cap is used. When all of it is, {ends}."
+        return None
 
 
 def device_limit(data: Status, client: ClientJson, connected: bool = True) -> Optional[int]:

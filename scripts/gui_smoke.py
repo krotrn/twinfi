@@ -119,6 +119,8 @@ def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
         idle_stop=45,  # not one of the app's presets
         data_cap=1500,  # nor this
         data_cap_period="daily",
+        total_cap=25_000,  # nor this
+        total_cap_action="stop",
         allowed_macs=["aa:bb:cc:dd:ee:ff"],
         blocked_macs=blocked_macs,
         # One connected device (its limit shows in its row) and one that isn't.
@@ -134,12 +136,15 @@ def smoke_status(
     stale: bool = False,
     idle_stop_at: Optional[str] = None,
     data_used_bytes: Optional[int] = None,
+    total_cap_used_bytes: Optional[int] = None,
 ) -> Status:
     return documents.status(
         hotspot=hotspot,
         clients=clients,
         idle_stop_at=idle_stop_at,
         data_used_bytes=data_used_bytes,
+        total_cap_bytes=25_000_000_000 if total_cap_used_bytes else None,
+        total_cap_used_bytes=total_cap_used_bytes,
         interfaces=[documents.interface("wlo1", "Home")],
         autostart=documents.autostart("systemd", enabled=False, running=False),
         config=config or smoke_config(),
@@ -175,7 +180,12 @@ DETECT_SINGLE = documents.detect(
 
 SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
     "on": (
-        smoke_status(smoke_hotspot(capped=["11:22:33:44:55:66"]), CLIENTS, data_used_bytes=1_287_612_188),
+        smoke_status(
+            smoke_hotspot(capped=["11:22:33:44:55:66"]),
+            CLIENTS,
+            data_used_bytes=1_287_612_188,
+            total_cap_used_bytes=21_300_000_000,
+        ),
         DETECT_OK,
     ),
     # idle_stop is on and nobody is connected: the Hotspot tab says when it stops.
@@ -622,7 +632,11 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     assert page._cap_choices.at(page.data_cap.get_selected()).label == "1.5 GB", page._cap_choices.labels
     assert DATA_CAP_PERIOD.at(page.cap_period.get_selected()).value == "daily", page.cap_period.get_selected()
     assert page.cap_period.get_visible(), "the cap's period hidden though a cap is set"
+    assert page._total_choices.at(page.total_cap.get_selected()).label == "25 GB", page._total_choices.labels
     page.data_cap.set_selected(page._cap_choices.index("off"))
+    assert page.cap_period.get_visible() and page.total_action.get_visible()  # the total cap needs them
+    page.total_cap.set_selected(page._total_choices.index("off"))
+    assert not page.total_action.get_visible()
     assert not page.cap_period.get_visible(), "the cap's period shown without a cap"
     page.data_cap.set_selected(page._cap_choices.index("2000"))
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
@@ -682,7 +696,7 @@ def check_device_cap(win: TwinfiWindow, backend: FakeBackend, mac: str, out: Pat
     device = open_device(win, mac)
     assert device.cap_choices.at(device.cap.get_selected()).label == "750 MB", device.cap_choices.labels
     assert device.cap_choices.at(0).label == "Profile's (1.5 GB)", device.cap_choices.labels
-    assert device.used.get_label() == "510 MB of 750 MB used today", device.used.get_label()
+    assert device.cap_use.used.get_label() == "510 MB of 750 MB used today", device.cap_use.used.get_label()
     assert not device.apply_cap.get_sensitive(), "Apply offered with nothing changed"
     screenshot(win, out / "device.png")
     for value, command in (("2000", ("cap", mac, "2000")), ("off", ("cap", mac, "off")), ("", ("uncap", mac))):
@@ -897,7 +911,7 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     win.refresh()
     pump(0.3)
     assert badge_texts(device.badges)[0] == "Not connected", badge_texts(device.badges)
-    assert not device.cap_use.get_visible(), "what a device used that has left"
+    assert not device.cap_use.group.get_visible(), "what a device used that has left"
     assert not device.disconnect.get_sensitive(), "can't disconnect what isn't connected"
     device.save_name.emit("clicked")
     pump(0.5)
@@ -954,7 +968,9 @@ def check_other_device(win: TwinfiWindow, backend: FakeBackend, status: Status, 
     device = open_device(win, laptop)
     assert device.name.get_text() == "" and device.rate.get_value() == 0, device.name.get_text()
     assert device.length.get_selected() == 1, "the last device's guest pass length"
-    assert device.bar.get_fraction() == 1 and device.bar.has_css_class("full"), device.bar.get_fraction()
+    assert device.cap_use.bar.get_fraction() == 1 and device.cap_use.bar.has_css_class("full"), (
+        device.cap_use.bar.get_fraction()
+    )
     screenshot(win, out / "device-capped.png")
     # Blocked while another device's page is open by then: that page stays.
     device.block.emit("clicked")
@@ -1223,6 +1239,7 @@ def check_settings(app: Adw.Application, out: Path) -> None:
     page._on_save("limits")
     pump(0.5)
     saved = backend.ran("config", "--set") or ()
+    assert {"total_cap=off", "total_cap_action=stop"} <= set(saved), saved
     limits = {"metered=yes", "idle_stop=off", "isolate=no", "data_cap=2000", "data_cap_period=session"}
     assert limits | {"allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66"} <= set(saved), saved
     assert not any(change.startswith(("ssid=", "security=", "ipv6=")) for change in saved), saved  # other pages'
@@ -1302,6 +1319,7 @@ def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: P
         assert page.title.get_label() == SSID and page.badge.get_label() == "On", page.title.get_label()
         assert ("Stops at" in page.subtitle.get_label()) == bool(status["idle_stop_at"]), page.subtitle.get_label()
         assert page.tiles.values["Devices"].get_label() == str(len(status["clients"]))
+        assert page.cap_use.group.get_visible() == bool(status["total_cap_bytes"]), "the total cap"
         assert (page.tiles.values["Data used"].get_label() != "–") == bool(status["data_used_bytes"])
     print("  toggle", flush=True)
     win.hotspot_page.toggle.emit("clicked")

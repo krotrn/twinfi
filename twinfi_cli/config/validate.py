@@ -29,6 +29,8 @@ SECURITY = ("auto", "wpa2")
 METERED = ("auto", "yes", "no")
 # What data_cap counts: "session", since the hotspot started; "daily", since midnight.
 DATA_CAP_PERIODS = ("session", "daily")
+TOTAL_CAP_ACTIONS = ("slow", "stop")
+TOTAL_CAP_WARN = 0.8  # the share of total_cap at which the watcher and the app say so
 # The longest guest pass, in minutes: 30 days.
 PASS_MAX_MINUTES = 30 * 24 * 60
 _PASS_RE = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?$")
@@ -254,13 +256,23 @@ def idle_stop(value: str) -> Optional[int]:
 def data_cap(value: str) -> Optional[int]:
     """How much each device may use before it is slowed, in MB ("500MB", "2GB", "1.5 GB"; a bare
     number is MB); None ("off"): no cap."""
+    return _size(value, "data_cap must be 'off' or a size per device")
+
+
+def total_cap(value: str) -> Optional[int]:
+    """How much all devices may use together, in MB, as :func:`data_cap` takes it; None ("off"): no cap."""
+    return _size(value, "total_cap must be 'off' or a size")
+
+
+def _size(value: str, must: str) -> Optional[int]:
+    """``value`` in MB, None if it says "off"; UsageError begins with what it ``must`` be."""
     value = value.strip().lower()
     if value in _FALSE:
         return None
     match = _DATA_CAP_RE.match(value) if value.isascii() else None
     mb = round(float(match.group(1)) * _MB_PER[match.group(2)]) if match else 0
     if not 1 <= mb <= DATA_CAP_MAX:
-        raise UsageError("data_cap must be 'off' or a size per device from 1MB to 1TB, such as 500MB or 2GB.")
+        raise UsageError(f"{must} from 1MB to 1TB, such as 500MB or 2GB.")
     return mb
 
 
@@ -268,6 +280,13 @@ def data_cap_period(value: str) -> str:
     value = value.strip().lower()
     if value not in DATA_CAP_PERIODS:
         raise UsageError("data_cap_period must be 'session' (until the hotspot stops) or 'daily' (from midnight).")
+    return value
+
+
+def total_cap_action(value: str) -> str:
+    value = value.strip().lower()
+    if value not in TOTAL_CAP_ACTIONS:
+        raise UsageError("total_cap_action must be 'slow' (every device) or 'stop' (the hotspot).")
     return value
 
 
@@ -290,6 +309,8 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "idle_stop": idle_stop,
     "data_cap": data_cap,
     "data_cap_period": data_cap_period,
+    "total_cap": total_cap,
+    "total_cap_action": total_cap_action,
     "allowed_macs": mac_list,
     "blocked_macs": mac_list,
     "client_limits": limit_map,
@@ -310,6 +331,7 @@ _UNSET: Dict[str, Value] = {
     "security": "auto",
     "metered": "auto",
     "data_cap_period": "session",
+    "total_cap_action": "slow",
 }
 
 

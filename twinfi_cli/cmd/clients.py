@@ -217,7 +217,7 @@ def _say_capped(st: HotspotState, mac: str, speed: Optional[int]) -> None:
     """``speed``: what ``mac`` runs at instead of its own limit, because of the data_cap."""
     if speed is not None:
         until = usage.slowed_until(watch.data_cap_period(st))
-        output.info(f"{mac} used its data_cap, so it stays at {speed} Kbps {until}.")
+        output.info(f"{mac} is past the data cap, so it stays at {speed} Kbps {until}.")
 
 
 _CHANGES: Dict[str, Callable[[HotspotState, str, Args], None]] = {

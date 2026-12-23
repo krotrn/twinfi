@@ -11,7 +11,7 @@ from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
 
 from ..backend import Result, TwinfiBackend
-from ..compat import EntryField, describe
+from ..compat import EntryField
 from ..helpers import (
     PASS_LENGTHS,
     Badge,
@@ -31,7 +31,7 @@ from ..helpers import (
     typed_limit,
 )
 from ..protocols import Window
-from .widgets import Badges, Setting, Tiles, back_button, back_on_keys
+from .widgets import Badges, CapCard, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
 Action = Callable[[TwinfiBackend, str], Result]  # on a device, by its MAC
@@ -83,18 +83,8 @@ class DevicePage:
         group = Adw.PreferencesGroup()
         group.add(self.tiles.widget)
         self.widget.add(group)
-        self.bar = Gtk.ProgressBar()
-        self.bar.add_css_class("cap-bar")
-        self.used = Gtk.Label(xalign=0, wrap=True)
-        self.used.add_css_class("numeric")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.add_css_class("card")
-        box.add_css_class("stat-tile")
-        box.append(self.used)
-        box.append(self.bar)
-        self.cap_use = Adw.PreferencesGroup(title="Data cap")
-        self.cap_use.add(box)
-        self.widget.add(self.cap_use)
+        self.cap_use = CapCard()
+        self.widget.add(self.cap_use.group)
 
         # Across connections, and hotspots.
         self.used_tiles = Tiles()
@@ -214,12 +204,7 @@ class DevicePage:
         self.used_tiles.show([since, *period_tiles(counted, date.today(), self.mac)])
 
         usage = cap_usage(client, config["data_cap_period"] if caps is not None else None)
-        self.cap_use.set_visible(usage is not None)
-        if usage is not None:
-            self.used.set_label(usage.text)
-            self.bar.set_fraction(usage.fraction)
-            describe(self.bar, usage.text)
-            (self.bar.add_css_class if client["capped"] else self.bar.remove_css_class)("full")
+        self.cap_use.show(usage, client["capped"])
 
         if start:
             self.length.set_selected(PASS_LENGTHS.index("3h"))

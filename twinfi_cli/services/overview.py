@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Mapping, Optional, Sequence
+from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -40,11 +40,16 @@ def idle_stop_at(live: HotspotState, config: Config) -> Optional[str]:
 def data_used(counted: Mapping[str, int], connected: Sequence[ClientJson]) -> Optional[int]:
     """Bytes all devices used since the start: what the watcher ``counted`` (MAC -> bytes),
     with the ``connected`` devices' own figures where they're higher; None if neither says."""
+    used = _used_by_device(counted, connected)
+    return sum(used.values()) if used else None
+
+
+def _used_by_device(counted: Mapping[str, int], connected: Sequence[ClientJson]) -> Dict[str, int]:
     used = dict(counted)
     for client in connected:
         if client["used_bytes"] is not None:
             used[client["mac"]] = max(used.get(client["mac"], 0), client["used_bytes"])
-    return sum(used.values()) if used else None
+    return used
 
 
 MIDNIGHT_GRACE = timedelta(minutes=2)  # by then a watcher has noted the new day
@@ -54,13 +59,14 @@ def _now() -> datetime:
     return datetime.now().astimezone()
 
 
-def _used_today(client: clients.Client, day: Optional[CapDay]) -> Optional[int]:
-    """What the device used since midnight by the watcher's note of the ``day``; None if there is none for today."""
-    if day is None or client.used_bytes is None:
+def _used_today(used: Mapping[str, int], day: Optional[CapDay]) -> Optional[int]:
+    """What the devices of ``used`` (MAC -> bytes since the start) used since midnight, by the
+    watcher's note of the ``day``; None if there is none for today."""
+    if day is None or not used:
         return None
     now = _now()
     if day["day"] >= now.date().isoformat():
-        return max(client.used_bytes - day["base"].get(client.mac, 0), 0)
+        return sum(max(count - day["base"].get(mac, 0), 0) for mac, count in used.items())
     just_past_midnight = (now - MIDNIGHT_GRACE).date() < now.date()
     return 0 if just_past_midnight and day["day"] == (now - MIDNIGHT_GRACE).date().isoformat() else None
 
@@ -77,7 +83,22 @@ def count_caps(config: Config, live: HotspotState, connected: Sequence[clients.C
         if not cap:
             continue
         client.cap_bytes = cap * usage.MB
-        client.cap_used_bytes = _used_today(client, day) if daily else client.used_bytes
+        used = {client.mac: client.used_bytes} if client.used_bytes is not None else {}
+        client.cap_used_bytes = _used_today(used, day) if daily else client.used_bytes
+
+
+def total_cap(
+    config: Config, live: HotspotState, counted: Mapping[str, int], connected: Sequence[ClientJson]
+) -> Tuple[Optional[int], Optional[int]]:
+    """The total_cap in bytes, and what all devices used of it, as :func:`count_caps`; None where there is none."""
+    settings = model.profile_or_active(config, live.profile)
+    if not settings["total_cap"]:
+        return None, None
+    daily = settings["data_cap_period"] == "daily"
+    used = _used_by_device(counted, connected)
+    return settings["total_cap"] * usage.MB, (
+        _used_today(used, state_store.load_cap_day()) if daily else data_used(counted, connected)
+    )
 
 
 def status() -> Status:
@@ -89,6 +110,7 @@ def status() -> Status:
     if live:
         count_caps(config, live, found)
     connected = [client.to_dict() for client in found]
+    cap, cap_used = total_cap(config, live, counted, connected) if live else (None, None)
     return {
         "active": live is not None,
         "stale": st is not None and live is None,
@@ -96,6 +118,8 @@ def status() -> Status:
         "clients": connected,
         "idle_stop_at": idle_stop_at(live, config) if live else None,
         "data_used_bytes": data_used(counted, connected) if live else None,
+        "total_cap_bytes": cap,
+        "total_cap_used_bytes": cap_used,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "schedule": schedule.info(),

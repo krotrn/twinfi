@@ -16,6 +16,7 @@ from ..helpers import (
     METERED,
     METHODS,
     SECURITY,
+    TOTAL_CAP_ACTION,
     WIDTHS,
     Choices,
     NetworkForm,
@@ -36,6 +37,7 @@ from ..helpers import (
     schedule_window,
     security_note,
     set_login_start,
+    total_cap_options,
 )
 from ..protocols import Window
 from .widgets import back_button, back_on_keys
@@ -73,7 +75,16 @@ PARTS = (
         "Access and limits",
         "Who may join, data caps, stopping when unused",
         "system-users-symbolic",
-        ("allowed_macs", "isolate", "metered", "idle_stop", "data_cap", "data_cap_period"),
+        (
+            "allowed_macs",
+            "isolate",
+            "metered",
+            "idle_stop",
+            "data_cap",
+            "total_cap",
+            "total_cap_action",
+            "data_cap_period",
+        ),
     ),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
@@ -206,6 +217,8 @@ class SettingsPage:
             self.metered,
             self.idle_stop,
             self.data_cap,
+            self.total_cap,
+            self.total_action,
             self.cap_period,
         )
         self._add_saved("limits", "Access and limits", SAVED, limits)
@@ -226,6 +239,8 @@ class SettingsPage:
             "idle_stop": self.idle_stop.get_selected,
             "data_cap": self.data_cap.get_selected,
             "data_cap_period": self.cap_period.get_selected,
+            "total_cap": self.total_cap.get_selected,
+            "total_cap_action": self.total_action.get_selected,
             "hidden": self.hidden.get_active,
             "isolate": self.isolate.get_active,
             "ipv6": self.ipv6.get_active,
@@ -243,6 +258,8 @@ class SettingsPage:
             self.idle_stop,
             self.data_cap,
             self.cap_period,
+            self.total_cap,
+            self.total_action,
         ):
             combo.connect("notify::selected", lambda *_: self._offer_save())
         for toggle in (self.hidden, self.isolate, self.ipv6):
@@ -272,6 +289,14 @@ class SettingsPage:
         self.data_cap_model = Gtk.StringList.new(self._cap_choices.labels)
         self.data_cap.set_model(self.data_cap_model)
         self.data_cap.connect("notify::selected", lambda *_: self._describe_data_cap())
+        self.total_cap = Adw.ComboRow(title="Data cap for the hotspot")
+        self._total_choices = total_cap_options(None)
+        self.total_cap_model = Gtk.StringList.new(self._total_choices.labels)
+        self.total_cap.set_model(self.total_cap_model)
+        self.total_cap.connect("notify::selected", lambda *_: self._describe_data_cap())
+        self.total_action = Adw.ComboRow(title="When it is used up")
+        self.total_action.set_model(Gtk.StringList.new(TOTAL_CAP_ACTION.labels))
+        self.total_action.connect("notify::selected", lambda *_: self._describe_data_cap())
         self.cap_period = Adw.ComboRow(title="Data cap lasts")
         self.cap_period.set_model(Gtk.StringList.new(DATA_CAP_PERIOD.labels))
         self.cap_period.connect("notify::selected", lambda *_: self._describe_cap_period())
@@ -404,7 +429,11 @@ class SettingsPage:
 
     def _describe_data_cap(self) -> None:
         self.data_cap.set_subtitle(self._cap_choices.at(self.data_cap.get_selected()).about)
-        self.cap_period.set_visible(self._chosen(self.data_cap, self._cap_choices) != "off")
+        self.total_cap.set_subtitle(self._total_choices.at(self.total_cap.get_selected()).about)
+        self.total_action.set_subtitle(TOTAL_CAP_ACTION.at(self.total_action.get_selected()).about)
+        total = self._chosen(self.total_cap, self._total_choices) != "off"
+        self.total_action.set_visible(total)
+        self.cap_period.set_visible(total or self._chosen(self.data_cap, self._cap_choices) != "off")
 
     def _describe_cap_period(self) -> None:
         self.cap_period.set_subtitle(DATA_CAP_PERIOD.at(self.cap_period.get_selected()).about)
@@ -472,6 +501,8 @@ class SettingsPage:
             self._sync("ipv6", self.ipv6.get_active(), bool(config.get("ipv6")), self.ipv6.set_active)
             self._sync_idle_stop(config.get("idle_stop"))
             self._sync_data_cap(config.get("data_cap"))
+            self._sync_total_cap(config["total_cap"])
+            self._sync_choice("total_cap_action", self.total_action, TOTAL_CAP_ACTION, config["total_cap_action"])
             self._sync_choice("data_cap_period", self.cap_period, DATA_CAP_PERIOD, config.get("data_cap_period"))
 
             hotspot = data.get("hotspot")
@@ -498,6 +529,14 @@ class SettingsPage:
             self.data_cap_model.splice(0, self.data_cap_model.get_n_items(), self._cap_choices.labels)
             self._synced.pop("data_cap", None)  # the positions moved: show the saved one
         self._sync_choice("data_cap", self.data_cap, self._cap_choices, value)
+
+    def _sync_total_cap(self, mb: Optional[int]) -> None:
+        value = data_cap_value(mb)
+        if value not in self._total_choices.values:
+            self._total_choices = total_cap_options(mb)
+            self.total_cap_model.splice(0, self.total_cap_model.get_n_items(), self._total_choices.labels)
+            self._synced.pop("total_cap", None)  # the positions moved: show the saved one
+        self._sync_choice("total_cap", self.total_cap, self._total_choices, value)
 
     def _sync_idle_stop(self, minutes: Optional[int]) -> None:
         value = idle_stop_value(minutes)
@@ -582,6 +621,8 @@ class SettingsPage:
             idle_stop=self._chosen(self.idle_stop, self._idle_choices),
             data_cap=self._chosen(self.data_cap, self._cap_choices),
             data_cap_period=self._chosen(self.cap_period, DATA_CAP_PERIOD),
+            total_cap=self._chosen(self.total_cap, self._total_choices),
+            total_cap_action=self._chosen(self.total_action, TOTAL_CAP_ACTION),
         )
 
         keys = next(part.keys for part in PARTS if part.name == name)

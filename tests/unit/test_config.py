@@ -167,6 +167,19 @@ class ValidateTests(unittest.TestCase):
         settings = model.settings_of(model.normalize({"data_cap_period": "daily"}))
         self.assertEqual(settings["data_cap_period"], "daily")
 
+    def test_total_cap(self) -> None:
+        self.assertEqual(validate.profile_value("total_cap", "20 GB"), 20_000)
+        self.assertIsNone(validate.profile_value("total_cap", "off"))
+        self.assertEqual(validate.profile_value("total_cap_action", "Stop"), "stop")
+        self.assertEqual(validate.profile_value("total_cap_action", None), "slow")
+        for key, bad in (("total_cap", "lots"), ("total_cap_action", "explode")):
+            with self.assertRaisesRegex(UsageError, f"^{key} must"):
+                validate.profile_value(key, bad)
+        config = model.normalize({"total_cap": 5000, "total_cap_action": "stop"})
+        self.assertEqual((config["total_cap"], config["total_cap_action"]), (5000, "stop"))
+        by_hand = model.normalize({"total_cap": [], "total_cap_action": 7})
+        self.assertEqual((by_hand["total_cap"], by_hand["total_cap_action"]), (None, "slow"))
+
     def test_client_caps(self) -> None:
         value = validate.profile_value("client_caps", "AA:BB:CC:DD:EE:FF=500MB, 11:22:33:44:55:66=off")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 500, "11:22:33:44:55:66": 0})

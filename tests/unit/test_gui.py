@@ -448,6 +448,8 @@ class BackendTests(unittest.TestCase):
             idle_stop="30",
             data_cap="2000",
             data_cap_period="daily",
+            total_cap="off",
+            total_cap_action="slow",
         )
         changes = form.changes()
         self.assertEqual(
@@ -468,6 +470,8 @@ class BackendTests(unittest.TestCase):
                 "idle_stop": "30",
                 "data_cap": "2000",
                 "data_cap_period": "daily",
+                "total_cap": "off",
+                "total_cap_action": "slow",
             },
         )
         for key, value in changes.items():  # the CLI accepts each of them
@@ -528,6 +532,8 @@ class BackendTests(unittest.TestCase):
             idle_stop="off",
             data_cap="off",
             data_cap_period="session",
+            total_cap="off",
+            total_cap_action="slow",
         )
         openrc = documents.autostart("openrc", enabled=True)
         self.assertIsNone(form.unwatched_note(openrc))  # nothing asks for the watcher
@@ -794,6 +800,47 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(tracker.known)
         tracker.add(failed, 101)  # it stopped saying
         self.assertEqual((tracker.samples, tracker.known), ([], False))
+
+    def total(self, used: Optional[int], action: str = "slow", period: str = "session") -> Status:
+        config = documents.status_config(total_cap=5000, total_cap_action=action, data_cap_period=period)
+        return documents.status(
+            hotspot=documents.hotspot(), config=config, total_cap_bytes=5_000_000_000, total_cap_used_bytes=used
+        )
+
+    def test_total_cap_usage(self) -> None:
+        self.assertIsNone(helpers.total_cap_usage(documents.status(hotspot=documents.hotspot())))
+        self.assertIsNone(helpers.total_cap_usage(self.total(None)))
+        use = helpers.total_cap_usage(self.total(1_000_000_000))
+        assert use is not None
+        self.assertEqual(
+            use, (0.2, "1 GB of 5 GB used since the hotspot started. When it's used up, all devices are slowed")
+        )
+        use = helpers.total_cap_usage(self.total(6_000_000_000, "stop", "daily"))
+        assert use is not None
+        self.assertEqual(use, (1.0, "6 GB of 5 GB used today. The hotspot stops"))
+        other = self.total(1_000_000_000)  # another profile runs: what comes then isn't known
+        assert other["hotspot"] is not None
+        other["config"]["profiles"], other["hotspot"]["profile"] = ["default", "travel"], "travel"
+        self.assertEqual((helpers.total_cap_usage(other) or ("", ""))[1], "1 GB of 5 GB used")
+
+    def test_total_cap_news(self) -> None:
+        tracker = helpers.TotalCapTracker()
+        self.assertIsNone(tracker.news(self.total(3_900_000_000)))
+        self.assertEqual(
+            tracker.news(self.total(4_100_000_000)),
+            "82% of the hotspot's data cap is used. When all of it is, all devices are slowed.",
+        )
+        self.assertIsNone(tracker.news(self.total(4_200_000_000)))  # said already
+        self.assertIsNone(tracker.news(None))  # the status couldn't be read
+        self.assertEqual(
+            tracker.news(self.total(5_000_000_000)), "The hotspot's data cap is used up. All devices are slowed."
+        )
+        self.assertIsNone(tracker.news(self.total(5_100_000_000)))
+        self.assertIsNone(tracker.news(self.total(0)))  # midnight: it starts again
+        self.assertIn("the hotspot stops", tracker.news(self.total(4_000_000_000, "stop")) or "")
+        tracker.news(documents.status())
+        # The app opens on a hotspot that is past it: the Hotspot tab shows that, it isn't news.
+        self.assertIsNone(tracker.news(self.total(4_500_000_000)))
 
     def test_speed_of_each_device(self) -> None:
         tracker = helpers.SpeedTracker()

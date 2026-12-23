@@ -20,6 +20,7 @@ from .helpers import (
     CapTracker,
     JoinTracker,
     SpeedTracker,
+    TotalCapTracker,
     capped_message,
     joined_message,
     load_gui_prefs,
@@ -58,6 +59,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self._told_about_tray = False
         self._joins = JoinTracker()
         self._caps = CapTracker()
+        self._total_cap = TotalCapTracker()
         self.notify_joins = load_gui_prefs().get("notify_joins", True)  # the Settings tab switches it
 
         self.hotspot_page = HotspotPage(self)
@@ -219,11 +221,14 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.update_tray()
         joined = self._joins.joined(data, time.monotonic())
         capped = self._caps.capped(data)
+        total = self._total_cap.news(data)
         if not self.notify_joins or data is None:
             return
         if joined:
             self.tell(joined_message(joined), "twinfi-joined")
-        if capped:
+        if total:
+            self.tell(total, "twinfi-total-cap")
+        elif capped:
             self.tell(capped_message(capped, data), "twinfi-capped")
 
     def _on_detect(self, detect: Optional[Detect]) -> None:
