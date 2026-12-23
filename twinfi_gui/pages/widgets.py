@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Sequence
 
-from gi.repository import Gtk, Pango
+from gi.repository import Gdk, Gtk, Pango
 
 from ..helpers import Badge, StatTile
 
@@ -15,6 +15,32 @@ def clear(box: Gtk.Box) -> None:
     while child is not None:
         box.remove(child)
         child = box.get_first_child()
+
+
+def back_button(label: str, back: Callable[[], object]) -> Gtk.Button:
+    """At the top of a page that was opened from a list: ``label`` names the list."""
+    content = Gtk.Box(spacing=6)
+    content.append(Gtk.Image(icon_name="go-previous-symbolic"))
+    content.append(Gtk.Label(label=label))
+    button = Gtk.Button(child=content, halign=Gtk.Align.START, margin_bottom=12)
+    button.set_tooltip_text(f"Back to {label}")
+    button.add_css_class("flat")
+    button.connect("clicked", lambda *_: back())
+    return button
+
+
+def back_on_keys(page: Gtk.Widget, back: Callable[[], object]) -> None:
+    """Escape and Alt+Left on ``page`` go back too."""
+
+    def pressed(_keys: Gtk.EventControllerKey, key: int, _code: int, state: Gdk.ModifierType) -> bool:
+        wanted = key == Gdk.KEY_Escape or (key == Gdk.KEY_Left and bool(state & Gdk.ModifierType.ALT_MASK))
+        if wanted:
+            back()
+        return wanted
+
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", pressed)
+    page.add_controller(keys)
 
 
 class Tiles:
