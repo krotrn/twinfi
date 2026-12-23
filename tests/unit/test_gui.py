@@ -24,7 +24,7 @@ from xml.etree import ElementTree
 from tests import documents
 from twinfi_cli import units
 from twinfi_cli.cmd import config as config_cmd
-from twinfi_cli.config import validate
+from twinfi_cli.config import model, validate
 from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
@@ -223,6 +223,8 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(helpers.load_gui_prefs(path), {})
             helpers.save_gui_prefs({"tray_hide_when_off": True}, path)
             self.assertEqual(helpers.load_gui_prefs(path), {"tray_hide_when_off": True})
+            helpers.save_gui_prefs({"guide_shown": True}, path)
+            self.assertEqual(helpers.load_gui_prefs(path), {"guide_shown": True})
             path.write_text("{not json")
             self.assertEqual(helpers.load_gui_prefs(path), {})
             path.write_text("[1]")
@@ -657,6 +659,35 @@ class BackendTests(unittest.TestCase):
         slowed = documents.client("aa", limit_kbps=256, capped=True)
         self.assertEqual(badges(slowed), [badge("Data cap used, slowed to 256 kbit/s", "warning")])
 
+    def test_the_guide_about_the_card(self) -> None:
+        def about(mode: str) -> helpers.GuideCard:
+            detect = documents.detect(documents.capability())
+            detect["verdict"]["mode"] = mode
+            return helpers.guide_card(detect)
+
+        self.assertEqual((about("ap+sta").can_host, about("ap+sta").disconnects), (True, False))
+        self.assertEqual((about("single").can_host, about("single").disconnects), (True, True))
+        self.assertFalse(about("unsupported").can_host)
+        unknown = helpers.guide_card(None)  # detect failed: the start will tell
+        self.assertTrue(unknown.can_host and unknown.disconnects)
+
+    def test_the_guide_checks_name_and_password(self) -> None:
+        self.assertIsNone(helpers.guide_problem("Café", "secret123", keep=False))
+        self.assertIn("1–32", helpers.guide_problem("", "secret123", keep=False) or "")
+        self.assertIn("8–63", helpers.guide_problem("Café", "short", keep=True) or "")
+        self.assertIn("8–63", helpers.guide_problem("Café", "", keep=False) or "")
+        self.assertIsNone(helpers.guide_problem("Café", "", keep=True))  # the current one
+
+    def test_who_gets_the_guide(self) -> None:
+        new = documents.status(config=documents.status_config(ssid=helpers.DEFAULT_SSID))
+        self.assertTrue(helpers.wants_guide(new, {}))
+        self.assertFalse(helpers.wants_guide(new, {"guide_shown": True}))
+        self.assertFalse(helpers.wants_guide(None, {}))
+        self.assertFalse(helpers.wants_guide(documents.status(config=documents.status_config(ssid="Mine")), {}))
+        on = documents.status(hotspot=documents.hotspot(), config=documents.status_config(ssid=helpers.DEFAULT_SSID))
+        self.assertFalse(helpers.wants_guide(on, {}))
+        self.assertEqual(helpers.DEFAULT_SSID, model.DEFAULT_PROFILE["ssid"])
+
     def test_downtime(self) -> None:
         self.assertEqual(helpers.downtime_text(None), "Its internet is on all day")
         self.assertEqual(helpers.downtime_text("21:00-07:00 daily"), "No internet 21:00–07:00, every day")
@@ -1057,6 +1088,12 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(cap(systemd=True, watched=True), "Data cap set.")
         self.assertIn("nothing watches this hotspot", cap(systemd=True, watched=False))
         self.assertIn("Start at boot", cap(systemd=False, watched=False))
+
+    def test_start_with_a_new_name_and_password(self) -> None:
+        with mock.patch.object(subprocess, "run", return_value=completed()) as run:
+            self.b.start(ssid="-Café", password="secret123")
+        self.assertEqual(run.call_args[0][0][2:], ["start", "--ssid=-Café", "--password-stdin"])
+        self.assertEqual(run.call_args.kwargs["input"], "secret123\n")  # never on the command line
 
     def test_start_waits_longer_than_other_actions(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:

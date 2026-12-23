@@ -291,12 +291,17 @@ class Spinner:
 class Dialog:
     """A titled dialog: adaptive Adw.Dialog (bottom sheet on phones) or a modal window."""
 
-    def __init__(self, parent: Gtk.Window, title: str, child: Gtk.Widget, width: int = 360):
+    def __init__(self, parent: Gtk.Window, title: str, child: Gtk.Widget, width: int = 360, height: int = -1):
+        """As high as ``child``, or ``height`` for one that changes; it scrolls in a lower window."""
         self.parent = parent
+        if height > 0:  # without one, Adw.Dialog shows a scrolling child at its least height
+            child = Gtk.ScrolledWindow(
+                child=child, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, vexpand=True
+            )
         content = toolbar(Adw.HeaderBar(), child)
         self.widget: Union[Adw.Dialog, Adw.Window]
         if HAS_DIALOG:
-            dialog = Adw.Dialog(title=title, content_width=width)
+            dialog = Adw.Dialog(title=title, content_width=width, content_height=height)
             dialog.set_child(content)
             self.widget = dialog
         else:
@@ -309,6 +314,9 @@ class Dialog:
             self.widget.present()
         else:
             self.widget.present(self.parent)
+
+    def close(self) -> None:
+        self.widget.close()
 
 
 _choosers: List[Gtk.FileChooserNative] = []  # those open: GTK doesn't hold on to them

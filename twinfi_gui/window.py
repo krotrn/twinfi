@@ -13,6 +13,7 @@ from twinfi_cli.schema import Detect, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, app_layout, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
+from .guide import Guide
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
     POLL_INTERVAL,
@@ -24,6 +25,8 @@ from .helpers import (
     capped_message,
     joined_message,
     load_gui_prefs,
+    save_gui_prefs,
+    wants_guide,
 )
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
@@ -57,6 +60,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self._last_refresh = 0.0
         self.tray: Optional[Tray] = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
+        self.guide: Optional[Guide] = None  # the last one opened
         self._joins = JoinTracker()
         self._caps = CapTracker()
         self._total_cap = TotalCapTracker()
@@ -101,6 +105,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         header.pack_start(self.spinner.widget)
         menu = Gio.Menu()
         menu.append("Refresh", "win.refresh")
+        menu.append("Setup Guide…", "win.guide")
         menu.append("Keyboard Shortcuts", "win.show-help-overlay")
         menu.append("About twinfi", "app.about")
         menu.append("Quit", "app.quit")
@@ -118,7 +123,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
         refresh.connect("activate", lambda *_: self.refresh())
         page = Gio.SimpleAction.new("show-page", GLib.VariantType.new("s"))
         page.connect("activate", show)
-        for action in (refresh, page):
+        guide = Gio.SimpleAction.new("guide", None)
+        guide.connect("activate", lambda *_: self.show_guide())
+        for action in (refresh, page, guide):
             self.add_action(action)
         show_shortcuts_in(self)
 
@@ -157,9 +164,11 @@ class TwinfiWindow(Adw.ApplicationWindow):
         work: Callable[[], Result],
         on_success: Optional[Callable[[], object]] = None,
         undo: Optional[Callable[[], Result]] = None,
+        on_failure: Optional[Callable[[Result], object]] = None,
     ) -> None:
         """Run a privileged backend call, show its outcome as a toast and refresh. The toast of a
-        success offers to ``undo`` it, or to restart the hotspot if the change waits for that."""
+        success offers to ``undo`` it, or to restart the hotspot if the change waits for that.
+        ``on_failure`` gets a failure instead of the toast."""
         if self.busy:
             self.toast("Please wait for the current action to finish.")
             return
@@ -170,7 +179,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
             offer = ("Restart Now", self.backend.restart) if result.restart else None
             if result.ok and undo is not None:
                 offer = ("Undo", undo)
-            if result.message:
+            if not result.ok and on_failure is not None:
+                on_failure(result)
+            elif result.message:
                 self.toast(result.message, self._offer(*offer) if offer else None)
             if result.ok and on_success:
                 on_success()
@@ -219,6 +230,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         for page in self.pages:
             page.update(self.data, self.detect)
         self.update_tray()
+        self._offer_guide()
         joined = self._joins.joined(data, time.monotonic())
         capped = self._caps.capped(data)
         total = self._total_cap.news(data)
@@ -231,10 +243,33 @@ class TwinfiWindow(Adw.ApplicationWindow):
         elif capped:
             self.tell(capped_message(capped, data), "twinfi-capped")
 
+    def _offer_guide(self) -> None:
+        """Open the setup guide by itself, once, for someone who hasn't set up a hotspot."""
+        if self.detect is None or not self.get_visible() or self.busy:
+            return
+        prefs = load_gui_prefs()
+        if not wants_guide(self.data, prefs):
+            return
+        try:
+            save_gui_prefs({**prefs, "guide_shown": True})
+        except OSError:
+            return  # it would open every time
+        self.show_guide()
+
+    def show_guide(self) -> None:
+        if self.data is None:
+            self.toast("Status unavailable: twinfi couldn't be run.")
+        elif self.data["hotspot"]:
+            self.toast("The hotspot is on already. Stop it to go through the setup again.")
+        else:
+            self.guide = Guide(self, self, self.data, self.detect)
+            self.guide.present()
+
     def _on_detect(self, detect: Optional[Detect]) -> None:
         self.detect = detect
         self.settings_page.update_hardware(self.detect)
         self.hotspot_page.update(self.data, self.detect)
+        self._offer_guide()
 
     def _on_close(self, *_: object) -> bool:
         if self.tray is not None and self.tray.available:

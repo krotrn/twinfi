@@ -528,11 +528,11 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(store.load()["password"])
 
     def test_generate_password(self) -> None:
-        pw = store.generate_password()
+        pw = validate.generate_password()
         self.assertEqual(len(pw), 16)
         validate.password(pw)
         self.assertFalse(set(pw) & set("Il1O0o"))
-        self.assertNotEqual(pw, store.generate_password())
+        self.assertNotEqual(pw, validate.generate_password())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from .. import units
-from ..config import model, store
+from ..config import model, store, validate
 from ..core import lock, output
 from ..core.errors import UsageError
 from ..core.output import C
@@ -228,7 +228,7 @@ def _requested(args: Args) -> Tuple[Dict[str, Optional[str]], Optional[str]]:
         settings[key] = value
     if args.password_stdin:
         settings["password"] = read_password_stdin()
-    generated = store.generate_password() if args.generate_password else None
+    generated = validate.generate_password() if args.generate_password else None
     if generated is not None:
         settings["password"] = generated
     return settings, generated

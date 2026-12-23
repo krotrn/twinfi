@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+import string
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Union
 
@@ -63,6 +65,12 @@ def password(value: str) -> str:
     if any(not (0x20 <= ord(ch) <= 0x7E) for ch in value):
         raise UsageError("WPA2 password must use printable ASCII characters only.")
     return value
+
+
+def generate_password(length: int = 16) -> str:
+    """Random WPA2 passphrase without look-alike characters, easy to type on a phone."""
+    alphabet = "".join(c for c in string.ascii_letters + string.digits if c not in "Il1O0o")
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def band(value: str) -> str:
@@ -359,6 +367,15 @@ _UNSET: Dict[str, Value] = {
     "data_cap_period": "session",
     "total_cap_action": "slow",
 }
+
+
+def problem(key: str, value: str) -> Optional[str]:
+    """What is wrong with ``value`` for the profile setting ``key``, in words; None if nothing is."""
+    try:
+        VALIDATORS[key](value)
+    except UsageError as exc:
+        return exc.message
+    return None
 
 
 def profile_value(key: str, value: Optional[str]) -> Value:

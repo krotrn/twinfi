@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .. import state as state_store
-from ..config import model, store
+from ..config import model, store, validate
 from ..core import fsutil, lock, log, output, paths
 from ..core.errors import HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from ..hw import capability, interfaces
@@ -51,7 +51,7 @@ def ensure_password(config: Config) -> Optional[str]:
     """Generate and save a random password if the active profile has none."""
     if config.get("password"):
         return None
-    password = store.generate_password()
+    password = validate.generate_password()
     model.set_field(config, "password", password)
     store.save(config)
     return password

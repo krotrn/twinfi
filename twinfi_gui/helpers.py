@@ -1228,9 +1228,56 @@ def gui_prefs_path(env: Mapping[str, str] = os.environ) -> Path:
     return Path(config) / "twinfi" / "gui.json"
 
 
+# ── the setup guide ───────────────────────────────────────────────────────────
+
+DEFAULT_SSID = "twinfi-hotspot"  # the CLI's: a name nobody has chosen
+
+
+class GuideCard(NamedTuple):
+    """What the Wi-Fi card can do, for the guide's first step."""
+
+    icon: str
+    title: str
+    text: str
+    can_host: bool
+    disconnects: bool  # only with "Allow disconnecting Wi-Fi", or perhaps
+
+
+def guide_card(detect: Optional[Detect]) -> GuideCard:
+    """``detect`` None: the card couldn't be checked."""
+    if detect is None:
+        text = "You can go on: starting the hotspot shows whether it works."
+        return GuideCard("dialog-question-symbolic", "Couldn't check your Wi-Fi card", text, True, True)
+    mode = detect["verdict"]["mode"]
+    if mode == "unsupported":
+        text = "A USB Wi-Fi adapter can. See USB Adapters under Hardware in Settings for ones that work."
+        return GuideCard("dialog-warning-symbolic", "This Wi-Fi card can't run a hotspot", text, False, False)
+    if mode == "single":
+        text = (
+            "It can't stay on Wi-Fi meanwhile, so your Wi-Fi disconnects while the hotspot runs. "
+            "Devices get internet if this computer has another connection, such as a cable."
+        )
+        return GuideCard("network-wireless-hotspot-symbolic", "Your Wi-Fi card can run a hotspot", text, True, True)
+    text = "It runs a hotspot and stays connected to Wi-Fi at the same time."
+    return GuideCard("emblem-ok-symbolic", "Your Wi-Fi card is ready", text, True, False)
+
+
+def guide_problem(ssid: str, password: str, keep: bool) -> Optional[str]:
+    """What is wrong with the name or the password chosen; ``keep``: an empty one keeps the current one."""
+    return validate.problem("ssid", ssid) or (None if keep and not password else validate.problem("password", password))
+
+
+def wants_guide(data: Optional[Status], prefs: GuiPrefs) -> bool:
+    """Is this someone who hasn't set up a hotspot, nor seen the guide?"""
+    if not data or data["hotspot"] or prefs.get("guide_shown"):
+        return False
+    return data["config"]["ssid"] == DEFAULT_SSID
+
+
 class GuiPrefs(TypedDict, total=False):
     tray_hide_when_off: bool  # let the panel hide the tray icon while the hotspot is off
     notify_joins: bool  # say when a device joins the hotspot (default: yes)
+    guide_shown: bool  # the setup guide opened by itself once
 
 
 def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
@@ -1242,11 +1289,13 @@ def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
     prefs: GuiPrefs = {}
     if not isinstance(saved, dict):
         return prefs
-    hide, notify = saved.get("tray_hide_when_off"), saved.get("notify_joins")
+    hide, notify, guide = (saved.get(key) for key in ("tray_hide_when_off", "notify_joins", "guide_shown"))
     if isinstance(hide, bool):
         prefs["tray_hide_when_off"] = hide
     if isinstance(notify, bool):
         prefs["notify_joins"] = notify
+    if isinstance(guide, bool):
+        prefs["guide_shown"] = guide
     return prefs
 
 
