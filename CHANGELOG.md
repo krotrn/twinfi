@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 - A page for each connected device in the app: its connection in numbers, how
   much of its data cap it used, its name, speed limit and data cap, and
   disconnecting or blocking it. Choose a device to open it.
+- The app's Settings are split into short pages, each with its own Save button.
+  The list says which pages have changes that aren't saved.
 - An IPv6 switch in the app's Settings (the `ipv6` setting), and the devices'
   IPv6 network among the technical details of a running hotspot.
 - A Usage tab in the app: data used today, in the last 7 and 30 days, each day

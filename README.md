@@ -388,7 +388,7 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   *Settings*, *Notifications*, *Device news*).
 - **Usage**: the data used today, in the last 7 and 30 days, each day as a
   graph, and by device, as `twinfi usage` counts it.
-- **Settings**: network name, password (or a new random one), band,
+- **Settings**, in short pages: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, IPv6, *Stop when unused*, the devices allowed to join, profiles
   (create and delete), notifications, a schedule (start and stop at set

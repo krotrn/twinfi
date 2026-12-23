@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Callable, List, Optional
 
-from gi.repository import Adw, Gdk, Gtk, Pango
+from gi.repository import Adw, Gtk, Pango
 
 from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
@@ -31,7 +31,7 @@ from ..helpers import (
     typed_limit,
 )
 from ..protocols import Window
-from .widgets import Badges, Setting, Tiles
+from .widgets import Badges, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
 
@@ -50,24 +50,10 @@ class DevicePage:
         self._build_numbers()
         self._build_settings()
         self._build_actions()
-        keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
-        self.widget.add_controller(keys)
-
-    def _on_key(self, _keys: Gtk.EventControllerKey, key: int, _code: int, state: Gdk.ModifierType) -> bool:
-        """Escape and Alt+Left go back."""
-        back = key == Gdk.KEY_Escape or (key == Gdk.KEY_Left and bool(state & Gdk.ModifierType.ALT_MASK))
-        if back:
-            self.close()
-        return back
+        back_on_keys(self.widget, closed)
 
     def _build_header(self) -> None:
-        arrow = Gtk.Box(spacing=6)
-        arrow.append(Gtk.Image(icon_name="go-previous-symbolic"))
-        arrow.append(Gtk.Label(label="Devices"))
-        self.back = Gtk.Button(child=arrow, halign=Gtk.Align.START, margin_bottom=12)
-        self.back.add_css_class("flat")
-        self.back.connect("clicked", lambda *_: self.close())
+        self.back = back_button("Devices", self.close)
         self.icon = Gtk.Image(pixel_size=32, valign=Gtk.Align.CENTER)
         self.icon.add_css_class("device-icon")
         self.title = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)

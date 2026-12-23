@@ -78,7 +78,7 @@ from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_in
 from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
-from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
+from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
@@ -935,6 +935,7 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
     pump(0.8)
     win.show_page("settings")
     page = win.settings_page
+    page.open("schedule")
     assert page.schedule_row.get_title() == "No schedule", page.schedule_row.get_title()
     assert not page.schedule_remove.get_visible(), "Remove shown without a schedule"
     # Setting one can stop a running hotspot there and then: it says so beforehand.
@@ -947,7 +948,7 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
     page.schedule_off.set_text("6:00")
     page.schedule_days.set_selected(page._schedule_days.index("mon-fri"))
     # Saving the network settings keeps what is typed here, and a refresh too.
-    page._on_save()
+    page._on_save("network")
     pump(0.5)
     assert page.schedule_on.get_text() == "22:00", page.schedule_on.get_text()
     page._on_set_schedule()
@@ -956,13 +957,13 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
 
     # Days set with the CLI, which the app doesn't offer.
     status["schedule"] = {"on": "07:30", "off": "18:00", "days": "mon,wed-fri"}
-    page._forget_synced(schedule=True)
+    page._forget_synced(SCHEDULE_KEYS)
     win.refresh()
     pump(0.5)
     assert page.schedule_row.get_title() == "On 07:30–18:00, Mon, Wed–Fri", page.schedule_row.get_title()
     assert page.schedule_on.get_text() == "07:30", page.schedule_on.get_text()
     assert page._schedule_days.at(page.schedule_days.get_selected()).value == "mon,wed-fri", page._schedule_days.values
-    screenshot(page.schedule, out / "settings-schedule.png")
+    screenshot(win, out / "settings-schedule.png")
     page.schedule_off.set_text("19:00")  # being typed: a refresh leaves it
     win.refresh()
     pump(0.5)
@@ -980,12 +981,29 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
 
 
 def check_save_offered(page: SettingsPage) -> None:
-    """Save lights up with a change, and goes out when it's undone."""
-    assert not page.save_btn.get_sensitive(), "Save offered with nothing changed"
+    """Save lights up with a change on its own page only, and goes out when it's undone."""
+    network, radio = page.save_buttons["network"], page.save_buttons["radio"]
+    assert not network.get_sensitive(), "Save offered with nothing changed"
     page.ssid.set_text("Other")
-    assert page.save_btn.get_sensitive(), "Save not offered after a change"
+    assert network.get_sensitive() and not radio.get_sensitive(), "Save not offered after a change, or elsewhere too"
+    assert page.part_rows["network"].get_subtitle() == "Changes not saved", page.part_rows["network"].get_subtitle()
     page.ssid.set_text(SSID)
-    assert not page.save_btn.get_sensitive(), "Save still offered after undoing the change"
+    assert not network.get_sensitive(), "Save still offered after undoing the change"
+
+
+def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Every page opens from the list and leads back to it."""
+    win.show_page("settings")
+    pump(0.3)
+    for name, row in page.part_rows.items():
+        row.emit("activated")
+        pump(0.3)
+        assert page.widget.get_visible_child_name() == name, page.widget.get_visible_child_name()
+        needed = page.pages[name].measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        assert needed <= 360, f"{name} needs {needed}px"
+        screenshot(win, out / f"settings-{name}.png")
+        find(page.pages[name], Gtk.Button).emit("clicked")
+        assert page.widget.get_visible_child_name() == "list", page.widget.get_visible_child_name()
 
 
 def check_saved_elsewhere(app: Adw.Application) -> None:
@@ -1000,11 +1018,15 @@ def check_saved_elsewhere(app: Adw.Application) -> None:
     win.refresh()
     pump(0.5)
     assert page._channels.at(page.channel.get_selected()).value == "6", page._channels.values
-    assert not page.save_btn.get_sensitive(), "Save offered after a change made elsewhere"
+    offered = [name for name, button in page.save_buttons.items() if button.get_sensitive()]
+    assert not offered, f"Save offered after a change made elsewhere: {offered}"
     config["interface"] = "wlan9"  # unplugged
     win.refresh()
     pump(0.5)
-    assert page.iface.get_selected() == 0 and page.save_btn.get_sensitive(), "a missing interface can't be replaced"
+    assert page.iface.get_selected() == 0 and page.save_buttons["radio"].get_sensitive(), (
+        "a missing interface can't be replaced"
+    )
+    assert page.part_rows["radio"].get_subtitle() != "Changes not saved", "nobody changed the interface"
     win.close()
     pump(0.2)
 
@@ -1025,6 +1047,9 @@ def check_widths(app: Adw.Application, out: Path) -> None:
         assert needed <= win.stack.get_width(), f"{width}px: the page needs {needed}, has {win.stack.get_width()}"
         assert win.get_width() <= width, f"{width}px: the window grew to {win.get_width()}"
         screenshot(win, out / f"width-{width}.png")
+        win.show_page("settings")
+        needed = win.settings_page.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        assert needed <= win.stack.get_width(), f"{width}px: settings need {needed}, has {win.stack.get_width()}"
         win.show_page("usage")
         pump(0.3)
         needed = win.usage_page.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
@@ -1046,7 +1071,20 @@ def check_method_notes(page: SettingsPage) -> None:
     assert "WPA2 only" in (page.security.get_subtitle() or ""), page.security.get_subtitle()
 
 
-def check_settings(app: Adw.Application) -> None:
+def check_other_saves(page: SettingsPage, backend: FakeBackend) -> None:
+    """The radio's settings, then the network's with a new password."""
+    page._on_save("radio")
+    pump(0.5)
+    assert "ipv6=yes" in (backend.ran("config", "--set") or ()), backend.commands[-1]
+    page.password.set_text("kd7Ws3qPzT9mXbR2")
+    page._on_save("network")
+    pump(0.5)
+    saved = backend.ran("config", "--set") or ()
+    assert "security=auto" in saved and "ssid=Not saved yet" in saved, saved
+    assert not page.password.get_text(), "the password is still in its field"
+
+
+def check_settings(app: Adw.Application, out: Path) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
 
@@ -1063,9 +1101,10 @@ def check_settings(app: Adw.Application) -> None:
     assert page.isolate.get_active(), "isolate not shown from the profile"
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
+    check_setting_pages(win, page, out)
     check_save_offered(page)
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
-    page._on_save()
+    page._on_save("limits")
     pump(0.3)
     assert not backend.ran("config", "--set"), "saved a list with a bad MAC address"
     page.allowed.set_text("AA-BB-CC-DD-EE-FF 11:22:33:44:55:66")
@@ -1075,17 +1114,15 @@ def check_settings(app: Adw.Application) -> None:
     page.isolate.set_active(False)
     page.ipv6.set_active(True)
     check_data_cap_rows(page)
-    page._on_save()
+    page.ssid.set_text("Not saved yet")
+    page._on_save("limits")
     pump(0.5)
-    saved = backend.ran("config", "--set")
-    assert saved and "security=auto" in saved, saved
-    assert "metered=yes" in saved, saved
-    assert "idle_stop=off" in saved, saved
-    assert "isolate=no" in saved and "ipv6=yes" in saved, saved
-    assert "data_cap=2000" in saved, saved
-    assert "data_cap_period=session" in saved, saved
-    assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
-
+    saved = backend.ran("config", "--set") or ()
+    limits = {"metered=yes", "idle_stop=off", "isolate=no", "data_cap=2000", "data_cap_period=session"}
+    assert limits | {"allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66"} <= set(saved), saved
+    assert not any(change.startswith(("ssid=", "security=", "ipv6=")) for change in saved), saved  # other pages'
+    assert page.ssid.get_text() == "Not saved yet", page.ssid.get_text()
+    check_other_saves(page, backend)
     page._on_generate_password()
     pump(0.5)
     assert backend.ran("config", "--generate-password"), backend.commands
@@ -1121,7 +1158,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("settings saved elsewhere", lambda: check_saved_elsewhere(app)),
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
-        ("settings", lambda: check_settings(app)),
+        ("settings", lambda: check_settings(app, out)),
         ("usage", lambda: check_usage(app, out)),
         ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),

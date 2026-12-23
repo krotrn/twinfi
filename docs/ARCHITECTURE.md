@@ -386,7 +386,7 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
-  settings.py   network settings, profiles, schedule, start at boot and login, hardware report
+  settings.py   a list of pages (PARTS): network, radio, limits (each saves its own settings), profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 data/style.css  the app's own styling: only libadwaita's colours, only GTK 4.6 CSS
 compat.py     newest libadwaita widget when available, fallback otherwise

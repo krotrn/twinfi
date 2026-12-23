@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence, Set, TypeVar
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple, TypeVar
 
 from gi.repository import Adw, Gtk
 
@@ -38,8 +38,51 @@ from ..helpers import (
     set_login_start,
 )
 from ..protocols import Window
+from .widgets import back_button, back_on_keys
 
 T = TypeVar("T")
+
+
+class Part(NamedTuple):
+    """A page of the Settings tab, opened from its list."""
+
+    name: str
+    title: str
+    about: str
+    icon: str
+    keys: Tuple[str, ...] = ()  # the profile's settings its Save button saves
+
+
+PARTS = (
+    Part(
+        "network",
+        "Network",
+        "Name, password and security",
+        "network-wireless-symbolic",
+        ("ssid", "security", "hidden"),
+    ),
+    Part(
+        "radio",
+        "Radio",
+        "Band, channel, speed, method and IPv6",
+        "network-cellular-signal-excellent-symbolic",
+        ("band", "channel", "width", "method", "interface", "ipv6"),
+    ),
+    Part(
+        "limits",
+        "Access and limits",
+        "Who may join, data caps, stopping when unused",
+        "system-users-symbolic",
+        ("allowed_macs", "isolate", "metered", "idle_stop", "data_cap", "data_cap_period"),
+    ),
+    Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
+    Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
+    Part("startup", "Startup and notifications", "Start at boot, the tray and device news", "system-run-symbolic"),
+    Part("hardware", "Hardware", "What your Wi-Fi card can do", "computer-symbolic"),
+)
+SAVED = "Saved to the active profile. Restart the hotspot to apply changes."
+UNSAVED = "Changes not saved"
+SCHEDULE_KEYS = ("schedule_on", "schedule_off", "schedule_days")
 
 
 class SettingsPage:
@@ -52,21 +95,61 @@ class SettingsPage:
         self._updating = False
         self._hw_rows: List[Adw.ActionRow] = []
         self._deletable: List[str] = []
-        self.widget = Adw.PreferencesPage()
+        self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.pages: Dict[str, Adw.PreferencesPage] = {}
+        self.part_rows: Dict[str, Adw.ActionRow] = {}
+        self.save_buttons: Dict[str, Gtk.Widget] = {}
+        self._build_list()
         self._build_network()
         self._build_profiles()
-        self._build_notifications()
         self._build_schedule()
         self._build_startup()
+        self._build_notifications()
         self._build_hardware()
 
+    def _build_list(self) -> None:
+        """The list of pages, and each page with the way back."""
+        menu, group = Adw.PreferencesPage(), Adw.PreferencesGroup()
+        menu.add(group)
+        self.widget.add_named(menu, "list")
+        for part in PARTS:
+            row = Adw.ActionRow(title=part.title, subtitle=part.about, activatable=True)
+            row.add_prefix(Gtk.Image(icon_name=part.icon))
+            arrow = Gtk.Image(icon_name="go-next-symbolic")
+            arrow.add_css_class("dim-label")
+            row.add_suffix(arrow)
+            row.connect("activated", lambda _row, name=part.name: self.open(name))
+            group.add(row)
+            page, top = Adw.PreferencesPage(), Adw.PreferencesGroup()
+            top.add(back_button("Settings", self.show_list))
+            page.add(top)
+            back_on_keys(page, self.show_list)
+            self.widget.add_named(page, part.name)
+            self.part_rows[part.name], self.pages[part.name] = row, page
+
+    def open(self, name: str) -> None:
+        """Show the page called ``name`` (see PARTS)."""
+        self.widget.set_visible_child_name(name)
+        self.pages[name].child_focus(Gtk.DirectionType.TAB_FORWARD)
+
+    def show_list(self) -> None:
+        """Back to the list, at the row of the page left."""
+        left = self.part_rows.get(self.widget.get_visible_child_name() or "")
+        self.widget.set_visible_child_name("list")
+        if left is not None:
+            left.grab_focus()
+
+    def _add_saved(self, name: str, title: str, description: str, rows: Sequence[Gtk.Widget]) -> None:
+        """A group of the profile's settings on page ``name``, with a button that saves them."""
+        group = Adw.PreferencesGroup(title=title, description=description)
+        save_row, save = button_row("Save", lambda: self._on_save(name), style="suggested-action")
+        for row in (*rows, save_row):
+            group.add(row)
+        self.save_buttons[name] = save
+        self.pages[name].add(group)
+
     def _build_network(self) -> None:
-        """The active profile's network settings."""
-        net = Adw.PreferencesGroup(
-            title="Network",
-            description="Saved to the active profile. Leave the password empty to keep it. "
-            "Restart the hotspot to apply changes.",
-        )
+        """The active profile's settings, on three pages."""
         self.ssid = EntryField("Network name")
         self.password = EntryField("New password", password=True)
         self.new_password_row, _ = button_row(
@@ -112,43 +195,34 @@ class SettingsPage:
         self._build_watched_rows()
         # Comma-separated MACs; empty: anyone with the password. Needs hostapd mode.
         self.allowed = EntryField("Only these devices may join (MAC addresses)")
-        save_row, self.save_btn = button_row("Save", self._on_save, style="suggested-action")
-        rows = (
-            self.ssid.widget,
-            self.password.widget,
-            self.new_password_row,
-            self.band,
-            self.channel,
-            self.speed,
-            self.security,
-            self.metered,
-            self.method,
-            self.iface,
-            self.hidden_row,
+        keep = "Leave the password empty to keep it. "
+        network = (self.ssid.widget, self.password.widget, self.new_password_row, self.security, self.hidden_row)
+        self._add_saved("network", "Network", keep + SAVED, network)
+        radio = (self.band, self.channel, self.speed, self.method, self.iface, self.ipv6_row)
+        self._add_saved("radio", "Radio", SAVED, radio)
+        limits = (
+            self.allowed.widget,
             self.isolate_row,
-            self.ipv6_row,
+            self.metered,
             self.idle_stop,
             self.data_cap,
             self.cap_period,
-            self.allowed.widget,
         )
-        for row in rows + (save_row,):
-            net.add(row)
-        self.widget.add(net)
+        self._add_saved("limits", "Access and limits", SAVED, limits)
         self._watch_changes()
 
     def _watch_changes(self) -> None:
         """Offer Save only once something differs from what is saved."""
         self._fields: Dict[str, Callable[[], object]] = {
             "ssid": self.ssid.get_text,
-            "allowed": self.allowed.get_text,
+            "allowed_macs": self.allowed.get_text,
             "band": self.band.get_selected,
             "channel": self.channel.get_selected,
             "width": self.speed.get_selected,
             "security": self.security.get_selected,
             "metered": self.metered.get_selected,
             "method": self.method.get_selected,
-            "iface": self.iface.get_selected,
+            "interface": self.iface.get_selected,
             "idle_stop": self.idle_stop.get_selected,
             "data_cap": self.data_cap.get_selected,
             "data_cap_period": self.cap_period.get_selected,
@@ -176,9 +250,14 @@ class SettingsPage:
         self._offer_save()
 
     def _offer_save(self) -> None:
-        changed = any(key in self._synced and value() != self._synced[key] for key, value in self._fields.items())
-        changed = changed or bool(self._not_offered)  # what is shown instead can be saved
-        self.save_btn.set_sensitive(changed or bool(self.password.get_text()))
+        for part in PARTS:
+            if not part.keys:
+                continue
+            changed = any(key in self._synced and self._fields[key]() != self._synced[key] for key in part.keys)
+            changed = changed or (part.name == "network" and bool(self.password.get_text()))
+            replaceable = not self._not_offered.isdisjoint(part.keys)  # what is shown instead can be saved
+            self.save_buttons[part.name].set_sensitive(changed or replaceable)
+            self.part_rows[part.name].set_subtitle(UNSAVED if changed else part.about)
 
     def _build_watched_rows(self) -> None:
         """The settings the watcher follows: when to stop, and how much each device may use."""
@@ -217,7 +296,7 @@ class SettingsPage:
         self._delete_armed: Optional[str] = None  # the profile a second click deletes
         self.delete_row.set_visible(False)
         profiles.add(self.delete_row)
-        self.widget.add(profiles)
+        self.pages["profiles"].add(profiles)
 
     def _build_notifications(self) -> None:
         group = Adw.PreferencesGroup(title="Notifications")
@@ -228,7 +307,7 @@ class SettingsPage:
         self.notify_joins.set_active(self.window.notify_joins)
         self.notify_joins.connect("notify::active", self._on_notify_joins)
         group.add(self.notify_joins_row)
-        self.widget.add(group)
+        self.pages["startup"].add(group)
 
     def _build_schedule(self) -> None:
         """Starting and stopping the hotspot at set times."""
@@ -254,7 +333,7 @@ class SettingsPage:
             set_row,
         ):
             self.schedule.add(row)
-        self.widget.add(self.schedule)
+        self.pages["schedule"].add(self.schedule)
 
     def _build_startup(self) -> None:
         """Start at boot, at login, and the tray icon."""
@@ -277,7 +356,7 @@ class SettingsPage:
         self.tray_hide.set_active(bool(load_gui_prefs().get("tray_hide_when_off")))
         self.tray_hide.connect("notify::active", self._on_tray_hide)
         startup.add(self.tray_hide_row)
-        self.widget.add(startup)
+        self.pages["startup"].add(startup)
 
     def _build_hardware(self) -> None:
         """The Wi-Fi card's capabilities and USB adapters."""
@@ -301,7 +380,7 @@ class SettingsPage:
         usb_box.append(self.usb_label)
         self.usb.add_row(usb_box)
         self.hardware.add(self.usb)
-        self.widget.add(self.hardware)
+        self.pages["hardware"].add(self.hardware)
 
     # ── updates ───────────────────────────────────────────────────────────────
 
@@ -377,7 +456,7 @@ class SettingsPage:
             self._sync_choice("security", self.security, SECURITY, config.get("security"))
             self._sync_choice("metered", self.metered, METERED, config.get("metered"))
             allowed = ", ".join(config.get("allowed_macs") or [])
-            self._sync("allowed", self.allowed.get_text(), allowed, self.allowed.set_text)
+            self._sync("allowed_macs", self.allowed.get_text(), allowed, self.allowed.set_text)
             self._sync_choice("method", self.method, METHODS, config.get("method"))
 
             names = [i["name"] for i in data.get("interfaces") or [] if i.get("type") != "AP"]
@@ -385,9 +464,9 @@ class SettingsPage:
                 self.iface_model.splice(1, self.iface_model.get_n_items() - 1, names)
                 self._ifaces = names
             wanted = config.get("interface")
-            self._note_offered("iface", not wanted or wanted in names)
+            self._note_offered("interface", not wanted or wanted in names)
             iface_index = names.index(wanted) + 1 if wanted in names else 0
-            self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
+            self._sync("interface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
             self._sync("isolate", self.isolate.get_active(), bool(config.get("isolate")), self.isolate.set_active)
             self._sync("ipv6", self.ipv6.get_active(), bool(config.get("ipv6")), self.ipv6.set_active)
@@ -471,17 +550,17 @@ class SettingsPage:
 
     # ── actions ───────────────────────────────────────────────────────────────
 
-    def _on_save(self) -> None:
-        ssid = self.ssid.get_text().strip()
-        if not ssid:
+    def _on_save(self, name: str) -> None:
+        """Save the settings of page ``name``; what is typed on the others stays unsaved."""
+        ssid, password = self.ssid.get_text().strip(), self.password.get_text() if name == "network" else ""
+        if name == "network" and not ssid:
             self.window.toast("The network name can't be empty.")
             return
-        password = self.password.get_text()
         if password and not 8 <= len(password) <= 63:
             self.window.toast("Passwords need 8–63 characters.")
             return
         try:
-            allowed = parse_macs(self.allowed.get_text())
+            allowed = parse_macs(self.allowed.get_text()) if name == "limits" else []
         except ValueError as exc:
             self.window.toast(f"“{exc}” isn't a MAC address. Use the form aa:bb:cc:dd:ee:ff.")
             return
@@ -504,19 +583,22 @@ class SettingsPage:
             data_cap_period=self._chosen(self.cap_period, DATA_CAP_PERIOD),
         )
 
+        keys = next(part.keys for part in PARTS if part.name == name)
+        changes = {key: value for key, value in form.changes().items() if key in keys}
+
         def saved() -> None:
-            self._forget_synced(schedule=False)
-            self.password.set_text("")
-            note = form.unwatched_note(self._autostart)
+            self._forget_synced(keys)
+            if name == "network":
+                self.password.set_text("")
+            note = form.unwatched_note(self._autostart) if name == "limits" else None
             if note:
                 self.window.toast(note)
 
-        self.window.run_privileged(lambda: self.window.backend.set_config(form.changes(), password), on_success=saved)
+        self.window.run_privileged(lambda: self.window.backend.set_config(changes, password), on_success=saved)
 
-    def _forget_synced(self, *, schedule: bool) -> None:
-        """Show the saved values again, of the schedule or of everything else: saving one
-        keeps what is typed in the other."""
-        for key in [key for key in self._synced if key.startswith("schedule_") == schedule]:
+    def _forget_synced(self, keys: Sequence[str]) -> None:
+        """Show the saved values of ``keys`` again; what is typed elsewhere stays."""
+        for key in keys:
             self._synced.pop(key, None)
 
     def _on_set_schedule(self) -> None:
@@ -528,7 +610,7 @@ class SettingsPage:
         days = self._chosen(self.schedule_days, self._schedule_days)
         self.window.run_privileged(
             lambda: self.window.backend.set_schedule(window, days),
-            on_success=lambda: self._forget_synced(schedule=True),
+            on_success=lambda: self._forget_synced(SCHEDULE_KEYS),
         )
 
     def _on_remove_schedule(self) -> None:
