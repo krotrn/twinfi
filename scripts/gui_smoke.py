@@ -76,7 +76,9 @@ from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
+from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
+from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
@@ -154,8 +156,12 @@ CLIENTS = [
         signal_dbm=-52,
         connected_seconds=1502,
         used_bytes=1_850_000_000,  # it reconnected: more than this connection
+        cap_bytes=750_000_000,
+        cap_used_bytes=510_000_000,
     ),
-    documents.client("11:22:33:44:55:66", limit_kbps=256, capped=True),  # used its data_cap
+    documents.client(  # used its data_cap
+        "11:22:33:44:55:66", limit_kbps=256, capped=True, cap_bytes=1_500_000_000, cap_used_bytes=1_600_000_000
+    ),
 ]
 DETECT_OK = documents.detect(
     documents.capability(driver="iwlwifi", chipset="Intel Wi-Fi 6 AX201", ap_frequencies=[2412, 2437, 5180, 5745])
@@ -610,7 +616,7 @@ def check_data_cap_rows(page: SettingsPage) -> None:
 
 
 def badges(row: ClientRow) -> List[str]:
-    return [badge.text for badge in row._shown_badges]
+    return badge_texts(row.badges)
 
 
 def check_device_caps(app: Adw.Application, out: Path) -> None:
@@ -629,36 +635,132 @@ def check_device_caps(app: Adw.Application, out: Path) -> None:
     assert "750 MB cap" in badges(page.rows[phone]), badges(page.rows[phone])
     assert not any(text.endswith(" cap") for text in badges(page.rows[laptop])), badges(page.rows[laptop])
 
-    check_cap_menu(win, backend, page.rows[phone], out)
-    check_saved_caps(win, backend, page.rows[phone], status, out)
+    check_device_cap(win, backend, phone, out)
+    check_saved_caps(win, backend, phone, status, out)
     win.close()
     pump(0.2)
 
 
-def check_cap_menu(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, out: Path) -> None:
-    """Setting the device's cap from its menu: another size, none, and the profile's again."""
-    row.popover.popup()
-    pump(0.3)
-    assert row.cap_choices.at(row.cap.get_selected()).label == "750 MB", row.cap_choices.labels
-    assert row.cap_choices.at(0).label == "As the profile (1.5 GB)", row.cap_choices.labels
-    screenshot(row.popover, out / "device-menu.png")
-    row.apply_cap.emit("clicked")
-    pump(0.3)
-    assert not backend.commands, backend.commands  # nothing changed
-    mac = row.mac
+def open_device(win: TwinfiWindow, mac: str) -> DevicePage:
+    """Choose the device's row, as a click or Enter does, and return its page."""
+    page = win.clients_page
+    rows = page.rows[mac].widget.get_parent()
+    assert isinstance(rows, Gtk.ListBox), rows
+    rows.emit("row-activated", page.rows[mac].widget)
+    pump(0.5)
+    assert page.widget.get_visible_child_name() == "device" and page.device.mac == mac, page.device.mac
+    return page.device
+
+
+def badge_texts(badges: Badges) -> List[str]:
+    return [badge.text for badge in badges._shown]
+
+
+def check_device_cap(win: TwinfiWindow, backend: FakeBackend, mac: str, out: Path) -> None:
+    """Setting the device's cap on its page: another size, none, and the profile's again."""
+    device = open_device(win, mac)
+    assert device.cap_choices.at(device.cap.get_selected()).label == "750 MB", device.cap_choices.labels
+    assert device.cap_choices.at(0).label == "Profile's (1.5 GB)", device.cap_choices.labels
+    assert device.used.get_label() == "510 MB of 750 MB used today", device.used.get_label()
+    assert not device.apply_cap.get_sensitive(), "Apply offered with nothing changed"
+    screenshot(win, out / "device.png")
     for value, command in (("2000", ("cap", mac, "2000")), ("off", ("cap", mac, "off")), ("", ("uncap", mac))):
-        row.popover.popup()
+        device.cap.set_selected(device.cap_choices.index(value))
+        win.refresh()  # a refresh keeps the choice
         pump(0.3)
-        row.cap.set_selected(row.cap_choices.index(value))
-        win.refresh()  # an open menu keeps the choice
-        pump(0.3)
-        row.apply_cap.emit("clicked")
+        assert device.apply_cap.get_sensitive(), "Apply not offered after a change"
+        device.apply_cap.emit("clicked")
         pump(0.5)
         assert backend.ran("clients") == ("clients", *command), backend.commands
+    device.back.emit("clicked")
+    pump(0.3)
+    assert win.clients_page.widget.get_visible_child_name() == "list"
 
 
-def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, status: Status, out: Path) -> None:
-    """The caps of devices that aren't connected (``row``: one that is), with the hotspot on and off."""
+def check_device_page(app: Adw.Application, out: Path) -> None:
+    """A device's page: its name and speed limit, a device that leaves, blocking, and the way back."""
+    phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+    status = smoke_status(smoke_hotspot(blocked=()), [client.copy() for client in CLIENTS])
+    config = status["config"]
+    backend = FakeBackend(status, DETECT_OK)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("clients")
+    pump(0.3)
+    device = open_device(win, phone)
+    assert device.rate.get_value() == 8 and not device.apply_limit.get_sensitive(), device.rate.get_value()
+    device.rate.set_text("12.5")  # typed, without Enter
+    win.refresh()
+    pump(0.3)
+    assert device.rate.get_text() == "12.5" and device.apply_limit.get_sensitive(), device.rate.get_text()
+    device.apply_limit.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "limit", phone, "12500"), backend.commands
+    config["client_limits"] = {phone: 12500}  # saved: nothing left to apply
+    win.refresh()
+    pump(0.3)
+    assert not device.apply_limit.get_sensitive() and device.rate.get_value() == 12.5
+    device.rate.set_value(0)
+    device.apply_limit.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "unlimit", phone), backend.commands
+
+    # It leaves while its name is typed: the page and the text stay.
+    device.name.set_text(" Mia's phone ")
+    status["clients"] = status["clients"][1:]
+    win.refresh()
+    pump(0.3)
+    assert badge_texts(device.badges)[0] == "Not connected", badge_texts(device.badges)
+    assert not device.cap_use.get_visible(), "what a device used that has left"
+    assert not device.disconnect.get_sensitive(), "can't disconnect what isn't connected"
+    device.save_name.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "name", "--", phone, "Mia's phone"), backend.commands
+    config["device_names"] = {phone: "Mia's phone"}
+    win.refresh()
+    pump(0.3)
+    assert device.title.get_label() == "Mia's phone" and not device.save_name.get_sensitive()
+    device.back.emit("clicked")
+
+    check_other_device(win, backend, status, laptop, out)
+    win.close()
+    pump(0.2)
+
+
+def check_other_device(win: TwinfiWindow, backend: FakeBackend, status: Status, laptop: str, out: Path) -> None:
+    """After one device's page, another's; then it's blocked, and the hotspot stopped."""
+    # It shows its own values, not what was typed for the last one. This one used up its cap.
+    device = open_device(win, laptop)
+    assert device.name.get_text() == "" and device.rate.get_value() == 0, device.name.get_text()
+    assert device.bar.get_fraction() == 1 and device.bar.has_css_class("full"), device.bar.get_fraction()
+    screenshot(win, out / "device-capped.png")
+    # Blocked while another device's page is open by then: that page stays.
+    device.block.emit("clicked")
+    device.back.emit("clicked")
+    other = smoke_status(smoke_hotspot(blocked=()), CLIENTS)["clients"][0]
+    status["clients"].insert(0, other)
+    assert win.data is not None
+    win.data["clients"] = status["clients"]
+    win.clients_page.update(win.data, None)
+    win.clients_page.open_device(other["mac"])
+    pump(0.5)
+    assert win.clients_page.widget.get_visible_child_name() == "device", "closed another device's page"
+    device.back.emit("clicked")
+    open_device(win, laptop)
+    device.block.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "disconnect", laptop, "--block"), backend.commands
+    assert win.clients_page.widget.get_visible_child_name() == "list", "still on a blocked device's page"
+    open_device(win, laptop)
+    status["hotspot"], status["clients"] = None, []
+    win.refresh()
+    pump(0.5)
+    assert win.clients_page.widget.get_visible_child_name() != "device", "a device's page with the hotspot off"
+
+
+def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, mac: str, status: Status, out: Path) -> None:
+    """The caps of devices that aren't connected (``mac``: one that is), with the hotspot on and off."""
     page, tv = win.clients_page, "12:34:56:78:9a:bc"
     assert set(page.cap_rows) == {tv}, page.cap_rows
     assert page.cap_rows[tv].get_subtitle() == f"{tv} · No data cap", page.cap_rows[tv].get_subtitle()
@@ -674,15 +776,18 @@ def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, st
     pump(0.5)
     laptop = page.rows["11:22:33:44:55:66"].usage.get_label()
     assert "11:22:33:44:55:66" in laptop, laptop  # no name: its address
-    assert not page.cap_rows and not row.cap_box.get_visible()
-    assert badges(row) == ["8 Mbit/s limit"], badges(row)
+    assert not page.cap_rows, page.cap_rows
+    assert badges(page.rows[mac]) == ["8 Mbit/s limit"], badges(page.rows[mac])
+    device = open_device(win, mac)
+    assert not device.cap_row.get_visible(), "a cap offered that may be another one"
+    device.back.emit("clicked")
 
     # Off, with nothing else saved: the caps can still be removed.
     status["hotspot"], status["clients"] = None, []
     status["config"]["client_limits"] = None
     win.refresh()
     pump(0.5)
-    assert set(page.cap_rows) == {row.mac, tv}, page.cap_rows
+    assert set(page.cap_rows) == {mac, tv}, page.cap_rows
     assert page.widget.get_visible_child_name() == "list"
 
 
@@ -770,7 +875,7 @@ def check_saved_elsewhere(app: Adw.Application) -> None:
 
 
 def check_widths(app: Adw.Application, out: Path) -> None:
-    """The Hotspot tab fits every width the window can have, with the longest network name."""
+    """The Hotspot tab and a device's page fit every width the window can have, with the longest network name."""
     hotspot = smoke_hotspot()
     hotspot["ssid"] = "MyVeryLongHotspotNetworkName2026"
     hotspot["started_at"] = (datetime.now(timezone.utc) - timedelta(hours=23, minutes=59)).isoformat()
@@ -783,6 +888,11 @@ def check_widths(app: Adw.Application, out: Path) -> None:
         assert needed <= win.stack.get_width(), f"{width}px: the page needs {needed}, has {win.stack.get_width()}"
         assert win.get_width() <= width, f"{width}px: the window grew to {win.get_width()}"
         screenshot(win, out / f"width-{width}.png")
+        win.show_page("clients")
+        pump(0.3)
+        needed = open_device(win, "11:22:33:44:55:66").widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        assert needed <= win.stack.get_width(), f"{width}px: a device needs {needed}, has {win.stack.get_width()}"
+        screenshot(win, out / f"width-{width}-device.png")
         win.close()
 
 
@@ -864,6 +974,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
+        ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
         ("join notifications", lambda: check_joins(app)),
@@ -897,8 +1008,8 @@ def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: P
         page = win.hotspot_page
         assert page.title.get_label() == SSID and page.badge.get_label() == "On", page.title.get_label()
         assert ("Stops at" in page.subtitle.get_label()) == bool(status["idle_stop_at"]), page.subtitle.get_label()
-        assert page.tile_values["Devices"].get_label() == str(len(status["clients"]))
-        assert (page.tile_values["Data used"].get_label() != "–") == bool(status["data_used_bytes"])
+        assert page.tiles.values["Devices"].get_label() == str(len(status["clients"]))
+        assert (page.tiles.values["Data used"].get_label() != "–") == bool(status["data_used_bytes"])
     print("  toggle", flush=True)
     win.hotspot_page.toggle.emit("clicked")
     pump(0.5)
@@ -926,7 +1037,7 @@ def check_saved_devices(win: TwinfiWindow, backend: FakeBackend, status: Status)
 
 
 def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share_shot: Path) -> None:
-    """With the hotspot on: the share dialog, and a connected device's menu."""
+    """With the hotspot on: the share dialog, and which devices have their limit listed."""
     win.show_page("hotspot")
     print("  share dialog", flush=True)
     win.share()
@@ -938,23 +1049,6 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     tv = win.clients_page.limit_rows["12:34:56:78:9a:bc"]
     assert tv.get_title() == "Living room TV", tv.get_title()  # a saved device shows its name
     assert (tv.get_subtitle() or "").startswith("12:34:56:78:9a:bc · Limited to"), tv.get_subtitle()
-    if not win.clients_page.rows:
-        return
-    print("  client menu", flush=True)
-    win.show_page("clients")  # a popover can only open on a visible row
-    pump(0.3)
-    row = next(iter(win.clients_page.rows.values()))
-    row.popover.popup()
-    pump(0.3)
-    row.apply_btn.emit("clicked")
-    pump(0.5)
-    assert backend.ran("clients", "limit"), backend.commands
-    row.popover.popup()
-    pump(0.3)
-    row.name.set_text(" Mia's phone ")
-    row.save_name.emit("clicked")
-    pump(0.5)
-    assert backend.ran("clients", "name", "--", row.mac, "Mia's phone"), backend.commands
 
 
 def check_joins(app: Adw.Application) -> None:

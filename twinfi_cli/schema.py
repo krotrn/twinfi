@@ -200,6 +200,8 @@ class ClientJson(TypedDict):
     # this connection's download + upload without one); None where the driver doesn't say.
     used_bytes: Optional[int]
     capped: bool  # slowed for passing the data_cap
+    cap_bytes: Optional[int]  # its data cap: its own, else the profile's; None: none
+    cap_used_bytes: Optional[int]  # what counts against it; None without a cap, or if not known
 
 
 class InterfaceJson(TypedDict):

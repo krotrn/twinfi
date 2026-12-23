@@ -381,7 +381,9 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
               bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
-  clients.py    device rows with a menu (speed limit, data cap, disconnect, block), blocked list, saved limits and caps
+  clients.py    device rows that open the device's page, blocked list, saved limits and caps
+  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, disconnect, block
+  widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
   settings.py   network settings, profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 data/style.css  the app's own styling: only libadwaita's colours, only GTK 4.6 CSS
@@ -456,8 +458,9 @@ the window comes back.
 - Periodic refreshes must not overwrite a field the user is editing. Pages
   remember the last value they wrote and update a field only if it still
   holds that value.
-- Device rows are kept per MAC across refreshes, so an open menu isn't
-  destroyed by the 5-second update.
+- Device rows are kept per MAC across refreshes, so the 5-second update
+  doesn't take the focus away. An open device page stays when its device
+  leaves, with what was being typed.
 - Everything user-controlled (SSIDs, hostnames) passes through `compat.esc()`
   before reaching a row title, subtitle, toast or status page, because those
   are Pango markup.

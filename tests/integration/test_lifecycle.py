@@ -399,6 +399,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertIn(f"flower dst_mac {PHONE} action police rate 256kbit", " | ".join(self.world["tc"]))
         (phone,) = self.status_json()["clients"]
         self.assertEqual((phone["used_bytes"], phone["capped"]), (1_002_000, True))
+        self.assertEqual((phone["cap_bytes"], phone["cap_used_bytes"]), (1_000_000, 1_002_000))
         self.assertIn("(data cap)", self.twinfi("clients")[1])
         code, out, _ = self.twinfi("clients", "limit", PHONE, "5000")
         self.assertEqual(code, 0)

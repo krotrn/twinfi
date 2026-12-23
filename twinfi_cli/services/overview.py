@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Mapping, Optional, Sequence
 
 from .. import state as state_store
 from ..config import model, store
 from ..hw import interfaces
 from ..net import clients, usage
-from ..schema import ClientJson, Config, Join, JoinStatus, Status
+from ..schema import CapDay, ClientJson, Config, Join, JoinStatus, Status
 from ..state import HotspotState
 from . import autostart, lifecycle, schedule
 
@@ -47,12 +47,48 @@ def data_used(counted: Mapping[str, int], connected: Sequence[ClientJson]) -> Op
     return sum(used.values()) if used else None
 
 
+MIDNIGHT_GRACE = timedelta(minutes=2)  # by then a watcher has noted the new day
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _used_today(client: clients.Client, day: Optional[CapDay]) -> Optional[int]:
+    """What the device used since midnight by the watcher's note of the ``day``; None if there is none for today."""
+    if day is None or client.used_bytes is None:
+        return None
+    now = _now()
+    if day["day"] >= now.date().isoformat():
+        return max(client.used_bytes - day["base"].get(client.mac, 0), 0)
+    just_past_midnight = (now - MIDNIGHT_GRACE).date() < now.date()
+    return 0 if just_past_midnight and day["day"] == (now - MIDNIGHT_GRACE).date().isoformat() else None
+
+
+def count_caps(config: Config, live: HotspotState, connected: Sequence[clients.Client]) -> None:
+    """Fill in each device's data cap, its own or else the profile's, and what it used of it: since
+    the start, or since midnight with data_cap_period=daily (None if no watcher counted today)."""
+    settings = model.profile_or_active(config, live.profile)
+    own = settings["client_caps"] or {}
+    daily = settings["data_cap_period"] == "daily"
+    day = state_store.load_cap_day() if daily else None
+    for client in connected:
+        cap = own.get(client.mac, settings["data_cap"])
+        if not cap:
+            continue
+        client.cap_bytes = cap * usage.MB
+        client.cap_used_bytes = _used_today(client, day) if daily else client.used_bytes
+
+
 def status() -> Status:
     st = state_store.load()
     live = st if st is not None and lifecycle.is_alive(st) else None
     config = store.load()
     counted = usage.by_device(state_store.load_usage()) if live else {}
-    connected = [c.to_dict() for c in clients.list_clients(live, config["device_names"], counted)] if live else []
+    found = clients.list_clients(live, config["device_names"], counted) if live else []
+    if live:
+        count_caps(config, live, found)
+    connected = [client.to_dict() for client in found]
     return {
         "active": live is not None,
         "stale": st is not None and live is None,

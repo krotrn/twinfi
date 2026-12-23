@@ -72,9 +72,8 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         self.toasts = Adw.ToastOverlay()
         self.toasts.set_child(self.stack)
-        self.set_content(
-            app_layout(self, header, self.stack, self.toasts, (self.hotspot_page.card,), (self.hotspot_page.tiles,))
-        )
+        tiles = (self.hotspot_page.tiles.widget, self.clients_page.device.tiles.widget)
+        self.set_content(app_layout(self, header, self.stack, self.toasts, (self.hotspot_page.card,), tiles))
 
         refresh = Gio.SimpleAction.new("refresh", None)
         refresh.connect("activate", lambda *_: self.refresh())

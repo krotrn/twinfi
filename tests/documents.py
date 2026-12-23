@@ -69,6 +69,8 @@ def client(
     connected_seconds: Optional[int] = None,
     used_bytes: Optional[int] = None,
     capped: bool = False,
+    cap_bytes: Optional[int] = None,
+    cap_used_bytes: Optional[int] = None,
 ) -> ClientJson:
     return {
         "mac": mac,
@@ -83,6 +85,8 @@ def client(
         "connected_seconds": connected_seconds,
         "used_bytes": used_bytes,
         "capped": capped,
+        "cap_bytes": cap_bytes,
+        "cap_used_bytes": cap_used_bytes,
     }
 
 

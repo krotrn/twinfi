@@ -15,8 +15,13 @@ All notable changes to this project are documented here. The format follows
   card and the hotspot's numbers at a glance, and clearer device rows with an
   icon, signal and badges for limits and caps. Save in Settings is offered only
   once something changed.
-- The app's Devices tab shows a device's own data cap and sets or removes it,
-  as `twinfi clients cap` and `uncap` do.
+- A page for each connected device in the app: its connection in numbers, how
+  much of its data cap it used, its name, speed limit and data cap, and
+  disconnecting or blocking it. Choose a device to open it.
+- The app sets or removes a device's own data cap, as `twinfi clients cap` and
+  `uncap` do.
+- `status --json` and `clients --json` report each device's data cap and what
+  counts against it (`cap_bytes`, `cap_used_bytes`).
 
 ### Fixed
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -203,7 +204,7 @@ def device_cap_value(mb: Optional[int]) -> str:
 def device_cap_options(own: Optional[int], profile: Optional[int]) -> Choices:
     """A device's cap: the profile's (``profile`` MB) first, none, or its own; one set with the CLI is kept."""
     inherited = units.megabytes(profile) if profile else "no cap"
-    return Choices([Choice("", f"As the profile ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
+    return Choices([Choice("", f"Profile's ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
 
 
 def device_caps(data: Status) -> Optional[Dict[str, int]]:
@@ -462,6 +463,41 @@ def client_badges(client: ClientJson, own_cap: Optional[int] = None) -> List[Bad
     return badges
 
 
+class CapUsage(NamedTuple):
+    fraction: float  # 0 to 1
+    text: str
+
+
+_CAP_PERIODS = {"daily": " today", "session": " since the hotspot started"}
+
+
+def cap_usage(client: ClientJson, period: Optional[str]) -> Optional[CapUsage]:
+    """How much of its data cap the device used (``period``: data_cap_period, None if not known);
+    None without a cap, or if what it used isn't known."""
+    cap, used = client["cap_bytes"], client["cap_used_bytes"]
+    if not cap or used is None:
+        return None
+    amounts = " of ".join(units.data_size(count).replace(".0 ", " ") for count in (used, cap))
+    return CapUsage(min(used / cap, 1.0), f"{amounts} used{_CAP_PERIODS.get(period or '', '')}")
+
+
+def device_limit(data: Status, client: ClientJson, connected: bool = True) -> Optional[int]:
+    """The speed limit you gave the device, in kbit/s; 0: none; None: not known (another profile than
+    the active one runs, and the device is slowed for its data cap or no longer ``connected``)."""
+    if device_caps(data) is not None:  # the settings in the status are the running hotspot's
+        return (data["config"]["client_limits"] or {}).get(client["mac"], 0)
+    return None if client["capped"] or not connected else client["limit_kbps"] or 0
+
+
+def typed_limit(text: str, value: float) -> str:
+    """kbit/s, in steps of 100, for the Mbit/s being typed; the field's last ``value`` while that isn't a number."""
+    try:
+        mbps = float(text.strip().replace(",", "."))
+    except ValueError:
+        mbps = value
+    return str(round((min(max(mbps, 0), 1000) if math.isfinite(mbps) else value) * 10) * 100)
+
+
 def client_address(client: ClientJson) -> str:
     return f"{client['ip'] or 'no address yet'} · {client['mac']}"
 
@@ -569,6 +605,16 @@ def stat_tiles(data: Optional[Status], now: datetime) -> List[StatTile]:
         StatTile("Data used", units.data_size(data["data_used_bytes"]) or "–"),
         StatTile("Running for", units.duration(seconds) or "–"),
         StatTile("Band", band_label(hotspot["band"])),
+    ]
+
+
+def device_tiles(client: ClientJson) -> List[StatTile]:
+    """A device's connection in numbers."""
+    return [
+        StatTile("Downloaded", units.data_size(client["download_bytes"]) or "–"),
+        StatTile("Uploaded", units.data_size(client["upload_bytes"]) or "–"),
+        StatTile("Signal", units.signal_quality(client["signal_dbm"]).capitalize() or "–"),
+        StatTile("Connected for", units.duration(client["connected_seconds"]) or "–"),
     ]
 
 
