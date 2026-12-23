@@ -43,7 +43,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(world["ifaces"]["wlo1_ap"]["type"], "AP")
         self.assertIn("country_code=IN", world["hostapd_conf"])
         self.assertIn("channel=6", world["hostapd_conf"])
-        self.assertEqual(len(world["iptables"]), 6)
+        self.assertEqual(len(world["iptables"]), 7)
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
         self.assertTrue(alive(paths.HOSTAPD_PID) and alive(paths.DNSMASQ_PID))
         nm_conf = paths.NM_RUNTIME_CONF_DIR / "90-twinfi-unmanaged.conf"
@@ -443,7 +443,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         code, _, err = self.twinfi("start")
         self.assertEqual(code, 0, err)
         self.assertIn("stopped unexpectedly", err)
-        self.assertEqual(len(self.world["iptables"]), 6)  # old rules removed, new ones added
+        self.assertEqual(len(self.world["iptables"]), 7)  # old rules removed, new ones added
         self.twinfi("stop")
 
 
@@ -472,7 +472,7 @@ class IsolateTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("start")[0], 0)
         self.assertIn("ap_isolate=1\n", self.world["hostapd_conf"])
         self.assertIn("filter FORWARD -i wlo1_ap -o wlo1_ap", " | ".join(self.world["iptables"]))
-        self.assertEqual(len(self.world["iptables"]), 7)
+        self.assertEqual(len(self.world["iptables"]), 8)
         hotspot_json = self.status_json()["hotspot"]
         self.assertTrue(hotspot_json and hotspot_json["isolated"])
         self.assertEqual(self.twinfi("stop")[0], 0)
@@ -520,18 +520,24 @@ class KilledStartTests(FakeWorldTestCase):
             mock.patch.object(dnsmasq, "render", side_effect=KeyboardInterrupt),
         ):
             self.assertEqual(self.twinfi("start")[0], 130)
-        self.assertEqual(len(self.world["iptables"]), 6)
+        self.assertEqual(len(self.world["iptables"]), 7)
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
         self.assertFalse(paths.STATE_PATH.exists())
 
     def test_the_next_start_and_stop_leave_no_rules(self) -> None:
         self.killed_start()
         self.assertEqual(self.twinfi("start")[0], 0)
-        self.assertEqual(len(self.world["iptables"]), 6, "the start added a second copy of the rules")
+        self.assertEqual(len(self.world["iptables"]), 7, "the start added a second copy of the rules")
         self.assertEqual(self.twinfi("stop")[0], 0)
         self.assertEqual(self.world["iptables"], [])
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
         self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_the_next_start_still_routes_nothing_else(self) -> None:
+        self.killed_start()  # forwarding stays on, but only because of it
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(" | ".join(self.world["iptables"]).count("FORWARD ! -i wlo1_ap ! -o wlo1_ap"), 1)
+        self.twinfi("stop")
 
     def test_stop_removes_its_rules(self) -> None:
         self.killed_start()

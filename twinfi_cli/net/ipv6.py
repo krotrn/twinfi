@@ -249,7 +249,7 @@ def ip6tables_rules(ap: str, prefix: str, isolate: bool, fenced: bool = False) -
     return [
         ("nat", "POSTROUTING", ["-s", prefix, "!", "-d", prefix, *tag, "-j", "MASQUERADE"]),
         # This computer forwards only for the hotspot (it forwarded nothing before).
-        *([("filter", "FORWARD", ["!", "-i", ap, "!", "-o", ap, *tag, "-j", "DROP"])] if fenced else []),
+        *([("filter", "FORWARD", [*firewall.fence(ap), *tag, "-j", "DROP"])] if fenced else []),
         # Forwarding is on: nothing else may reach the devices (after the accepts below).
         ("filter", "FORWARD", ["-o", ap, *tag, "-j", "DROP"]),
         ("filter", "FORWARD", ["-i", ap, *tag, "-j", "ACCEPT"]),
@@ -265,7 +265,7 @@ def ip6tables_rules(ap: str, prefix: str, isolate: bool, fenced: bool = False) -
 
 def nft_ruleset(ap: str, prefix: str, isolate: bool, fenced: bool = False) -> str:
     hairpin = f'iifname "{ap}" oifname "{ap}" drop\n        ' if isolate else ""
-    fence = f'\n        iifname != "{ap}" oifname != "{ap}" drop' if fenced else ""
+    fence = f"\n        {firewall.nft_fence(ap)}" if fenced else ""
     table = firewall.NftablesBackend.TABLE
     return f"""table ip6 {table}
 delete table ip6 {table}
@@ -293,7 +293,7 @@ def firewalld_rules(ap: str, prefix: str, isolate: bool, fenced: bool = False) -
         ["filter", "FORWARD", "1", "-i", ap, "-j", "ACCEPT"],
         ["filter", "FORWARD", "1", "-o", ap, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
         ["filter", "FORWARD", "2", "-o", ap, "-j", "DROP"],  # nothing else may reach the devices
-        *([["filter", "FORWARD", "2", "!", "-i", ap, "!", "-o", ap, "-j", "DROP"]] if fenced else []),
+        *([["filter", "FORWARD", "2", *firewall.fence(ap), "-j", "DROP"]] if fenced else []),
     ]
 
 

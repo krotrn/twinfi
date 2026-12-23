@@ -54,7 +54,7 @@ class IptablesTests(unittest.TestCase):
         inserts = sh.matching("iptables", "-w", "-t")
         self.assertTrue(all(c[4] == "-I" and c[6] == "1" for c in inserts))
         firewall.revert(AP, NET, record)
-        self.assertEqual(len(sh.matching("iptables")), 2 * len(firewall.IptablesBackend.rules(AP, NET)))
+        self.assertEqual(len(sh.matching("iptables")), 2 * len(firewall.IptablesBackend.rules(AP, NET, fenced=True)))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
     def test_isolate_drops_routing_between_devices_first(self) -> None:
@@ -140,8 +140,8 @@ class KilledStartTests(unittest.TestCase):
     def test_clean_up_removes_the_rules_of_a_start_that_never_saved_its_state(self) -> None:
         firewall.apply(AP, NET, isolate=True)  # then the process was killed
         firewall.clean_up()
-        deleted = self.sh.matching("iptables", "-w", "-t")[len(firewall.IptablesBackend.rules(AP, NET, True)) :]
-        self.assertEqual(len(deleted), len(firewall.IptablesBackend.rules(AP, NET, True)))
+        deleted = self.sh.matching("iptables", "-w", "-t")[len(firewall.IptablesBackend.rules(AP, NET, True, True)) :]
+        self.assertEqual(len(deleted), len(firewall.IptablesBackend.rules(AP, NET, True, True)))
         self.assertTrue(all(call[4] == "-D" for call in deleted))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
         self.assertFalse(paths.FIREWALL_SHARED.exists())
@@ -238,7 +238,7 @@ class KilledStartTests(unittest.TestCase):
         sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
         record = firewall.apply(AP, NET)
         self.assertEqual(len(sh.matching("firewall-cmd", "--zone=public", "--query-masquerade")), 1)
-        self.assertEqual(record["data"], {"masquerade_zones": ["public"]})
+        self.assertEqual(record["data"], {"masquerade_zones": ["public"], firewall.FENCED: [AP]})
 
     def test_revert_also_removes_rules_it_finds_written_down_for_another_hotspot(self) -> None:
         saved = firewall.apply(AP, NET)
@@ -264,11 +264,130 @@ class KilledStartTests(unittest.TestCase):
         self.assertEqual(self.sh.calls, [])
 
 
+class FenceTests(unittest.TestCase):
+    """Turning forwarding on for the hotspot doesn't make this computer route its other networks."""
+
+    IPTABLES = ["!", "-i", AP, "!", "-o", AP, "-m", "comment", "--comment", firewall.COMMENT, "-j", "DROP"]
+    FIREWALLD = ["ipv4", "filter", "FORWARD", "2", "!", "-i", AP, "!", "-o", AP, "-j", "DROP"]
+    NFT = f'iifname != "{AP}" oifname != "{AP}" drop'
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+
+    def fences(self, sh: FakeShell) -> List[str]:
+        """What was done with the iptables fence, in order: "-I" or "-D"."""
+        return [
+            c[4] for c in sh.matching("iptables", "-w", "-t", "filter") if c[-len(self.IPTABLES) :] == self.IPTABLES
+        ]
+
+    def test_iptables(self) -> None:
+        sh = FakeShell(["iptables"]).install(self)
+        record = firewall.apply(AP, NET)
+        self.assertEqual(record.get("data"), {firewall.FENCED: [AP]})
+        self.assertIn(["iptables", "-w", "-t", "filter", "-I", "FORWARD", "1", *self.IPTABLES], sh.calls)
+        firewall.revert(AP, NET, record)
+        self.assertIn(["iptables", "-w", "-t", "filter", "-D", "FORWARD", *self.IPTABLES], sh.calls)
+        self.assertEqual(self.fences(sh), ["-I", "-D"])
+
+    def test_nftables(self) -> None:
+        sh = FakeShell(["nft"]).install(self)
+        record = firewall.apply(AP, NET)
+        self.assertIn(self.NFT, sh.inputs[sh.calls.index(["nft", "-f", "-"])] or "")
+        self.assertEqual(firewall.caveats(AP, record), [])
+        firewall.revert(AP, NET, record)
+        self.assertTrue(sh.called("nft", "delete", "table", "ip", "twinfi"))
+
+    def test_firewalld(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        record = firewall.apply(AP, NET)
+        self.assertIn(["firewall-cmd", "--direct", "--add-rule", *self.FIREWALLD], sh.calls)
+        self.assertEqual(firewall.caveats(AP, record), [])
+        firewall.revert(AP, NET, record)
+        self.assertIn(["firewall-cmd", "--direct", "--remove-rule", *self.FIREWALLD], sh.calls)
+
+    def test_nothing_fenced_when_it_routed_already(self) -> None:
+        for tool in ("iptables", "nft", "firewall-cmd"):
+            for before in ("1", "2"):  # any value but 0 is on
+                with self.subTest(tool=tool, before=before):
+                    paths.IP_FORWARD.write_text(before + "\n")
+                    sh = FakeShell([tool]).install(self)
+                    record = firewall.apply(AP, NET)
+                    self.assertNotIn(firewall.FENCED, record.get("data", {}))
+                    self.assertEqual(firewall.caveats(AP, record), [])
+                    firewall.revert(AP, NET, record)
+                    self.assertFalse([c for c in sh.calls if c[-2:] == ["-j", "DROP"]])
+                    self.assertFalse([text for text in sh.inputs if text and "drop" in text])
+                    self.assertEqual(paths.IP_FORWARD.read_text().strip(), before)
+
+    def test_a_failed_start_takes_it_back(self) -> None:
+        sh = FakeShell(["iptables"]).install(self)
+        sh.on("iptables", "-w", "-t", "filter", "-I", "INPUT", rc=1, stderr="no xt_comment")
+        with self.assertRaises(SetupError):
+            firewall.apply(AP, NET)
+        self.assertEqual(self.fences(sh), ["-I", "-D"])
+
+    def test_a_failed_start_takes_it_back_with_firewalld(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("firewall-cmd", "--get-default-zone", stdout="public")
+        sh.on("ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1")
+        sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
+        sh.on("firewall-cmd", "--zone=public", "--add-masquerade", rc=1, stderr="denied")
+        with self.assertRaises(SetupError):
+            firewall.apply(AP, NET)
+        self.assertIn(["firewall-cmd", "--direct", "--remove-rule", *self.FIREWALLD], sh.calls)
+
+    def test_firewalld_without_direct_rules_starts_and_says_so(self) -> None:
+        # firewalld runs direct rules through iptables, which may not be installed.
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("firewall-cmd", "--direct", "--add-rule", rc=1, stderr="COMMAND_FAILED")
+        with self.assertLogs("twinfi_cli.net.firewall", "WARNING"):
+            record = firewall.apply(AP, NET)
+        self.assertNotIn(firewall.FENCED, record.get("data", {}))
+        [note] = firewall.caveats(AP, record)
+        self.assertIn("other networks", note)
+
+    def test_isolate_still_fails_without_direct_rules(self) -> None:
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("firewall-cmd", "--direct", "--add-rule", rc=1, stderr="COMMAND_FAILED")
+        with self.assertRaises(SetupError):
+            firewall.apply(AP, NET, isolate=True)
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def test_the_start_after_a_killed_one_fences_again(self) -> None:
+        # Forwarding is on when it starts, but only because of the killed start.
+        sh = FakeShell(["iptables"]).install(self)
+        firewall.apply(AP, NET)  # killed
+        record = firewall.apply(AP, NET)
+        self.assertEqual(self.fences(sh), ["-I", "-D", "-I"])
+        firewall.revert(AP, NET, record)
+        self.assertEqual(self.fences(sh), ["-I", "-D", "-I", "-D"])
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+    def test_a_start_over_a_damaged_state_replaces_it(self) -> None:
+        # The start takes the damaged hotspot's place, so its record is the only one left to undo.
+        sh = FakeShell(["iptables"]).install(self)
+        firewall.apply(AP, NET)
+        paths.STATE_PATH.write_text("{not json")
+        record = firewall.apply(AP, "10.42.42.0/24")
+        self.assertEqual(record.get("ip_forward_prev"), "0")
+        self.assertEqual(self.fences(sh), ["-I", "-D", "-I"])
+        self.assertEqual([c[4] for c in sh.matching("iptables", "-w", "-t", "nat")], ["-I", "-D", "-I"])
+
+    def test_a_state_from_an_older_version_stops_cleanly(self) -> None:
+        paths.IP_FORWARD.write_text("1\n")
+        sh = FakeShell(["iptables"]).install(self)
+        firewall.revert(AP, NET, {"backend": "iptables", "ip_forward_prev": "0", "data": {}})
+        self.assertEqual(self.fences(sh), [])  # it added none
+        self.assertEqual(len(sh.matching("iptables")), len(firewall.IptablesBackend.rules(AP, NET)))
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+
 class FirewalldTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate_paths(self)
 
     def test_selected_when_running_and_only_adds_missing_masquerade(self) -> None:
+        paths.IP_FORWARD.write_text("1\n")  # it routed already: no fence
         sh = FakeShell(["firewall-cmd", "iptables"]).install(self)
         sh.on(
             "ip", "-4", "route", "show", "default", stdout="default via 1.1.1.1 dev wlo1\ndefault via 2.2.2.2 dev tun0"
@@ -311,6 +430,7 @@ class NftablesTests(unittest.TestCase):
         isolate_paths(self)
 
     def test_used_without_iptables_and_notes_drop_policy(self) -> None:
+        paths.IP_FORWARD.write_text("1\n")  # it routed already: no fence
         sh = FakeShell(["nft"]).install(self)
         sh.on(
             "nft",

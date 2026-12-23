@@ -40,6 +40,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A hotspot in hostapd or Wi-Fi Direct mode no longer makes this computer a
+  router between its other networks (a VPN, virtual machines, ethernet): if
+  IPv4 forwarding was off, only the hotspot's traffic is forwarded while it
+  runs, as with IPv6. If it was on (Docker, for example), other forwarding is
+  left alone.
 - `twinfi stop` after a start that was killed before it saved its state now
   stops the hostapd and dnsmasq that start left running, deletes its virtual
   interface and gives it back to NetworkManager. The next start, in any mode,

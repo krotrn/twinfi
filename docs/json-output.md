@@ -35,7 +35,7 @@ Current hotspot, connected devices and configuration. Works without root.
     "subnet": "192.168.42.0/24",
     "gateway": "192.168.42.1",
     "supervisor": "systemd",
-    "firewall": {"backend": "iptables", "ip_forward_prev": "0", "data": {}},
+    "firewall": {"backend": "iptables", "ip_forward_prev": "0", "data": {"fenced": ["wlo1_ap"]}},
     "connection_id": null,
     "client_limits": {"aa:bb:cc:dd:ee:ff": {"pref": 49152, "kbps": 8000}},
     "blocked": [],
