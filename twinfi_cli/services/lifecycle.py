@@ -109,6 +109,7 @@ def reap_stale() -> None:
             hints=["Stop it first: sudo twinfi stop"],
         )
     output.warn("Cleaning up a hotspot that stopped unexpectedly.")
+    _clear_filters(st)
     strategies.for_state(st).stop(st)
     ipv6.clean_up()  # should its state not have said it all
     firewall.clean_up()
@@ -130,16 +131,23 @@ def _clean_up_killed_start() -> None:
 # ── stop ──────────────────────────────────────────────────────────────────────
 
 
-def stop() -> Optional[HotspotState]:
+def _clear_filters(st: HotspotState) -> None:
+    if (st.client_limits or st.paused) and state_store.interface_exists(st.ap_interface):
+        clients.clear_filters(st)
+
+
+def stop(started_at: Optional[str] = None) -> Optional[HotspotState]:
+    """Stop the hotspot; with ``started_at``, only the one started then, not one started since."""
     require_root("Stopping the hotspot")
     with lock.command_lock("stop"):
         st = state_store.load()
+        if st is not None and started_at is not None and st.started_at != started_at:
+            return None
         if st is None:
             if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
                 _clean_up_killed_start()
             return None
-        if (st.client_limits or st.paused) and state_store.interface_exists(st.ap_interface):
-            clients.clear_filters(st)
+        _clear_filters(st)
         strategies.for_state(st).stop(st)
         state_store.clear()
         return st

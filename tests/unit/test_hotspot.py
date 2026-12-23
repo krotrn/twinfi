@@ -52,6 +52,22 @@ class StartTests(ServiceTestCase):
                 lifecycle.reap_stale()
             self.assertEqual(clean_up.call_count, 2)
 
+    def test_a_dead_hotspot_leaves_no_pause_on_the_wifi_interface(self) -> None:
+        state_store.save(make_state(paused={"aa:bb:cc:dd:ee:ff": 45056}))
+        with (
+            mock.patch("twinfi_cli.net.strategies.for_state"),
+            mock.patch.object(lifecycle, "is_alive", return_value=False),
+            mock.patch.object(state_store, "interface_exists", return_value=True),
+            mock.patch("twinfi_cli.net.clients.clear_filters") as clear,
+        ):
+            lifecycle.reap_stale()
+        clear.assert_called_once()
+
+    def test_a_stop_of_one_hotspot_leaves_a_newer_one(self) -> None:
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))
+        self.assertIsNone(lifecycle.stop("2026-01-02T10:00:00+00:00"))
+        self.assertIsNotNone(state_store.load())
+
     def test_stops_the_daemons_a_killed_start_left(self) -> None:
         # No state, so no method to ask: every method's leftovers, at start and at stop.
         with (

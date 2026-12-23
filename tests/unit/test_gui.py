@@ -668,6 +668,11 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((about("ap+sta").can_host, about("ap+sta").disconnects), (True, False))
         self.assertEqual((about("single").can_host, about("single").disconnects), (True, True))
         self.assertFalse(about("unsupported").can_host)
+        detect = documents.detect(documents.capability())  # the Wi-Fi's channel can't host: the start refuses
+        detect["verdict"]["warnings"] = ["Your WiFi is on 5 GHz channel 52.", "Switch to 2.4 GHz.", "Why."]
+        warned = helpers.guide_card(detect)
+        self.assertEqual((warned.can_host, warned.disconnects), (True, True))
+        self.assertEqual(warned.text, "Your WiFi is on 5 GHz channel 52. Switch to 2.4 GHz.")
         unknown = helpers.guide_card(None)  # detect failed: the start will tell
         self.assertTrue(unknown.can_host and unknown.disconnects)
 
@@ -684,6 +689,9 @@ class BackendTests(unittest.TestCase):
         self.assertFalse(helpers.wants_guide(new, {"guide_shown": True}))
         self.assertFalse(helpers.wants_guide(None, {}))
         self.assertFalse(helpers.wants_guide(documents.status(config=documents.status_config(ssid="Mine")), {}))
+        used = documents.status_config(ssid=helpers.DEFAULT_SSID)
+        used["password_saved"] = True  # it kept the default name
+        self.assertFalse(helpers.wants_guide(documents.status(config=used), {}))
         on = documents.status(hotspot=documents.hotspot(), config=documents.status_config(ssid=helpers.DEFAULT_SSID))
         self.assertFalse(helpers.wants_guide(on, {}))
         self.assertEqual(helpers.DEFAULT_SSID, model.DEFAULT_PROFILE["ssid"])
@@ -722,6 +730,8 @@ class BackendTests(unittest.TestCase):
             of(True, downtime={"aa": "21:00-07:00 daily"}), (False, "In its downtime: no internet until 07:00")
         )
         self.assertEqual(of(True, running="travel"), (True, "No internet now"))  # why isn't known
+        # Paused in the settings, but the kernel couldn't: the page mustn't claim it.
+        self.assertEqual(of(False, macs=["aa"]), (True, "Paused, but it still has internet: this kernel can't stop it"))
         self.assertEqual([b.text for b in helpers.client_badges(documents.client("aa", paused=True))], ["No internet"])
 
     def test_pausing_through_the_cli(self) -> None:
@@ -910,6 +920,14 @@ class BackendTests(unittest.TestCase):
         other["config"]["profiles"], other["hotspot"]["profile"] = ["default", "travel"], "travel"
         self.assertEqual((helpers.total_cap_usage(other) or ("", ""))[1], "1 GB of 5 GB used")
 
+    def test_devices_slowed_for_the_total_cap_did_not_use_theirs(self) -> None:
+        caps = helpers.CapTracker()
+        caps.capped(self.total(0))
+        used_up = self.total(5_000_000_000)
+        assert used_up["hotspot"] is not None
+        used_up["hotspot"]["capped"] = ["aa", "bb"]
+        self.assertEqual(caps.capped(used_up), [])
+
     def test_total_cap_news(self) -> None:
         tracker = helpers.TotalCapTracker()
         self.assertIsNone(tracker.news(self.total(3_900_000_000)))
@@ -923,6 +941,12 @@ class BackendTests(unittest.TestCase):
             tracker.news(self.total(5_000_000_000)), "The hotspot's data cap is used up. All devices are slowed."
         )
         self.assertIsNone(tracker.news(self.total(5_100_000_000)))
+        other = self.total(4_100_000_000)  # another profile runs: what comes then isn't known
+        assert other["hotspot"] is not None
+        other["config"]["profiles"], other["hotspot"]["profile"] = ["default", "travel"], "travel"
+        fresh = helpers.TotalCapTracker()
+        fresh.news(self.total(0))
+        self.assertEqual(fresh.news(other), "82% of the hotspot's data cap is used.")
         self.assertIsNone(tracker.news(self.total(0)))  # midnight: it starts again
         self.assertIn("the hotspot stops", tracker.news(self.total(4_000_000_000, "stop")) or "")
         tracker.news(documents.status())

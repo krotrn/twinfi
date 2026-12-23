@@ -235,22 +235,37 @@ class ActionTests(unittest.TestCase):
     def test_pause_and_resume(self) -> None:
         sh = FakeShell().on("tc", "qdisc", rc=2, stderr="RTNETLINK answers: File exists").install(self)
         state = st()
+        state.gateway = "192.168.42.1"
         clients.pause(state, PHONE)
         clients.pause(state, LAPTOP)
         self.assertEqual(state.paused, {PHONE: clients.PAUSE_BASE, LAPTOP: clients.PAUSE_BASE + 3})
-        added = [" ".join(call) for call in sh.matching("tc", "filter", "add")][:6]
+        added = [" ".join(call) for call in sh.matching("tc", "filter", "add")][:7]
         # DHCP first, so the device stays connected; then no IP either way. Nothing touches the
         # rest (EAPOL, ARP), and it all comes before the speed limits.
         self.assertEqual(
-            [("pass" in call, "drop" in call) for call in added], [(True, False)] * 2 + [(False, True)] * 4
+            [("pass" in call, "drop" in call) for call in added], [(True, False)] * 3 + [(False, True)] * 4
         )
         self.assertEqual({call.split("protocol ")[1].split()[0] for call in added}, {"ip", "ipv6"})
         self.assertLess(max(state.paused.values()) + 2, clients.PREF_BASE)
+        # DHCP with this computer only: port 67 elsewhere would be a way out.
+        passed = [call for call in added if "pass" in call]
+        self.assertIn("dst_ip 255.255.255.255", passed[0])
+        self.assertTrue("dst_ip 192.168.42.1" in passed[1] and "src_ip 192.168.42.1" in passed[2], passed)
         clients.resume(state, PHONE)
         clients.resume(state, PHONE)  # not paused: nothing to do
         self.assertEqual(state.paused, {LAPTOP: clients.PAUSE_BASE + 3})
         clients.clear_filters(state)
         self.assertEqual(state.paused, {})
+
+    def test_a_pause_asks_networkmanagers_hotspot_for_its_address(self) -> None:
+        for out, passes in (("5: wlo1    inet 10.42.0.1/24 brd 10.42.0.255 scope global wlo1", 3), ("", 1)):
+            sh = FakeShell().on("ip", "-4", stdout=out).install(self)
+            state = st("nmcli")
+            state.gateway = None
+            clients.pause(state, PHONE)
+            passed = [" ".join(call) for call in sh.matching("tc", "filter", "add") if "pass" in call]
+            self.assertEqual(len(passed), passes)  # unknown: only what the device asks everyone
+            self.assertEqual(sum("10.42.0.1 " in call for call in passed), passes - 1)
 
     def test_a_pause_that_fails_leaves_nothing(self) -> None:
         sh = FakeShell().on("tc", "filter", "add", rc=2, stderr="unknown filter flower").install(self)

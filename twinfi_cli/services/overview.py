@@ -127,6 +127,7 @@ def status() -> Status:
             **model.settings_of(config),
             "active_profile": model.active_name(config),
             "profiles": model.profile_names(config),
+            "password_saved": store.password_saved(config),
             "device_names": config["device_names"],
         },
     }

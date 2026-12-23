@@ -33,12 +33,14 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import os
 import signal
 import threading
 import time
 import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import IO, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
@@ -355,12 +357,23 @@ def _record_idle(st: HotspotState, mem: Memory, now: float) -> None:
         mem.idle_recorded = _for_hotspot(st, lambda: state_store.save_idle_since(began))
 
 
+def supervised() -> bool:
+    """Does what runs this watcher start it again whenever it exits, as runit and OpenRC do?
+    Exiting would undo a stop then, so it waits for the next hotspot instead."""
+    try:
+        parent = Path(f"/proc/{os.getppid()}/comm").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return parent in ("runsv", "supervise-daemon"[:15])  # the kernel keeps 15 characters
+
+
 class Watcher:
     def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS):
         self.opts = opts
         self.poll = poll
         self.stop_event = threading.Event()
         self.started: Optional[str] = None  # started_at of the last hotspot this watcher started
+        self.refused = False  # a start gave way to `twinfi stop`
 
     def install_signal_handlers(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -395,7 +408,7 @@ class Watcher:
             return True
         except hotspot.StopRequested as exc:
             output.info(exc.message)
-            self.stop_event.set()  # done watching, as when the hotspot is stopped while up
+            self.refused = True  # done watching, as when the hotspot is stopped while up
             return False
         except TwinfiError as exc:
             output.err(exc.message)
@@ -415,7 +428,7 @@ class Watcher:
         while not self.stop_event.is_set():
             if self._start():
                 return True
-            if self.stop_event.is_set():
+            if self.stop_event.is_set() or self.refused:
                 break
             output.info(f"Retrying in {delay:.0f}s")
             if self.stop_event.wait(delay):
@@ -426,16 +439,29 @@ class Watcher:
         return False
 
     def run(self) -> int:
-        if not self._start_with_retry():
-            return 0
-        mem = Memory()
-        try:
-            return self._watch(mem)
-        finally:
-            self._save_history(mem)  # what the last minutes added
-            release_history(mem)
+        first = self.opts
+        while True:
+            if self._start_with_retry():
+                mem = Memory()
+                try:
+                    self._watch(mem)
+                finally:
+                    self._save_history(mem)  # what the last minutes added
+                    release_history(mem)
+            if self.stop_event.is_set() or not supervised() or not self._wait_for_hotspot():
+                return 0
+            self.refused = False
+            self.opts = dataclasses.replace(first, automatic=True, wait_sta=0.0)
 
-    def _watch(self, mem: Memory) -> int:
+    def _wait_for_hotspot(self) -> bool:
+        """After a stop, wait until someone starts a hotspot again; False when the service stops."""
+        output.info("Waiting until the hotspot is started again.")
+        while not self.stop_event.wait(self.poll):
+            if state_store.load() is not None:
+                return True
+        return False
+
+    def _watch(self, mem: Memory) -> None:
         while not self.stop_event.wait(self.poll):
             st = state_store.load()
             if st is not None:
@@ -443,23 +469,24 @@ class Watcher:
             obs = observe(st)
             action = decide(st, obs, time.monotonic(), mem)
             if action == "exit":
-                output.info("Hotspot was stopped; exiting.")
-                return 0
+                output.info("The hotspot was stopped.")
+                return
             if not action and st is not None:
                 action = self._metered_change(st, mem)
             if action and not self._restart(action, st, obs):
+                if self.refused:
+                    return  # it is down, and one started since isn't this watcher's to stop
                 break
             if not action and st is not None:
                 self._count_usage(st, mem)
                 self._end_passes(st, mem)
                 self._follow_downtime(st, mem)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
-                return 0
+                return
             idle = self._idle(st, mem) if not action and st is not None else None
             if idle and self._stop_idle(idle):
-                return 0
+                return
         self._finish()
-        return 0
 
     def _restart(self, why: str, st: Optional[HotspotState], obs: Observation) -> bool:
         """Stop the hotspot and start it again; False if it can't come back (stop watching)."""
@@ -473,7 +500,7 @@ class Watcher:
             output.info("Using the most compatible speed settings from now on.")
             self.opts = dataclasses.replace(self.opts, basic_radio=True)
         try:
-            hotspot.stop()
+            hotspot.stop(st.started_at if st is not None else None)  # not one `twinfi restart` started since
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
             output.warn(f"Could not stop the hotspot: {exc.message}")
             return True
