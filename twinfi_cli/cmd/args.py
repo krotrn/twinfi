@@ -18,6 +18,7 @@ class Args:
     command: str = ""
     action: Optional[str] = None  # clients and profile: the subcommand
     json: bool = False
+    csv: bool = False  # usage
     # start, run
     method: Optional[str] = None
     allow_disconnect: bool = False
@@ -114,6 +115,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         command=_text(values, "command") or "",
         action=_text(values, "action"),
         json=_flag(values, "json"),
+        csv=_flag(values, "csv"),
         method=_text(values, "method"),
         allow_disconnect=_flag(values, "allow_disconnect"),
         wait_sta=float(wait_sta) if isinstance(wait_sta, (int, float)) else 0.0,

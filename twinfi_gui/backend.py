@@ -107,6 +107,14 @@ class TwinfiBackend:
         data = self._json("usage", "--json")
         return data if conforms(data, UsageDays) else None
 
+    def usage_csv(self) -> Optional[str]:
+        """What each device used each day, as a CSV file's text; None if it can't be read."""
+        try:
+            proc = _run([self.twinfi, "usage", "--csv"], timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return proc.stdout if proc.returncode == 0 else None
+
     def text(self, *args: str) -> str:
         try:
             proc = _run([self.twinfi, *args], timeout=60)

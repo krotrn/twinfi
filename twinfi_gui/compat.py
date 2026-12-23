@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple, Union
 
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from .helpers import shortcuts_ui
 
@@ -36,6 +36,7 @@ HAS_BREAKPOINT = hasattr(Adw, "Breakpoint") and hasattr(Adw, "OverlaySplitView")
 HAS_SWITCH_ROW = hasattr(Adw, "SwitchRow")
 HAS_BUTTON_ROW = hasattr(Adw, "ButtonRow")
 HAS_SPINNER = hasattr(Adw, "Spinner")
+HAS_FILE_DIALOG = hasattr(Gtk, "FileDialog")  # GTK 4.10
 HAS_DIALOG = hasattr(Adw, "Dialog")
 HAS_ABOUT_DIALOG = hasattr(Adw, "AboutDialog")
 HAS_ABOUT_WINDOW = hasattr(Adw, "AboutWindow")
@@ -308,6 +309,39 @@ class Dialog:
             self.widget.present()
         else:
             self.widget.present(self.parent)
+
+
+_choosers: List[Gtk.FileChooserNative] = []  # those open: GTK doesn't hold on to them
+
+
+def ask_where_to_save(parent: Gtk.Window, name: str, chosen: Callable[[Gio.File], object]) -> None:
+    """Ask for a file to save to, suggesting ``name``; ``chosen`` isn't called if the user changes their mind."""
+    if HAS_FILE_DIALOG:
+        dialog = Gtk.FileDialog(title="Save", initial_name=name)
+
+        def saved(_dialog: Optional[GObject.Object], result: Gio.AsyncResult) -> None:
+            try:
+                file = dialog.save_finish(result)
+            except GLib.Error:  # dismissed
+                return
+            if file is not None:
+                chosen(file)
+
+        dialog.save(parent, None, saved)
+        return
+    chooser = Gtk.FileChooserNative(title="Save", transient_for=parent, action=Gtk.FileChooserAction.SAVE)
+    chooser.set_current_name(name)
+
+    def answered(_chooser: Gtk.FileChooserNative, response: int) -> None:
+        file = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None
+        chooser.destroy()
+        _choosers.remove(chooser)
+        if file is not None:
+            chosen(file)
+
+    chooser.connect("response", answered)
+    _choosers.append(chooser)
+    chooser.show()
 
 
 def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:

@@ -1018,6 +1018,12 @@ class BackendTests(unittest.TestCase):
         days = {"2026-01-20": {"aa:bb:cc:dd:ee:ff": 2100000}}
         with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(days))):
             self.assertEqual(self.b.usage(), days)
+        with mock.patch.object(subprocess, "run", return_value=completed(out="date,device,mac,bytes\n")) as run:
+            self.assertEqual(self.b.usage_csv(), "date,device,mac,bytes\n")
+            self.assertEqual(run.call_args[0][0][1:], ["usage", "--csv"])
+        for failed_run in ({"return_value": completed(1)}, {"side_effect": OSError("nope")}):
+            with mock.patch.object(subprocess, "run", **failed_run):
+                self.assertIsNone(self.b.usage_csv())
         with mock.patch.object(subprocess, "run", return_value=completed(out='{"2026-01-20": 5}')):
             self.assertIsNone(self.b.usage())
         with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(detect))):

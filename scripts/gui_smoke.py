@@ -79,6 +79,7 @@ from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
+from twinfi_gui.pages.usage import UsagePage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
@@ -195,6 +196,7 @@ class FakeBackend(TwinfiBackend):
         self._status, self._detect = status, detect
         self.commands: List[Tuple[str, ...]] = []
         self.history: UsageDays = {}
+        self.csv: Optional[str] = "date,device,mac,bytes\n"
         self.restart_needed = False  # does the CLI say that what is saved waits for a restart?
 
     def available(self) -> bool:
@@ -208,6 +210,9 @@ class FakeBackend(TwinfiBackend):
 
     def usage(self) -> Optional[UsageDays]:
         return self.history
+
+    def usage_csv(self) -> Optional[str]:
+        return self.csv
 
     def text(self, *args: str) -> str:
         return "No USB WiFi adapters detected."
@@ -741,6 +746,30 @@ def check_usage(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_export(win: TwinfiWindow, backend: FakeBackend, page: UsagePage) -> None:
+    """Export asks where to save the CSV file, and says so when it can't be read or written."""
+    asked: List[Tuple[str, str]] = []
+    save_file = win.save_file
+    win.save_file = lambda name, text: asked.append((name, text))  # type: ignore[method-assign]
+    page._on_export()
+    pump(0.3)
+    assert asked == [(f"twinfi-usage-{date.today().isoformat()}.csv", backend.csv)], asked
+    backend.csv = None
+    page._on_export()
+    pump(0.3)
+    assert len(asked) == 1 and win.last_toast is not None, asked
+    win.save_file = save_file  # type: ignore[method-assign]
+    with tempfile.TemporaryDirectory() as folder:
+        file = Gio.File.new_for_path(f"{folder}/usage.csv")
+        win.write_file(file, "a,b\n")
+        assert Path(f"{folder}/usage.csv").read_text() == "a,b\n"
+        assert win.last_toast.get_title() == "Saved usage.csv.", win.last_toast.get_title()
+        win.write_file(Gio.File.new_for_path(f"{folder}/no/usage.csv"), "a,b\n")
+        assert (win.last_toast.get_title() or "").startswith("Could not save"), win.last_toast.get_title()
+    win.save_file("usage.csv", "a,b\n")  # the real dialog opens
+    pump(0.5)
+
+
 def check_device_speeds(win: TwinfiWindow, status: Status, out: Path) -> None:
     """Which device uses the connection now, in the Devices list."""
     phone, laptop = status["clients"]
@@ -817,6 +846,7 @@ def check_usage_tab(win: TwinfiWindow, backend: FakeBackend, phone: str, out: Pa
     pump(0.5)
     assert page.days.get_expanded() and page.day_rows[0].widget is kept, "the rows were made again"
     assert page.day_rows[0].size.get_label() == "5.0 GB", page.day_rows[0].size.get_label()
+    check_export(win, backend, page)
     page.update(None, None)  # the status can't be read: the names stay
     assert "Living room TV" in [row.widget.get_title() for row in page.device_rows], "names lost"
     page.failed, win.usage = True, None

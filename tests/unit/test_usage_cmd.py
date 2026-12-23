@@ -1,5 +1,6 @@
 """twinfi usage: what each device used, day by day, across hotspots."""
 
+import csv
 import io
 import json
 import os
@@ -58,6 +59,24 @@ class UsageCommandTests(unittest.TestCase):
         self.assertLess(out.index(LAPTOP), out.index(PHONE))  # the most first
         self.assertIn("60 MB", out)  # all devices, 30 days
         self.assertEqual(json.loads(self.run_cmd(json=True))["2026-01-15"][LAPTOP], 50_000_000)
+
+    def test_csv(self) -> None:
+        """A row per day and device, oldest day first, for a spreadsheet."""
+        self.assertEqual(self.run_cmd(csv=True), "date,device,mac,bytes\n")
+        days = {"2026-01-20": {PHONE: 2_000_000}, "2026-01-15": {PHONE: 1, LAPTOP: 50_000_000}}
+        state_store.save_history({"saves": 1, "days": days})
+        config = model.normalize({})
+        model.set_device_name(config, PHONE, 'Mia, "the" phone')
+        store.save(config)
+        self.assertEqual(
+            list(csv.reader(io.StringIO(self.run_cmd(csv=True)))),
+            [
+                ["date", "device", "mac", "bytes"],
+                ["2026-01-15", "", LAPTOP, "50000000"],
+                ["2026-01-15", 'Mia, "the" phone', PHONE, "1"],
+                ["2026-01-20", 'Mia, "the" phone', PHONE, "2000000"],
+            ],
+        )
 
     def test_reads_while_the_watcher_saves(self) -> None:
         noted: PendingHistory = {"saves": 2, "hotspot": None, "devices": {}, "days": {"2026-01-20": {PHONE: 1}}}
