@@ -20,6 +20,16 @@ from twinfi_cli.services import hotspot
 
 
 class HostapdLifecycleTests(FakeWorldTestCase):
+    def test_start_shows_the_password_on_a_terminal_only(self) -> None:
+        _, out, _ = self.twinfi("start")  # under systemd, stdout is the journal
+        password = store.load()["password"] or "none was set"
+        self.assertNotIn(password, out)
+        self.assertIn("config --show-password", out)
+        self.twinfi("stop")
+        with mock.patch("twinfi_cli.core.output.is_interactive", return_value=True):
+            _, out, _ = self.twinfi("start")
+        self.assertIn(f"Password: {password}", out)
+
     def test_full_lifecycle(self) -> None:
         code, out, err = self.twinfi("start")
         self.assertEqual(code, 0, err)

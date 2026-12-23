@@ -545,7 +545,7 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`
 (`make check` runs lint, type check and coverage, as CI does). CI enforces
-≥ 94 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
+≥ 97 % coverage of `twinfi_cli` and the GUI's non-GTK modules, and mypy in
 strict mode, with no explicit `Any`, over the CLI, the whole GUI, the tests
 and the scripts; GTK code is checked against the pygobject-stubs type stubs.
 pyright checks the shipped code as well, for what mypy can't see, such as

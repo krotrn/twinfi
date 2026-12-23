@@ -1,9 +1,11 @@
+import signal
 import sys
 import tempfile
 import time
 import unittest
 import unittest.mock as mock
 from pathlib import Path
+from typing import List, Optional
 
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core.errors import SetupError
@@ -50,6 +52,36 @@ class PidfileSupervisorTests(unittest.TestCase):
                 supervisor.PidfileSupervisor().stop(d)
             kill.assert_not_called()
 
+    def stopping(self, matches: List[bool], kill: Optional[OSError] = None) -> List[int]:
+        """The signals ``stop`` sends to a daemon that is there as long as ``matches`` says."""
+        with tempfile.TemporaryDirectory() as td:
+            pidfile = Path(td) / "d.pid"
+            pidfile.write_text("4242")
+            answers = iter(matches)
+            with (
+                mock.patch.object(supervisor, "_pid_matches", side_effect=lambda *_: next(answers, matches[-1])),
+                mock.patch("time.sleep"),
+                mock.patch("os.kill", side_effect=kill) as sent,
+            ):
+                supervisor.PidfileSupervisor().stop(supervisor.Daemon("hostapd", [], [], pidfile))
+            self.assertFalse(pidfile.exists())
+        self.assertEqual({call.args[0] for call in sent.call_args_list}, {4242})
+        return [call.args[1] for call in sent.call_args_list]
+
+    def test_stop_kills_a_daemon_that_ignores_the_first_signal(self) -> None:
+        self.assertEqual(self.stopping([True, True, False]), [signal.SIGTERM])
+        self.assertEqual(self.stopping([True]), [signal.SIGTERM, signal.SIGKILL])
+
+    def test_stop_when_the_daemon_has_just_exited(self) -> None:
+        self.assertEqual(self.stopping([True], kill=ProcessLookupError()), [signal.SIGTERM])
+
+    def test_a_pidfile_of_a_process_that_is_gone(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pidfile = Path(td) / "d.pid"
+            for content in ("999999999", "not a pid"):
+                pidfile.write_text(content)
+                self.assertFalse(supervisor.PidfileSupervisor().running(supervisor.Daemon("x", [], [], pidfile)))
+
     def test_start_failure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             d = supervisor.Daemon("x", [], [sys.executable, "-c", "raise SystemExit(1)"], Path(td) / "p")
@@ -88,6 +120,10 @@ class SystemdSupervisorTests(unittest.TestCase):
 
             os.environ.pop("TWINFI_SUPERVISOR", None)
             self.assertIsInstance(supervisor.get(), supervisor.PidfileSupervisor)
+            FakeShell(["systemd-run"]).install(self)
+            for booted, kind in ((True, "systemd"), (False, "pidfile")):  # systemd-run alone isn't enough
+                with mock.patch.object(Path, "is_dir", return_value=booted):
+                    self.assertEqual(supervisor.get().kind, kind)
 
 
 if __name__ == "__main__":

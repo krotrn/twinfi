@@ -333,6 +333,15 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(watcher.run(), 0)
         start.assert_not_called()
 
+    def test_no_wifi_card_ends_the_wait(self) -> None:
+        with (
+            mock.patch.object(hotspot, "load_settings", return_value={"interface": None}),
+            mock.patch.object(hotspot, "select_interface", side_effect=TwinfiError("no card")),
+            mock.patch.object(interfaces, "sta_link") as link,
+        ):
+            watch.Watcher(hotspot.StartOptions(wait_sta=30.0))._wait_for_wifi()
+        link.assert_not_called()
+
     def test_signal_handlers(self) -> None:
         watcher = watch.Watcher(hotspot.StartOptions())
         with mock.patch("signal.signal") as sig:
@@ -448,6 +457,19 @@ class IdleStopTests(unittest.TestCase):
 
     PHONE = "aa:bb:cc:dd:ee:ff"
 
+    def test_says_whether_it_noted_something_about_the_hotspot(self) -> None:
+        isolate_paths(self)
+        st, write = make_state(), mock.Mock()
+        self.assertFalse(watch._for_hotspot(st, write))  # it stopped
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))
+        self.assertFalse(watch._for_hotspot(st, write))  # another one runs
+        state_store.save(st)
+        with lock.command_lock("test"), mock.patch.object(watch, "RECORD_LOCK_SECONDS", 0.0):
+            self.assertFalse(watch._for_hotspot(st, write))  # `twinfi stop` may be at work
+        write.assert_not_called()
+        self.assertTrue(watch._for_hotspot(st, write))
+        write.assert_called_once_with()
+
     def test_no_countdown_for_a_hotspot_that_stopped(self) -> None:
         isolate_paths(self)
         mem, watcher = watch.Memory(), watch.Watcher(hotspot.StartOptions())
@@ -514,6 +536,14 @@ class IdleStopTests(unittest.TestCase):
         self.run_idle(stop, anyone=True)
         stop.assert_not_called()
 
+    def test_not_knowing_who_is_connected_keeps_it_up(self) -> None:
+        with (
+            mock.patch.object(watch, "idle_minutes", return_value=1),
+            mock.patch.object(clients, "anyone_connected", side_effect=RuntimeError("boom")),
+        ):
+            mem = watch.Memory(idle_since=time.monotonic() - 3600)
+            self.assertIsNone(watch.Watcher(hotspot.StartOptions())._idle(make_state(), mem))
+
     def test_a_failed_stop_is_tried_again(self) -> None:
         stop = mock.Mock(side_effect=[TwinfiError("busy"), None])
         self.run_idle(stop)
@@ -573,6 +603,12 @@ class MeteredTests(unittest.TestCase):
             watcher._metered_change(make_state(), mem)
             watcher._metered_change(make_state(), mem)
         asked.assert_called_once()
+
+    def test_not_knowing_restarts_nothing(self) -> None:
+        isolate_paths(self)
+        watcher, mem = watch.Watcher(hotspot.StartOptions()), watch.Memory()
+        with mock.patch.object(nm, "computer_metered", side_effect=RuntimeError("boom")):
+            self.assertIsNone(watcher._metered_change(make_state(), mem))
 
     def test_the_watcher_restarts_the_hotspot(self) -> None:
         states = iter([make_state(), make_state(), None])
@@ -666,6 +702,14 @@ class GuestPassTests(unittest.TestCase):
         self.look()
         self.look()
         self.assertEqual(self.apply.call_count, 2)
+
+    def test_an_unexpected_error_doesnt_end_the_watcher(self) -> None:
+        self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
+        with mock.patch.object(store, "load", side_effect=RuntimeError("boom")), mock.patch("sys.stderr") as err:
+            self.look()
+        self.assertIn("ending guest passes", "".join(str(c.args[0]) for c in err.write.call_args_list))
+        self.look()
+        self.apply.assert_called_once_with([self.PHONE])
 
     def test_nothing_for_another_hotspot(self) -> None:
         state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))  # stopped and started again

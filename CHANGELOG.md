@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   as `twinfi schedule` does. `status --json` reports it as `schedule`.
 - A *Support twinfi* link in the app's About window.
 
+### Changed
+
+- CI requires 97 % test coverage, up from 94 %. `make mutate` shows which
+  small changes to a module its tests don't notice (see `CONTRIBUTING.md`).
+
 ### Fixed
 
 - `twinfi stop` after a start that was killed before it saved its state now

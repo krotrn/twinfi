@@ -50,6 +50,26 @@ class ShellTests(unittest.TestCase):
             124,
         )
 
+    def test_a_command_gone_before_it_ran(self) -> None:
+        gone = "/nonexistent/tool"  # an absolute path isn't looked up first
+        for result in (shell.run([gone]), shell.run([gone], daemonizes=True), shell.run_visible([gone])):
+            self.assertEqual((result.returncode, result.message()), (127, f"{gone}: command not found"))
+
+    def test_run_visible_uses_the_terminal_and_the_extra_environment(self) -> None:
+        with tempfile.TemporaryFile("w+") as terminal:
+            keep = os.dup(1)
+            os.dup2(terminal.fileno(), 1)
+            try:
+                script = "import os; print(os.environ['PREFIX'], 'PATH' in os.environ); raise SystemExit(3)"
+                result = shell.run_visible([sys.executable, "-c", script], env={"PREFIX": "/opt/x"})
+            finally:
+                os.dup2(keep, 1)
+                os.close(keep)
+            terminal.seek(0)
+            self.assertEqual(terminal.read(), "/opt/x True\n")
+        self.assertEqual((result.returncode, result.stdout), (3, ""))
+        self.assertEqual(shell.run_visible(["twinfi-missing-tool"]).returncode, 127)
+
     def test_check(self) -> None:
         with self.assertRaises(SetupError) as ctx:
             shell.Result(["x"], 1, "", "boom").check("Doing x")

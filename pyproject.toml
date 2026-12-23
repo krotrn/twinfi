@@ -207,7 +207,7 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-fail_under = 94
+fail_under = 97
 exclude_also = [
   "if __name__ == .__main__.:",
   "raise NotImplementedError",

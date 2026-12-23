@@ -839,6 +839,18 @@ def load_tray(module: str = "item") -> types.ModuleType:
         return importlib.import_module(f"twinfi_gui.tray.{module}")
 
 
+def plain(value: object) -> object:
+    """``value`` with every variant in it unpacked, at any depth."""
+    unpack = getattr(value, "unpack", None)
+    if callable(unpack):
+        return plain(unpack())
+    if isinstance(value, dict):
+        return {key: plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(plain(item) for item in value)
+    return value
+
+
 class Invocation:
     """Records how a D-Bus method call was answered."""
 
@@ -909,6 +921,56 @@ class TrayMenuTests(unittest.TestCase):
         self.assertEqual(self.call("GetLayout", "(iias)", 99, -1, []).error, self.module.INVALID_ARGS)
         self.assertEqual(self.call("GetProperty", "(is)", 1, "nope").error, self.module.INVALID_ARGS)
         self.assertTrue(self.call("Nope").error.endswith("UnknownMethod"))
+
+    def test_the_layout_nests_what_is_below_an_item(self) -> None:
+        self.assertEqual(
+            plain(self.call("GetLayout", "(iias)", 3, -1, []).value),
+            (
+                self.menu.revision,
+                (
+                    3,
+                    {"label": "Network__1", "enabled": True, "visible": True, "children-display": "submenu"},
+                    [
+                        (4, {"label": "A", "enabled": True, "visible": True}, []),
+                        (5, {"label": "B", "enabled": True, "visible": True}, []),
+                    ],
+                ),
+            ),
+        )
+
+    def test_a_radio_item_says_whether_it_is_chosen(self) -> None:
+        choices = [helpers.MenuItem("a", "A", toggle="radio", checked=True), helpers.MenuItem("b", "B", toggle="radio")]
+        self.menu.set_items(choices)
+        self.assertEqual((self.props(1)["toggle-type"], self.props(1)["toggle-state"]), ("radio", 1))
+        self.assertEqual(self.props(2)["toggle-state"], 0)
+
+    def test_properties_of_several_items_skip_unknown_ones(self) -> None:
+        reply = self.call("GetGroupProperties", "(aias)", [2, 99, 0], [])
+        self.assertEqual(
+            plain(reply.value), ([(2, {"type": "separator", "visible": True}), (0, {"children-display": "submenu"})],)
+        )
+        self.assertEqual(plain(self.call("GetProperty", "(is)", 4, "label").value), ("A",))
+
+    def test_nothing_needs_a_refresh_before_a_submenu_opens(self) -> None:
+        self.assertEqual(plain(self.call("AboutToShow", "(i)", 3).value), (False,))
+        self.assertEqual(plain(self.call("AboutToShowGroup", "(ai)", [3]).value), ([], []))
+
+    def test_events_other_than_clicks_do_nothing(self) -> None:
+        group = self.call("EventGroup", "(a(isvu))", [(1, "hovered", self.data, 0), (4, "opened", self.data, 0)])
+        self.assertEqual((plain(group.value), self.clicked), (([],), []))
+
+    def test_the_menus_own_properties(self) -> None:
+        def ask(method: str, signature: str, *args: object) -> Invocation:
+            invocation = Invocation()
+            params = self.module.GLib.Variant(signature, args)
+            # As Gio calls it, with the connection, the sender and the path first.
+            self.menu.call(None, ":1.5", self.module.MENU_PATH, self.module.PROPERTIES, method, params, invocation)  # type: ignore[arg-type]
+            return invocation
+
+        everything = {"Version": 3, "TextDirection": "ltr", "Status": "normal", "IconThemePath": []}
+        self.assertEqual(plain(ask("GetAll", "(s)", self.module.INTERFACE).value), (everything,))
+        self.assertEqual(plain(ask("Get", "(ss)", self.module.INTERFACE, "Version").value), (3,))
+        self.assertTrue(ask("Get", "(ss)", self.module.INTERFACE, "Nope").error.endswith("UnknownProperty"))
 
 
 class TrayIconTests(unittest.TestCase):

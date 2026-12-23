@@ -29,9 +29,25 @@ class FrequencyTests(unittest.TestCase):
         self.assertIsNone(channels.from_freq(7000 + 300))
         self.assertIsNone(channels.from_freq(2413))
 
+    def test_the_ends_of_each_band(self) -> None:
+        for first, last, band in ((1, 13, "bg"), (32, 177, "a"), (1, 233, "6g")):
+            for number in (first, last):
+                channel = Channel(number, band)
+                self.assertEqual(channels.from_freq(channel.freq), channel)
+        self.assertIsNone(channels.from_freq(Channel(31, "a").freq))
+        for number in (0, 15):
+            self.assertFalse(channels.valid_for_band(number, "bg"))
+        self.assertTrue(channels.valid_for_band(1, "bg") and channels.valid_for_band(14, "bg"))
+
+    def test_the_channels_a_free_choice_uses_exist_and_need_no_radar_detection(self) -> None:
+        for number in channels.SAFE_5G:
+            self.assertTrue(channels.valid_for_band(number, "a"), number)
+            self.assertFalse(Channel(number, "a").is_dfs, number)
+            self.assertEqual((number - (149 if number >= 149 else 36)) % 4, 0, number)  # 20 MHz apart
+
     def test_dfs(self) -> None:
-        self.assertTrue(Channel(52, "a").is_dfs)
-        self.assertTrue(Channel(144, "a").is_dfs)
+        radar = [number for number in range(32, 178) if Channel(number, "a").is_dfs]
+        self.assertEqual(radar, [52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144])
         self.assertFalse(Channel(36, "a").is_dfs)
         self.assertFalse(Channel(149, "a").is_dfs)
         self.assertFalse(Channel(100, "6g").is_dfs)
@@ -105,6 +121,21 @@ class PlanTests(unittest.TestCase):
         self.assertIn("5 GHz channel 44", ctx.exception.message)
         self.assertTrue(any("2.4 GHz" in hint for hint in ctx.exception.hints))
         self.assertTrue(any("--allow-disconnect" in hint for hint in ctx.exception.hints))
+
+    def test_hosting_problem(self) -> None:
+        allowed = channels.allowed_channels([2437, 5745])
+        self.assertIsNone(channels.hosting_problem(None, allowed))  # no WiFi connection to share with
+        self.assertIsNone(channels.hosting_problem(Channel(6, "bg"), allowed))
+        problem = channels.hosting_problem(Channel(44, "a"), allowed)
+        self.assertIn("5 GHz channel 44", problem.message if problem else "")
+
+    def test_a_stronger_neighbour_weighs_more(self) -> None:
+        self.assertEqual(channels.least_congested("bg", [(1, 90), (6, 80), (11, 60)]), 11)
+        self.assertEqual(channels.least_congested("bg", [(1, 90), (6, 80), (11, 60), (11, 60)]), 6)  # two add up
+
+    def test_a_card_with_none_of_the_usual_channels_uses_one_it_has(self) -> None:
+        allowed = channels.allowed_channels([2422, 2452])
+        self.assertEqual(channels.plan(None, True, "bg", "auto", allowed=allowed).channel, Channel(3, "bg"))
 
     def test_free_choice_uses_only_allowed_channels(self) -> None:
         allowed = channels.allowed_channels([2412, 2437, 2462, 5745, 5765])
