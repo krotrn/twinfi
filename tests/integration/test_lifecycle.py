@@ -647,7 +647,7 @@ class FallbackTests(FakeWorldTestCase):
         filters = [cmd for cmd in self.world["tc"] if "filter add" in cmd]
         self.assertTrue(filters and all(f"dev {st.ap_interface} " in cmd and PHONE in cmd for cmd in filters), filters)
 
-        # Listing, limiting and disconnecting a device work here too; blocking doesn't.
+        # Listing, limiting and disconnecting a device and blocking a device work here too.
         self.update_world(stations=[{"mac": PHONE}])
         listed = self.clients_json()
         self.assertEqual([(c["mac"], c["limit_kbps"]) for c in listed], [(PHONE, 500)])
@@ -656,12 +656,14 @@ class FallbackTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("clients", "disconnect", PHONE)[0], 0)
         self.assertEqual(self.world["stations"], [])
         code, _, err = self.twinfi("clients", "disconnect", PHONE, "--block")
-        self.assertNotEqual(code, 0)
-        self.assertIn("needs hostapd", err)
-        # A block saved for hostapd can still be removed while this method runs.
-        self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
-        code, out, err = self.twinfi("clients", "unblock", PHONE)
         self.assertEqual(code, 0, err)
+        self.assertEqual(self.running().blocked, [PHONE])
+        self.assertEqual(self.twinfi("stop")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual((self.running().method, self.running().blocked), ("nmcli", [PHONE]))
+        code, _, err = self.twinfi("clients", "unblock", PHONE)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.running().blocked, self.running().block_filters), ([], {}))
         self.assertIsNone(self.status_json()["config"]["blocked_macs"])
         self.update_world(tc=[])
         self.twinfi("stop")

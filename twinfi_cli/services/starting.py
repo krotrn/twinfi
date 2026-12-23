@@ -344,6 +344,7 @@ def _try_methods(
         try:
             with Transaction() as tx:
                 st = strategy.start(ctx, tx)
+                _keep_out(st, ctx.blocked, tx)
                 st.notes = _decision_notes(method, strategy, ctx, skipped, failures) + st.notes
                 state_store.save(st)
                 tx.commit()
@@ -354,6 +355,15 @@ def _try_methods(
         log.event("info", "hotspot_started", method=st.method, channel=st.channel, notes=st.notes)
         return StartResult(st, strategy, skipped=skipped), skipped, failures
     return None, skipped, failures
+
+
+def _keep_out(st: HotspotState, blocked: List[str], tx: Transaction) -> None:
+    """Block the profile's blocked devices, or fail: never run a hotspot that lets them in."""
+    if st.method == "hostapd" or not blocked:
+        return  # it started with its deny list
+    tx.on_rollback("remove the blocks", lambda: clients.clear_filters(st))
+    for mac in blocked:
+        clients.disconnect(st, mac, block=True)  # it may have joined since the network came up
 
 
 def _decision_notes(

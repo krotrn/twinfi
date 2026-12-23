@@ -185,8 +185,8 @@ class DevicePage:
         self.block = Gtk.Button(label="Block", valign=Gtk.Align.CENTER)
         self.block.add_css_class("destructive-action")
         self.block.connect("clicked", lambda *_: self._block())
-        self.block_row = Adw.ActionRow(title="Block")
-        self.block_row.add_suffix(self.block)
+        block_row = Adw.ActionRow(title="Block", subtitle="It can't join until you unblock it")
+        block_row.add_suffix(self.block)
         self.length = Gtk.DropDown(model=Gtk.StringList.new(PASS_LENGTHS.labels), valign=Gtk.Align.CENTER)
         self.length.set_selected(PASS_LENGTHS.index("3h"))
         self.guest = Gtk.Button(valign=Gtk.Align.CENTER)
@@ -197,7 +197,7 @@ class DevicePage:
         group = Adw.PreferencesGroup(title="Access")
         group.add(self.guest_row)
         group.add(disconnect_row)
-        group.add(self.block_row)
+        group.add(block_row)
         self.widget.add(group)
 
     # ── showing a device ──────────────────────────────────────────────────────
@@ -261,11 +261,10 @@ class DevicePage:
 
         self._show_internet(client, data, connected, start)
         self.disconnect.set_sensitive(connected)
-        can_block = data["hotspot"] is not None and data["hotspot"]["method"] == "hostapd"
-        self.block.set_sensitive(can_block)
+        running = data["hotspot"] is not None
+        self.block.set_sensitive(running)
         self.guest_row.set_visible(passes is not None)
-        self._show_pass(ends, can_block)
-        self.block_row.set_subtitle("It can't join until you unblock it" if can_block else "Needs hostapd mode")
+        self._show_pass(ends, running)
 
     def _show_internet(self, client: ClientJson, data: Status, connected: bool, start: bool) -> None:
         state = internet(data, client, connected)
@@ -352,19 +351,14 @@ class DevicePage:
         times, _, days = (self._downtime_before or "").partition(" ")
         self._act(lambda b, mac: b.downtime(mac, "off", ""), undo=lambda b, mac: b.downtime(mac, times, days))
 
-    def _show_pass(self, ends: Optional[str], can_block: bool) -> None:
+    def _show_pass(self, ends: Optional[str], running: bool) -> None:
         """Offer a guest pass, or to call off the one that ``ends`` then."""
         self._has_pass = ends is not None
         self.length.set_visible(not ends)
         self.guest.set_label("Call Off" if ends else "Give Pass")
         for w in (self.length, self.guest):
-            w.set_sensitive(can_block or bool(ends))
-        if ends and not can_block:
-            self.guest_row.set_subtitle(f"Until {units.moment(ends)}, but only hostapd mode can end it")
-        elif ends:
-            self.guest_row.set_subtitle(f"Blocked after {units.moment(ends)}")
-        else:
-            self.guest_row.set_subtitle("Blocked once the time is over" if can_block else "Needs hostapd mode")
+            w.set_sensitive(running or bool(ends))
+        self.guest_row.set_subtitle(f"Blocked after {units.moment(ends)}" if ends else "Blocked once the time is over")
 
     def _set_pass(self) -> None:
         length = "off" if self._has_pass else PASS_LENGTHS.at(self.length.get_selected()).value

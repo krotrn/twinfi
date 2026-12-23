@@ -16,7 +16,11 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 PREF_BASE = 49152  # tc filter priorities owned by twinfi start here
 # Those of paused devices come before the speed limits', whose filters end the lookup.
 PAUSE_BASE = 45056
+BLOCK_BASE = 40960  # those of blocked devices come first: they get nothing, not even an address
 _PAUSE_PREFS = 3  # for one device: DHCP, IPv4, IPv6
+# ``police`` with one outcome either way, not plain "pass" and "drop": those need act_gact, which
+# not every kernel has, and this works wherever the speed limits do.
+_ONE_OUTCOME = ["action", "police", "rate", "8kbit", "burst", "1k", "conform-exceed"]
 CAPPED_KBPS = 256  # a device past the data_cap: enough for messages, not for video
 
 
@@ -118,14 +122,19 @@ def stations(state: HotspotState) -> Dict[str, StationStats]:
     """The connected devices and their statistics.
 
     With hostapd, hostapd says who is connected (the radio also lists devices
-    still authenticating); the radio gives the statistics either way.
+    still authenticating); the radio gives the statistics either way. A blocked
+    device can join the others all the same, but doesn't count: see :func:`keep_out`.
     """
-    radio = parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
+    radio = _on_radio(state)
     if state.method == "hostapd":
         macs = hostapd.stations(state.ap_interface)
         if macs is not None:
             return {mac: radio.get(mac, StationStats()) for mac in macs}
-    return radio
+    return {mac: stats for mac, stats in radio.items() if mac not in state.block_filters}
+
+
+def _on_radio(state: HotspotState) -> Dict[str, StationStats]:
+    return parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
 
 
 def _leases() -> Dict[str, Dict[str, str]]:
@@ -223,29 +232,58 @@ def resolve(clients: List[Client], identifier: str) -> Client:
 
 
 def disconnect(state: HotspotState, mac: str, block: bool) -> None:
+    """Send ``mac`` away; it may join again unless it is to ``block``."""
+    if block:
+        block_device(state, mac)
+    if state.method == "hostapd" and (hostapd.deauthenticate(state.ap_interface, mac) or block):
+        return
+    gone = shell.run(["iw", "dev", state.ap_interface, "station", "del", mac])
+    if not block:  # a blocked one may have left already, or keep_out tries again
+        gone.check(f"Disconnecting {mac}")
+
+
+def block_device(state: HotspotState, mac: str) -> None:
+    """Keep ``mac`` out, though it knows the password; SetupError if it can't be done.
+
+    hostapd refuses it. The other methods have no such list: there, nothing the device sends or
+    gets passes this computer. It can still join, which :func:`keep_out` is for.
+    """
     if state.method == "hostapd":
-        if block:
-            if not hostapd.deny(state.ap_interface, mac):
-                raise SetupError(f"hostapd refused to block {mac}.")
-            if mac not in state.blocked:
-                state.blocked.append(mac)
-            hostapd.write_acl_files(state.allowed_macs, state.blocked)
-        if hostapd.deauthenticate(state.ap_interface, mac) or block:
-            return
-    elif block:
-        raise UsageError(
-            "Blocking clients needs hostapd mode.", hints=["Start with: sudo twinfi start --method hostapd"]
-        )
-    shell.run(["iw", "dev", state.ap_interface, "station", "del", mac]).check(f"Disconnecting {mac}")
+        if not hostapd.deny(state.ap_interface, mac):
+            raise SetupError(f"hostapd refused to block {mac}.")
+    elif mac not in state.block_filters:
+        pref = BLOCK_BASE
+        while pref in state.block_filters.values():
+            pref += 1
+        _attach_clsact(state)
+        _delete_filters(state.ap_interface, pref)
+        _add_filters(state, _block_filters(state.ap_interface, pref, mac), f"Could not block {mac}", 1)
+        state.block_filters[mac] = pref
+    if mac not in state.blocked:
+        state.blocked.append(mac)
+    if state.method == "hostapd":
+        hostapd.write_acl_files(state.allowed_macs, state.blocked)
+
+
+def keep_out(state: HotspotState) -> List[str]:
+    """Send away the blocked devices that joined again, where hostapd doesn't refuse them: the radio
+    may pass what they send to the other devices without this computer seeing it. Returns them."""
+    back = [mac for mac in _on_radio(state) if mac in state.block_filters] if state.block_filters else []
+    for mac in back:
+        shell.run(["iw", "dev", state.ap_interface, "station", "del", mac])
+    return back
 
 
 def unblock(state: HotspotState, mac: str) -> None:
-    if state.method != "hostapd":
-        raise UsageError("Blocking clients needs hostapd mode.")
-    hostapd.allow(state.ap_interface, mac, allowlisted=mac in state.allowed_macs)
+    if state.method == "hostapd":
+        hostapd.allow(state.ap_interface, mac, allowlisted=mac in state.allowed_macs)
+    pref = state.block_filters.pop(mac, None)
+    if pref is not None:
+        _delete_filters(state.ap_interface, pref)
     if mac in state.blocked:
         state.blocked.remove(mac)
-    hostapd.write_acl_files(state.allowed_macs, state.blocked)
+    if state.method == "hostapd":
+        hostapd.write_acl_files(state.allowed_macs, state.blocked)
 
 
 def saved_kbps(limits: Dict[str, LimitRecord], mac: str) -> Optional[int]:
@@ -307,13 +345,35 @@ def _tc_filters(ap_iface: str, pref: int, mac: str, kbps: int) -> List[List[str]
     ]
 
 
+def _block_filters(ap_iface: str, pref: int, mac: str) -> List[List[str]]:
+    add = ["tc", "filter", "add", "dev", ap_iface]
+    return [
+        [*add, direction, "pref", str(pref), "protocol", "all", "flower", device, mac, *_ONE_OUTCOME, "drop/drop"]
+        for direction, device in (("ingress", "src_mac"), ("egress", "dst_mac"))
+    ]
+
+
+def _add_filters(state: HotspotState, filters: List[List[str]], failed: str, prefs: int) -> None:
+    """Add ``filters``, which use ``prefs`` priorities, all or none; SetupError starting with ``failed``."""
+    first = int(filters[0][filters[0].index("pref") + 1])
+    for argv in filters:
+        result = shell.run(argv)
+        if not result.ok:
+            for pref in range(first, first + prefs):
+                _delete_filters(state.ap_interface, pref)
+            raise SetupError(
+                f"{failed}: {result.message()}",
+                hints=["Needs tc flower and police support in the kernel (cls_flower, act_police)."],
+            )
+
+
 def _delete_filters(ap_iface: str, pref: int) -> None:
     for direction in ("ingress", "egress"):
         shell.run(["tc", "filter", "del", "dev", ap_iface, direction, "pref", str(pref)])
 
 
 def clear_filters(state: HotspotState) -> None:
-    """Remove every speed limit and pause from the hotspot's interface, on stop.
+    """Remove every speed limit, pause and block from the hotspot's interface, on stop.
 
     A virtual interface takes its filters with it, but a hotspot on the WiFi
     interface itself (nmcli-single) would leave them on it after the stop.
@@ -322,6 +382,9 @@ def clear_filters(state: HotspotState) -> None:
         clear_limit(state, mac)
     for mac in list(state.paused):
         resume(state, mac)
+    for pref in state.block_filters.values():
+        _delete_filters(state.ap_interface, pref)
+    state.block_filters.clear()
     if state.ap_interface == state.base_interface:
         leftover = "".join(
             shell.out(["tc", "filter", "show", "dev", state.ap_interface, direction])
@@ -350,11 +413,8 @@ def _pause_filters(ap_iface: str, pref: int, mac: str, gateway: Optional[str]) -
     """No IP traffic to or from ``mac`` except DHCP with this computer, so it stays connected and
     keeps its address (port 67 elsewhere would be a way out). What isn't IP (the WPA handshake,
     ARP) passes too.
-
-    ``police`` with one outcome either way, not plain "pass" and "drop": those need act_gact, which
-    not every kernel has, and this works wherever the speed limits do.
     """
-    police = ["action", "police", "rate", "8kbit", "burst", "1k", "conform-exceed"]
+    police = _ONE_OUTCOME
     dhcp = [("ingress", ["src_mac", mac, "ip_proto", "udp", "dst_ip", "255.255.255.255", "dst_port", "67"])]
     if gateway:
         dhcp += [
@@ -385,14 +445,8 @@ def pause(state: HotspotState, mac: str) -> None:
         pref += _PAUSE_PREFS
     _attach_clsact(state)
     _delete_pause(state.ap_interface, pref)
-    for argv in _pause_filters(state.ap_interface, pref, mac, _own_address(state)):
-        result = shell.run(argv)
-        if not result.ok:
-            _delete_pause(state.ap_interface, pref)
-            raise SetupError(
-                f"Could not pause {mac}: {result.message()}",
-                hints=["Needs tc flower support in the kernel (cls_flower, act_police)."],
-            )
+    filters = _pause_filters(state.ap_interface, pref, mac, _own_address(state))
+    _add_filters(state, filters, f"Could not pause {mac}", _PAUSE_PREFS)
     state.paused[mac] = pref
 
 
@@ -414,14 +468,7 @@ def set_limit(state: HotspotState, mac: str, kbps: int) -> None:
     pref = allocate_pref(state.client_limits, mac)
     _attach_clsact(state)
     _delete_filters(state.ap_interface, pref)
-    for argv in _tc_filters(state.ap_interface, pref, mac, kbps):
-        result = shell.run(argv)
-        if not result.ok:
-            _delete_filters(state.ap_interface, pref)
-            raise SetupError(
-                f"Could not apply the limit: {result.message()}",
-                hints=["Needs tc flower + police support in the kernel (cls_flower, act_police)."],
-            )
+    _add_filters(state, _tc_filters(state.ap_interface, pref, mac, kbps), "Could not apply the limit", 1)
     state.client_limits[mac] = {"pref": pref, "kbps": kbps}
 
 

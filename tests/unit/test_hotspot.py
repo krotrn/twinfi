@@ -52,16 +52,18 @@ class StartTests(ServiceTestCase):
                 lifecycle.reap_stale()
             self.assertEqual(clean_up.call_count, 2)
 
-    def test_a_dead_hotspot_leaves_no_pause_on_the_wifi_interface(self) -> None:
-        state_store.save(make_state(paused={"aa:bb:cc:dd:ee:ff": 45056}))
-        with (
-            mock.patch("twinfi_cli.net.strategies.for_state"),
-            mock.patch.object(lifecycle, "is_alive", return_value=False),
-            mock.patch.object(state_store, "interface_exists", return_value=True),
-            mock.patch("twinfi_cli.net.clients.clear_filters") as clear,
-        ):
-            lifecycle.reap_stale()
-        clear.assert_called_once()
+    def test_a_dead_hotspot_leaves_no_filters_on_the_wifi_interface(self) -> None:
+        for left in ({"paused": {"aa:bb:cc:dd:ee:ff": 45056}}, {"block_filters": {"aa:bb:cc:dd:ee:ff": 40960}}):
+            state_store.save(make_state(**left))
+            with (
+                self.subTest(left),
+                mock.patch("twinfi_cli.net.strategies.for_state"),
+                mock.patch.object(lifecycle, "is_alive", return_value=False),
+                mock.patch.object(state_store, "interface_exists", return_value=True),
+                mock.patch("twinfi_cli.net.clients.clear_filters") as clear,
+            ):
+                lifecycle.reap_stale()
+            clear.assert_called_once()
 
     def test_a_stop_of_one_hotspot_leaves_a_newer_one(self) -> None:
         state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))
@@ -129,8 +131,26 @@ class StartTests(ServiceTestCase):
                 return None
 
         strategy = Recording("a")
-        hotspot.start(hotspot.StartOptions(), [strategy])
+        with mock.patch.object(clients, "disconnect") as block:
+            result = hotspot.start(hotspot.StartOptions(), [strategy])
         self.assertEqual(seen, [["aa:bb:cc:dd:ee:ff"]])
+        block.assert_called_once_with(
+            result.state, "aa:bb:cc:dd:ee:ff", block=True
+        )  # not hostapd, which has a deny list
+
+    def test_never_runs_a_hotspot_that_lets_blocked_devices_in(self) -> None:
+        config = store.load()
+        model.set_blocked(config, "AA:BB:CC:DD:EE:FF", True)
+        store.save(config)
+        with (
+            mock.patch.object(clients, "disconnect", side_effect=SetupError("no flower")),
+            mock.patch.object(clients, "clear_filters") as clear,
+            self.assertRaises(TwinfiError) as ctx,
+        ):
+            hotspot.start(hotspot.StartOptions(), [FakeStrategy("a")])
+        self.assertEqual(ctx.exception.hints, ["a: no flower"])
+        clear.assert_called_once()  # on the WiFi interface itself, they would stay
+        self.assertIsNone(state_store.load())
 
     def test_start_options_are_kept_for_resume(self) -> None:
         opts = hotspot.StartOptions(method="a", allow_disconnect=True)
@@ -239,8 +259,6 @@ class LiveChangeTests(ServiceTestCase):
     def test_apply_blocklist(self) -> None:
         with mock.patch.object(lifecycle, "current", return_value=None):
             self.assertIsNone(hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]))
-        with mock.patch.object(lifecycle, "current", return_value=make_state(method="nmcli")):
-            self.assertIn("can't block devices", hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"]) or "")
         st = make_state(method="hostapd", blocked=["11:22:33:44:55:66"])
         with (
             mock.patch.object(lifecycle, "current", return_value=st),
@@ -248,12 +266,8 @@ class LiveChangeTests(ServiceTestCase):
             mock.patch.object(clients, "unblock") as unblock,
         ):
             message = hotspot.apply_blocklist(["aa:bb:cc:dd:ee:ff"])
-        self.assertIn("hostapd refused to block aa:bb:cc:dd:ee:ff", message or "")
+        self.assertIn("Couldn't block aa:bb:cc:dd:ee:ff", message or "")
         unblock.assert_called_once_with(st, "11:22:33:44:55:66")
-
-    def test_clearing_the_blocklist_of_a_hotspot_that_cant_block(self) -> None:
-        with mock.patch.object(lifecycle, "current", return_value=make_state(method="nmcli")):
-            self.assertIsNone(hotspot.apply_blocklist(None))
 
     def test_apply_limits(self) -> None:
         with mock.patch.object(lifecycle, "current", return_value=None):

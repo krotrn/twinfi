@@ -48,8 +48,6 @@ class P2pStrategy(Strategy):
     def unavailable(self, ctx: StartContext) -> Optional[str]:
         if ctx.allowed_macs:
             return "Wi-Fi Direct can't limit which devices join (allowed_macs needs hostapd)"
-        if ctx.blocked:
-            return "Wi-Fi Direct can't keep devices out (blocked_macs needs hostapd)"
         if ctx.isolate:
             return "Wi-Fi Direct can't keep devices apart (isolate needs hostapd or NetworkManager)"
         if not ctx.capability.p2p_go_own_channel:

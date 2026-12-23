@@ -54,6 +54,7 @@ def hotspot(
         notes=list(notes),
         capped=list(capped),
         paused={mac: 45056 + 3 * i for i, mac in enumerate(paused)},
+        block_filters={},
     ).to_dict()
 
 

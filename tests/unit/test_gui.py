@@ -776,7 +776,6 @@ class BackendTests(unittest.TestCase):
     def test_guest_pass_that_cant_end_says_so(self) -> None:
         for stderr, said in (
             ("", "Guest pass given."),
-            ("! The running hotspot (p2p) can't block devices; only hostapd mode can end the pass.", "can't end it"),
             ("! No watcher runs for the hotspot, so it won't follow guest_passes", "nothing watches"),
         ):
             with mock.patch.object(backend, "_run", return_value=completed(err=stderr)), self.subTest(stderr):

@@ -25,8 +25,6 @@ class _NmStrategy(Strategy):
         # NetworkManager has no MAC filter for hotspots; never run one open to all.
         if ctx.allowed_macs:
             return "NetworkManager can't limit which devices join (allowed_macs needs hostapd)"
-        if ctx.blocked:
-            return "NetworkManager can't keep devices out (blocked_macs needs hostapd)"
         if ctx.isolate and not nm.has_ap_isolation():
             return "this NetworkManager can't keep devices apart (isolate needs version 1.28, or hostapd)"
         return None

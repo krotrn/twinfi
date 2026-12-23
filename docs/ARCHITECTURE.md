@@ -219,6 +219,14 @@ puts every device among the slowed ones, and `stop` stops the hotspot as
 and OpenRC, whose supervisors run a program that exits again, the watcher then
 stays and waits until a start takes the stop request away (`supervised()`).
 
+`net.clients.block_device()` keeps a device out: with hostapd's deny list, or
+in the other methods with `tc` filters that drop every protocol both ways
+(`BLOCK_BASE`, before all others; the state's `block_filters`). `starting._keep_out()`
+adds them within the method's transaction, so a hotspot that can't keep blocked
+devices out doesn't start. Such a device can still join (the handshake may bypass
+`tc`, and so does what the radio passes on between devices), so the watcher sends
+it away again at every look: `net.clients.keep_out()`.
+
 `net.clients.pause()` takes a device's internet with `tc` filters on the
 hotspot's interface, which work in every mode: DHCP passes, other IPv4 and
 IPv6 is dropped, and what isn't IP (the WPA handshake, ARP) isn't touched, so
