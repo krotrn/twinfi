@@ -1,4 +1,4 @@
-"""Settings tab: network settings, profiles, start at boot and login, and the hardware report."""
+"""Settings tab: network settings, profiles, the schedule, start at boot and login, and the hardware report."""
 
 from __future__ import annotations
 
@@ -6,9 +6,8 @@ from typing import Callable, Dict, List, Optional, Sequence, TypeVar
 
 from gi.repository import Adw, Gtk
 
-from twinfi_cli.schema import AutostartJson, Detect, Status
+from twinfi_cli.schema import AutostartJson, Detect, ScheduleJson, Status
 
-from ..backend import Result
 from ..compat import EntryField, Toggle, button_row, esc, switch_row
 from ..helpers import (
     AUTOSTART_INITS,
@@ -31,6 +30,9 @@ from ..helpers import (
     login_entry_path,
     parse_macs,
     save_gui_prefs,
+    schedule_day_options,
+    schedule_text,
+    schedule_window,
     security_note,
     set_login_start,
 )
@@ -52,6 +54,7 @@ class SettingsPage:
         self._build_network()
         self._build_profiles()
         self._build_notifications()
+        self._build_schedule()
         self._build_startup()
         self._build_hardware()
 
@@ -177,6 +180,32 @@ class SettingsPage:
         self.notify_joins.connect("notify::active", self._on_notify_joins)
         group.add(self.notify_joins_row)
         self.widget.add(group)
+
+    def _build_schedule(self) -> None:
+        """Starting and stopping the hotspot at set times."""
+        self.schedule = Adw.PreferencesGroup(title="Schedule")
+        self.schedule_row = Adw.ActionRow(title=schedule_text(None))
+        self.schedule_remove = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER, visible=False)
+        self.schedule_remove.connect("clicked", lambda *_: self._on_remove_schedule())
+        self.schedule_row.add_suffix(self.schedule_remove)
+        self.schedule_on = EntryField("Start at (HH:MM)")
+        self.schedule_off = EntryField("Stop at (HH:MM)")
+        self.schedule_on.set_text("08:00")
+        self.schedule_off.set_text("23:00")
+        self.schedule_days = Adw.ComboRow(title="Days")
+        self._schedule_days = schedule_day_options("daily")
+        self.schedule_days_model = Gtk.StringList.new(self._schedule_days.labels)
+        self.schedule_days.set_model(self.schedule_days_model)
+        set_row, _ = button_row("Set Schedule", self._on_set_schedule, subtitle="Start and stop at these times")
+        for row in (
+            self.schedule_row,
+            self.schedule_on.widget,
+            self.schedule_off.widget,
+            self.schedule_days,
+            set_row,
+        ):
+            self.schedule.add(row)
+        self.widget.add(self.schedule)
 
     def _build_startup(self) -> None:
         """Start at boot, at login, and the tray icon."""
@@ -316,6 +345,7 @@ class SettingsPage:
             self._autostart = autostart
             self.autostart_row.set_sensitive(bool(autostart and autostart.get("init") in AUTOSTART_INITS))
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
+            self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
 
@@ -334,6 +364,26 @@ class SettingsPage:
             self.idle_stop_model.splice(0, self.idle_stop_model.get_n_items(), self._idle_choices.labels)
             self._synced.pop("idle_stop", None)  # the positions moved: show the saved one
         self._sync_choice("idle_stop", self.idle_stop, self._idle_choices, value)
+
+    def _sync_schedule(self, schedule: ScheduleJson, systemd: bool) -> None:
+        self.schedule.set_sensitive(systemd)
+        self.schedule.set_description(
+            "Start and stop the hotspot by itself. Applies at once: outside these times a running hotspot "
+            "is stopped. A stop time before the start time is on the next day."
+            if systemd
+            else "Needs systemd, which this system doesn't use."
+        )
+        self.schedule_row.set_title(schedule_text(schedule))
+        self.schedule_remove.set_visible(schedule is not None)
+        if schedule is None:
+            return  # nothing to show in the fields: keep what they hold
+        self._sync("schedule_on", self.schedule_on.get_text(), schedule["on"], self.schedule_on.set_text)
+        self._sync("schedule_off", self.schedule_off.get_text(), schedule["off"], self.schedule_off.set_text)
+        if self._schedule_days.get(schedule["days"]) is None:  # days set with the CLI: offer them
+            self._schedule_days = schedule_day_options(schedule["days"])
+            self.schedule_days_model.splice(0, self.schedule_days_model.get_n_items(), self._schedule_days.labels)
+            self._synced.pop("schedule_days", None)  # the positions moved: show the saved ones
+        self._sync_choice("schedule_days", self.schedule_days, self._schedule_days, schedule["days"])
 
     def update_hardware(self, detect: Optional[Detect]) -> None:
         for row in self._hw_rows:
@@ -390,19 +440,35 @@ class SettingsPage:
             data_cap_period=self._chosen(self.cap_period, DATA_CAP_PERIOD),
         )
 
-        def work() -> Result:
-            result = self.window.backend.set_config(form.changes(), password)
-            if result.ok:
-                self._synced.clear()
-            return result
-
         def saved() -> None:
+            self._forget_synced(schedule=False)
             self.password.set_text("")
             note = form.unwatched_note(self._autostart)
             if note:
                 self.window.toast(note)
 
-        self.window.run_privileged(work, on_success=saved)
+        self.window.run_privileged(lambda: self.window.backend.set_config(form.changes(), password), on_success=saved)
+
+    def _forget_synced(self, *, schedule: bool) -> None:
+        """Show the saved values again, of the schedule or of everything else: saving one
+        keeps what is typed in the other."""
+        for key in [key for key in self._synced if key.startswith("schedule_") == schedule]:
+            self._synced.pop(key, None)
+
+    def _on_set_schedule(self) -> None:
+        try:
+            window = schedule_window(self.schedule_on.get_text(), self.schedule_off.get_text())
+        except ValueError as exc:
+            self.window.toast(str(exc))
+            return
+        days = self._chosen(self.schedule_days, self._schedule_days)
+        self.window.run_privileged(
+            lambda: self.window.backend.set_schedule(window, days),
+            on_success=lambda: self._forget_synced(schedule=True),
+        )
+
+    def _on_remove_schedule(self) -> None:
+        self.window.run_privileged(self.window.backend.remove_schedule)
 
     def _on_generate_password(self) -> None:
         self.window.run_privileged(self.window.backend.generate_password)

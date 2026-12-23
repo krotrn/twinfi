@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The app's Settings show the schedule and set or remove it (times and days),
+  as `twinfi schedule` does. `status --json` reports it as `schedule`.
+
 ### Fixed
 
 - `twinfi stop` after a start that was killed before it saved its state now

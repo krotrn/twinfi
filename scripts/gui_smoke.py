@@ -604,6 +604,59 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
 
 
+def check_schedule(app: Adw.Application, out: Path) -> None:
+    """The Schedule group shows what is set, checks the times, and sets and removes a schedule."""
+    status = smoke_status(None)
+    backend = FakeBackend(status, DETECT_OK)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("settings")
+    page = win.settings_page
+    assert page.schedule_row.get_title() == "No schedule", page.schedule_row.get_title()
+    assert not page.schedule_remove.get_visible(), "Remove shown without a schedule"
+    # Setting one can stop a running hotspot there and then: it says so beforehand.
+    assert "Applies at once" in (page.schedule.get_description() or ""), page.schedule.get_description()
+    page.schedule_on.set_text("8 am")
+    page._on_set_schedule()
+    pump(0.3)
+    assert not backend.ran("schedule"), "set a schedule with a bad time"
+    page.schedule_on.set_text("22:00")
+    page.schedule_off.set_text("6:00")
+    page.schedule_days.set_selected(page._schedule_days.index("mon-fri"))
+    # Saving the network settings keeps what is typed here, and a refresh too.
+    page._on_save()
+    pump(0.5)
+    assert page.schedule_on.get_text() == "22:00", page.schedule_on.get_text()
+    page._on_set_schedule()
+    pump(0.5)
+    assert backend.ran("schedule") == ("schedule", "22:00-06:00", "--days", "mon-fri"), backend.commands
+
+    # Days set with the CLI, which the app doesn't offer.
+    status["schedule"] = {"on": "07:30", "off": "18:00", "days": "mon,wed-fri"}
+    page._forget_synced(schedule=True)
+    win.refresh()
+    pump(0.5)
+    assert page.schedule_row.get_title() == "On 07:30–18:00, Mon, Wed–Fri", page.schedule_row.get_title()
+    assert page.schedule_on.get_text() == "07:30", page.schedule_on.get_text()
+    assert page._schedule_days.at(page.schedule_days.get_selected()).value == "mon,wed-fri", page._schedule_days.values
+    screenshot(page.schedule, out / "settings-schedule.png")
+    page.schedule_off.set_text("19:00")  # being typed: a refresh leaves it
+    win.refresh()
+    pump(0.5)
+    assert page.schedule_off.get_text() == "19:00", page.schedule_off.get_text()
+    page.schedule_remove.emit("clicked")
+    pump(0.5)
+    assert backend.ran("schedule") == ("schedule", "off"), backend.commands
+
+    status["autostart"] = documents.autostart("openrc", enabled=False)
+    win.refresh()
+    pump(0.5)
+    assert not page.schedule.get_sensitive(), "a schedule offered without systemd"
+    win.close()
+    pump(0.2)
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -677,6 +730,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
+        ("schedule", lambda: check_schedule(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("about window", lambda: check_about(app, out)),
         ("system tray", lambda: check_tray(app)),

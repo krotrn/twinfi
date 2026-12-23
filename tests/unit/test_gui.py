@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tupl
 from tests import documents
 from twinfi_cli import units
 from twinfi_cli.config import validate
+from twinfi_cli.core import shell
+from twinfi_cli.core.errors import UsageError
+from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
 if TYPE_CHECKING:
@@ -534,6 +537,68 @@ class BackendTests(unittest.TestCase):
         for value in kept.values:  # the CLI accepts each of them
             validate.profile_value("data_cap", value)
 
+    def test_schedule_window_as_the_cli_takes_it(self) -> None:
+        for on, off, window in (
+            ("08:00", "23:00", "08:00-23:00"),
+            (" 8:00 ", "23:59", "08:00-23:59"),
+            ("22:00", "6:30", "22:00-06:30"),
+        ):
+            with self.subTest(window):
+                self.assertEqual(helpers.schedule_window(on, off), window)
+                self.assertEqual(f"{schedule.parse(window, None)}", f"{window} daily")
+
+    def test_schedule_window_says_what_is_wrong(self) -> None:
+        for on, off, why in (
+            ("24:00", "23:00", "24:00"),
+            ("08:00", "8 pm", "8 pm"),
+            ("08:60", "09:00", "08:60"),
+            ("", "09:00", "HH:MM"),
+            ("8:00", "08:00", "same time"),
+        ):
+            with self.subTest(on=on, off=off):
+                with self.assertRaises(ValueError) as caught:
+                    helpers.schedule_window(on, off)
+                self.assertIn(why, str(caught.exception))
+                with self.assertRaises(UsageError):
+                    schedule.parse(f"{on}-{off}", None)
+
+    def test_schedule_days(self) -> None:
+        presets = helpers.schedule_day_options("daily")
+        self.assertEqual(presets.values, ["daily", "mon-fri", "sat,sun"])
+        for value in presets.values:  # as the CLI reports them, so a saved one is found
+            self.assertEqual(schedule.parse("08:00-09:00", value).days, value)
+        # Days set with the CLI are kept as a choice.
+        own = helpers.schedule_day_options("mon,wed-fri")
+        self.assertEqual(own.values, ["daily", "mon-fri", "sat,sun", "mon,wed-fri"])
+        self.assertEqual(own.at(3).label, "Mon, Wed–Fri")
+
+    def test_schedule_text(self) -> None:
+        self.assertEqual(helpers.schedule_text(None), "No schedule")
+        self.assertEqual(
+            helpers.schedule_text({"on": "08:00", "off": "23:00", "days": "daily"}), "On 08:00–23:00, every day"
+        )
+        self.assertEqual(
+            helpers.schedule_text({"on": "22:00", "off": "06:00", "days": "mon-fri"}),
+            "On 22:00–06:00 (next day), Monday to Friday",
+        )
+        self.assertEqual(
+            helpers.schedule_text({"on": "08:00", "off": "09:00", "days": "mon,wed-fri"}),
+            "On 08:00–09:00, Mon, Wed–Fri",
+        )
+
+    def test_a_schedule_waits_for_a_scheduled_start_under_way(self) -> None:
+        # Replacing or removing one waits up to APPLY_WAIT_SECONDS for it.
+        calls: List[Callable[[], backend.Result]] = [
+            lambda: self.b.set_schedule("08:00-23:00", "daily"),
+            self.b.remove_schedule,
+        ]
+        for call in calls:
+            with mock.patch.object(subprocess, "run", return_value=completed()) as run:
+                call()
+            # ... then for systemctl, after a minute or so of typing the password.
+            slowest = 60 + schedule.APPLY_WAIT_SECONDS + shell.DEFAULT_TIMEOUT
+            self.assertGreater(run.call_args[1]["timeout"], slowest)
+
     def test_start_waits_longer_than_other_actions(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
             self.b.start()
@@ -618,6 +683,11 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.set_autostart(True), ["enable"]),
                 (lambda: self.b.set_autostart(False), ["disable"]),
                 (lambda: self.b.stop(), ["stop"]),
+                (
+                    lambda: self.b.set_schedule("22:00-06:00", "mon-fri"),
+                    ["schedule", "22:00-06:00", "--days", "mon-fri"],
+                ),
+                (lambda: self.b.remove_schedule(), ["schedule", "off"]),
                 (
                     lambda: self.b.set_config({"band": "a", "channel": "auto"}),
                     ["config", "--set", "band=a", "--set", "channel=auto"],

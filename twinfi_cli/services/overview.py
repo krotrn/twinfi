@@ -11,7 +11,7 @@ from ..hw import interfaces
 from ..net import clients, usage
 from ..schema import ClientJson, Config, Join, JoinStatus, Status
 from ..state import HotspotState
-from . import autostart, lifecycle
+from . import autostart, lifecycle, schedule
 
 
 def join_details(config: Config) -> Optional[JoinStatus]:
@@ -62,6 +62,7 @@ def status() -> Status:
         "data_used_bytes": data_used(counted, connected) if live else None,
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
+        "schedule": schedule.info(),
         "config": {
             **model.settings_of(config),
             "active_profile": model.active_name(config),
