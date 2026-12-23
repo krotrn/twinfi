@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import dataclasses
 import importlib
+import io
 import json
 import re
 import subprocess
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tupl
 
 from tests import documents
 from twinfi_cli import units
+from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import validate
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
@@ -599,6 +602,62 @@ class BackendTests(unittest.TestCase):
             slowest = 60 + schedule.APPLY_WAIT_SECONDS + shell.DEFAULT_TIMEOUT
             self.assertGreater(run.call_args[1]["timeout"], slowest)
 
+    def test_device_cap_options(self) -> None:
+        options = helpers.device_cap_options(None, 2000)
+        self.assertEqual(options.values, ["", "off", "500", "1000", "2000", "5000", "10000"])
+        self.assertEqual(options.at(0).label, "As the profile (2 GB)")
+        self.assertEqual(helpers.device_cap_options(None, None).at(0).label, "As the profile (no cap)")
+        # A size set with the CLI is kept as a choice, in its place.
+        own = helpers.device_cap_options(1500, None)
+        self.assertEqual(own.at(own.index("1500")).label, "1.5 GB")
+        self.assertEqual(own.index("1500"), 4)
+        for value in options.values[1:]:  # as the CLI takes them
+            self.assertEqual(validate.data_cap(value), None if value == "off" else int(value))
+
+    def test_device_cap_value(self) -> None:
+        self.assertEqual([helpers.device_cap_value(mb) for mb in (None, 0, 500)], ["", "off", "500"])
+
+    def test_device_caps_are_the_running_profiles(self) -> None:
+        caps = {"aa:bb:cc:dd:ee:ff": 500}
+        config = documents.status_config(profiles=["default", "travel"], client_caps=caps)
+        hotspot = documents.hotspot()
+        self.assertEqual(helpers.device_caps(documents.status(config=config)), caps)
+        self.assertEqual(helpers.device_caps(documents.status()), {})
+        # Started by an older version, by the active profile, by one deleted since (the CLI
+        # then uses the active one), and by another: the status hasn't that one's caps.
+        for profile, expected in ((None, caps), ("default", caps), ("gone", caps), ("travel", None)):
+            with self.subTest(profile):
+                hotspot["profile"] = profile
+                self.assertEqual(helpers.device_caps(documents.status(hotspot=hotspot, config=config)), expected)
+
+    def test_a_devices_own_cap_in_its_row(self) -> None:
+        client = documents.client("aa", limit_kbps=1500)
+        self.assertEqual(
+            helpers.client_subtitle(client, 500), "no address yet · aa · limited to 1.5 Mbit/s · own data cap 500 MB"
+        )
+        self.assertEqual(helpers.client_subtitle(documents.client("aa"), 0), "no address yet · aa · no data cap")
+        capped = documents.client("aa", limit_kbps=256, capped=True)
+        self.assertEqual(
+            helpers.client_subtitle(capped, 500),
+            "no address yet · aa · used its data cap, slowed to 256 kbit/s · own data cap 500 MB",
+        )
+
+    def test_a_cap_nothing_follows_says_so(self) -> None:
+        """From the CLI's own warnings, which know whether this hotspot is watched."""
+
+        def cap(systemd: bool, watched: bool) -> str:
+            err = io.StringIO()
+            guard = SimpleNamespace(available=lambda: systemd, active=lambda: watched, service_watches=lambda: False)
+            hotspot = SimpleNamespace(current=lambda: object())
+            with mock.patch.multiple(config_cmd, guard=guard, hotspot=hotspot), contextlib.redirect_stderr(err):
+                config_cmd.warn_unwatched(["client_caps"])
+            with mock.patch("twinfi_gui.backend._run", return_value=completed(err=err.getvalue())):
+                return self.b.cap("aa", "500").message
+
+        self.assertEqual(cap(systemd=True, watched=True), "Data cap set.")
+        self.assertIn("nothing watches this hotspot", cap(systemd=True, watched=False))
+        self.assertIn("Start at boot", cap(systemd=False, watched=False))
+
     def test_start_waits_longer_than_other_actions(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
             self.b.start()
@@ -678,6 +737,9 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.unblock("aa"), ["clients", "unblock", "aa"]),
                 (lambda: self.b.limit("phone", 100), ["clients", "limit", "phone", "100"]),
                 (lambda: self.b.unlimit("phone"), ["clients", "unlimit", "phone"]),
+                (lambda: self.b.cap("aa", "500"), ["clients", "cap", "aa", "500"]),
+                (lambda: self.b.cap("aa", "off"), ["clients", "cap", "aa", "off"]),
+                (lambda: self.b.cap("aa", ""), ["clients", "uncap", "aa"]),
                 (lambda: self.b.rename("aa", "-Mia"), ["clients", "name", "--", "aa", "-Mia"]),
                 (lambda: self.b.rename("aa", ""), ["clients", "name", "--", "aa"]),
                 (lambda: self.b.set_autostart(True), ["enable"]),

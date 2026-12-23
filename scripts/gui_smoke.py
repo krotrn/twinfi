@@ -74,6 +74,7 @@ if gi.version_info < (3, 44, 0):
 from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
+from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
@@ -604,6 +605,78 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
 
 
+def check_device_caps(app: Adw.Application, out: Path) -> None:
+    """A device's own data cap: shown, changed in its menu, and removed for one that isn't connected."""
+    phone, laptop, tv = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", "12:34:56:78:9a:bc"
+    config = smoke_config()
+    config["client_caps"] = {phone: 750, tv: 0}  # 750 MB: not one of the app's presets
+    status = smoke_status(smoke_hotspot(blocked=()), CLIENTS, config=config)
+    backend = FakeBackend(status, DETECT_OK)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("clients")
+    pump(0.3)
+    page = win.clients_page
+    shown = page.rows[phone].widget.get_subtitle() or ""
+    assert "own data cap 750 MB" in shown, shown
+    assert "own data cap" not in (page.rows[laptop].widget.get_subtitle() or "")
+
+    check_cap_menu(win, backend, page.rows[phone], out)
+    check_saved_caps(win, backend, page.rows[phone], status, out)
+    win.close()
+    pump(0.2)
+
+
+def check_cap_menu(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, out: Path) -> None:
+    """Setting the device's cap from its menu: another size, none, and the profile's again."""
+    row.popover.popup()
+    pump(0.3)
+    assert row.cap_choices.at(row.cap.get_selected()).label == "750 MB", row.cap_choices.labels
+    assert row.cap_choices.at(0).label == "As the profile (1.5 GB)", row.cap_choices.labels
+    screenshot(row.popover, out / "device-menu.png")
+    row.apply_cap.emit("clicked")
+    pump(0.3)
+    assert not backend.commands, backend.commands  # nothing changed
+    mac = row.mac
+    for value, command in (("2000", ("cap", mac, "2000")), ("off", ("cap", mac, "off")), ("", ("uncap", mac))):
+        row.popover.popup()
+        pump(0.3)
+        row.cap.set_selected(row.cap_choices.index(value))
+        win.refresh()  # an open menu keeps the choice
+        pump(0.3)
+        row.apply_cap.emit("clicked")
+        pump(0.5)
+        assert backend.ran("clients") == ("clients", *command), backend.commands
+
+
+def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, status: Status, out: Path) -> None:
+    """The caps of devices that aren't connected (``row``: one that is), with the hotspot on and off."""
+    page, tv = win.clients_page, "12:34:56:78:9a:bc"
+    assert set(page.cap_rows) == {tv}, page.cap_rows
+    assert page.cap_rows[tv].get_subtitle() == f"{tv} · No data cap", page.cap_rows[tv].get_subtitle()
+    screenshot(win, out / "devices-caps.png")
+    page.uncap_buttons[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "uncap", tv), backend.commands
+
+    # The running hotspot's profile isn't the active one: its caps aren't known, so none are shown.
+    assert status["hotspot"] is not None
+    status["hotspot"]["profile"] = "travel"
+    win.refresh()
+    pump(0.5)
+    assert not page.cap_rows and not row.cap_box.get_visible()
+    assert "data cap" not in (row.widget.get_subtitle() or ""), row.widget.get_subtitle()
+
+    # Off, with nothing else saved: the caps can still be removed.
+    status["hotspot"], status["clients"] = None, []
+    status["config"]["client_limits"] = None
+    win.refresh()
+    pump(0.5)
+    assert set(page.cap_rows) == {row.mac, tv}, page.cap_rows
+    assert page.widget.get_visible_child_name() == "list"
+
+
 def check_schedule(app: Adw.Application, out: Path) -> None:
     """The Schedule group shows what is set, checks the times, and sets and removes a schedule."""
     status = smoke_status(None)
@@ -730,6 +803,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
+        ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("about window", lambda: check_about(app, out)),

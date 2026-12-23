@@ -381,7 +381,7 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
               bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status hero + start/stop, connection details, profile switcher
-  clients.py    device rows with a menu (speed limit, disconnect, block), blocked list, saved limits
+  clients.py    device rows with a menu (speed limit, data cap, disconnect, block), blocked list, saved limits and caps
   settings.py   network settings, profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
 compat.py     newest libadwaita widget when available, fallback otherwise
