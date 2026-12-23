@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Protocol, TypeVar
 
-from twinfi_cli.schema import Status
+from twinfi_cli.schema import Status, UsageDays
 
 from .backend import Result, TwinfiBackend
+from .helpers import SpeedTracker
 
 T = TypeVar("T")
 
@@ -46,6 +47,8 @@ class Window(Protocol):
 
     backend: TwinfiBackend
     data: Optional[Status]  # the last `twinfi status --json`; None until it worked
+    usage: Optional[UsageDays]  # the last `twinfi usage --json`; None until it worked
+    speeds: SpeedTracker
     busy: bool
     tray: Optional[Tray]
     notify_joins: bool  # announce devices that join the hotspot

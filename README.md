@@ -376,7 +376,7 @@ twinfi status --json | jq -r '.clients[].ip'
 Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
 
 - **Hotspot**: one button to start/stop, whether you're still connected to
-  your WiFi, devices, data and running time at a glance, a profile switcher, and **Share**: a QR code
+  your WiFi, devices, data, running time and speed at a glance, a profile switcher, and **Share**: a QR code
   phones can scan, plus the password.
 - **Devices**: everything connected. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
@@ -386,6 +386,8 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   device joins, or is slowed for using its data cap, the app says which one,
   with a desktop notification while it's in the tray (turn it off under
   *Settings*, *Notifications*, *Device news*).
+- **Usage**: the data used today, in the last 7 and 30 days, each day as a
+  graph, and by device, as `twinfi usage` counts it.
 - **Settings**: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, *Stop when unused*, the devices allowed to join, profiles

@@ -8,13 +8,13 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
-from twinfi_cli.schema import AutostartJson, ClientJson, Detect, ScheduleJson, Status, StatusConfig
+from twinfi_cli.schema import AutostartJson, ClientJson, Detect, ScheduleJson, Status, StatusConfig, UsageDays
 from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
@@ -24,6 +24,7 @@ TRAY_ICON_OFF = f"{APP_ID}-off-symbolic"
 TRAY_ICON_ERROR = f"{APP_ID}-error-symbolic"
 TRAY_ICONS = (TRAY_ICON_ON, TRAY_ICON_OFF, TRAY_ICON_ERROR)
 POLL_INTERVAL = 5  # seconds between status refreshes
+USAGE_INTERVAL = 30  # between looks at the usage history, which the watcher adds to as often
 HIDDEN_POLL_INTERVAL = 15  # the same while only the tray shows the status
 
 
@@ -639,6 +640,147 @@ def device_tiles(client: ClientJson) -> List[StatTile]:
         StatTile("Signal", units.signal_quality(client["signal_dbm"]).capitalize() or "–"),
         StatTile("Connected for", units.duration(client["connected_seconds"]) or "–"),
     ]
+
+
+# ── data used, day by day (`twinfi usage --json`) ──────────────────────────────
+
+USAGE_DAYS = 30  # the longest period shown
+DEVICES_SHOWN = 10  # by the data they used; the rest are added up
+
+
+class DayUse(NamedTuple):
+    day: date
+    used: int  # bytes
+
+
+class DeviceUse(NamedTuple):
+    title: str
+    mac: str  # "" if it's the title already
+    used: int
+
+
+def day_text(day: date) -> str:
+    return day.strftime("%a %d %b")
+
+
+def daily_usage(history: UsageDays, today: date, mac: Optional[str] = None) -> List[DayUse]:
+    """What all devices, or ``mac``, used on each of the last USAGE_DAYS days; today is the last."""
+    days = [today - timedelta(days=ago) for ago in range(USAGE_DAYS - 1, -1, -1)]
+    records = [(day, history.get(day.isoformat(), {})) for day in days]
+    return [DayUse(day, record.get(mac, 0) if mac else sum(record.values())) for day, record in records]
+
+
+def period_tiles(history: Optional[UsageDays], today: date, mac: Optional[str] = None) -> List[StatTile]:
+    """What all devices, or ``mac``, used today and lately (``history`` None: not known)."""
+    counts = [use.used for use in daily_usage(history or {}, today, mac)]
+    periods = (("Today", 1), ("Last 7 days", 7), ("Last 30 days", USAGE_DAYS))
+    return [
+        StatTile(label, units.data_size(sum(counts[-days:])) if history is not None else "–") for label, days in periods
+    ]
+
+
+def usage_tiles(history: UsageDays, today: date) -> List[StatTile]:
+    busiest = max(daily_usage(history, today), key=lambda use: use.used)
+    text = f"{busiest.day:%d %b}" if busiest.used else "–"
+    return [*period_tiles(history, today), StatTile("Busiest day", text)]
+
+
+def usage_by_device(history: UsageDays, today: date, data: Optional[Status]) -> List[DeviceUse]:
+    """The devices by what they used in the last USAGE_DAYS days, most first."""
+    totals: Dict[str, int] = {}
+    for ago in range(USAGE_DAYS):
+        for mac, count in history.get((today - timedelta(days=ago)).isoformat(), {}).items():
+            totals[mac] = totals.get(mac, 0) + count
+    names = {client["mac"]: client["hostname"] for client in data["clients"] if client["hostname"]} if data else {}
+    names.update((data["config"]["device_names"] if data else None) or {})
+    devices = [
+        DeviceUse(*saved_device(mac, names), count)
+        for mac, count in sorted(totals.items(), key=lambda t: (-t[1], t[0]))
+    ]
+    if len(devices) <= DEVICES_SHOWN:
+        return devices
+    rest = devices[DEVICES_SHOWN - 1 :]
+    others = DeviceUse(f"{len(rest)} other devices", "", sum(device.used for device in rest))
+    return [*devices[: DEVICES_SHOWN - 1], others]
+
+
+# ── speed now ─────────────────────────────────────────────────────────────────
+
+SPEED_BARS = 60
+SPEED_BAR_SECONDS = 5.0  # what a bar stands for: 5 minutes in all
+SPEED_MIN_SECONDS = 2.0  # looks closer together say little about the speed
+SPEED_MAX_SECONDS = 60.0  # an average over longer (suspend) says little either: a gap in the graph
+
+
+class Speed(NamedTuple):
+    """Bits per second of all devices, from their side, between two looks at them."""
+
+    download: float
+    upload: float
+    begin: float  # seconds
+    end: float
+
+
+def format_speed(bits: float) -> str:
+    if bits < 1_000_000:
+        return f"{bits / 1000:.0f} kbit/s"
+    return f"{bits / 1e6:.1f} Mbit/s" if bits < 1e8 else f"{bits / 1e6:.0f} Mbit/s"
+
+
+class SpeedTracker:
+    """The hotspot's speed over the last minutes, from the growth of its devices' counters between looks."""
+
+    def __init__(self) -> None:
+        self.samples: List[Speed] = []
+        self.known = False  # does the driver report what devices use?
+        self._hotspot = ""  # its started_at
+        self._counts: Dict[str, Tuple[int, int]] = {}
+        self._at: Optional[float] = None
+
+    def add(self, data: Optional[Status], now: float) -> None:
+        """A look at ``now``, in seconds that also pass during suspend (``data`` None: it failed)."""
+        if data is None:
+            return
+        hotspot = data["hotspot"]
+        started = hotspot["started_at"] if hotspot else ""
+        if started != self._hotspot:
+            self.samples, self.known, self._hotspot, self._at = [], False, started, None
+        counts = {
+            c["mac"]: (c["download_bytes"], c["upload_bytes"])
+            for c in data["clients"]
+            if c["download_bytes"] is not None and c["upload_bytes"] is not None
+        }
+        if not hotspot:
+            return
+        if data["clients"] and not counts:  # the driver doesn't say, or it didn't this once
+            if self._at is not None and now - self._at > SPEED_MAX_SECONDS:
+                self.samples, self.known, self._at = [], False, None
+            return
+        self.known = self.known or bool(counts)
+        if self._at is not None:
+            seconds = now - self._at
+            if seconds < SPEED_MIN_SECONDS:
+                return
+            if seconds <= SPEED_MAX_SECONDS:
+                last = self._counts
+                grown = [self._grown(last[mac], count) for mac, count in counts.items() if mac in last]
+                down, up = sum(d for d, _ in grown), sum(u for _, u in grown)
+                self.samples.append(Speed(down * 8 / seconds, up * 8 / seconds, self._at, now))
+        self.samples = [s for s in self.samples if s.end > now - SPEED_BARS * SPEED_BAR_SECONDS]
+        self._counts, self._at = counts, now
+
+    def bars(self) -> List[Optional[Speed]]:
+        """The speed in each of the SPEED_BARS up to the last look; None where it isn't known."""
+        if self._at is None:
+            return [None] * SPEED_BARS
+        middles = [self._at - (ago + 0.5) * SPEED_BAR_SECONDS for ago in range(SPEED_BARS - 1, -1, -1)]
+        return [next((s for s in self.samples if s.begin <= at < s.end), None) for at in middles]
+
+    @staticmethod
+    def _grown(before: Tuple[int, int], now: Tuple[int, int]) -> Tuple[int, int]:
+        if now[0] < before[0] or now[1] < before[1]:  # it reconnected: counted from 0 again
+            return now
+        return now[0] - before[0], now[1] - before[1]
 
 
 def uplink(data: Status) -> Optional[str]:

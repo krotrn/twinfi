@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
 - A page for each connected device in the app: its connection in numbers, how
   much of its data cap it used, its name, speed limit and data cap, and
   disconnecting or blocking it. Choose a device to open it.
+- A Usage tab in the app: data used today, in the last 7 and 30 days, each day
+  as a graph, and by device. The Hotspot tab shows the speed now with the last
+  5 minutes as a graph, and a device's page what it used lately.
 - Guest passes in the app: let a device stay for an hour up to a week on its
   page, after which it is blocked, or call the pass off, as `twinfi clients
   guest` does.
