@@ -650,10 +650,20 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
 
 
+def descendants(widget: Gtk.Widget) -> List[Gtk.Widget]:
+    found, child = [], widget.get_first_child()
+    while child is not None:
+        found += [child, *descendants(child)]
+        child = child.get_next_sibling()
+    return found
+
+
 def press_toast(win: TwinfiWindow, label: str) -> None:
     """Press the button of the last toast, which must say ``label``."""
     assert win.last_toast is not None and win.last_toast.get_button_label() == label, win.last_toast
-    win.last_toast.emit("button-clicked")
+    buttons = [w for w in descendants(win.toasts) if isinstance(w, Gtk.Button) and w.get_label() == label]
+    assert buttons, f"no {label} button is shown"
+    buttons[-1].emit("clicked")
     pump(0.5)
 
 
