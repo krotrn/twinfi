@@ -205,6 +205,17 @@ class EntryField:
     def set_text(self, text: str) -> None:
         self._entry.set_text(text)
 
+    def add_suffix(self, widget: Gtk.Widget) -> None:
+        """Put ``widget`` at the end of the row."""
+        row = self.widget
+        if isinstance(row, Adw.ActionRow) or (HAS_ENTRY_ROW and isinstance(row, Adw.EntryRow)):
+            row.add_suffix(widget)
+
+    def on_activate(self, activated: Callable[[], object]) -> None:
+        """Call ``activated`` on Enter."""
+        signal = "entry-activated" if HAS_ENTRY_ROW else "activate"
+        self._entry.connect(signal, lambda *_: activated())
+
     def on_change(self, changed: Callable[[], object]) -> None:
         self._entry.connect("changed", lambda *_: changed())
 

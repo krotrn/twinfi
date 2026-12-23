@@ -3,7 +3,7 @@
 import unittest
 import unittest.mock as mock
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from tests import documents
 from tests.support import FakeShell
@@ -334,6 +334,46 @@ class DataUsedTests(unittest.TestCase):
         # The watcher's count, also of devices gone, with a higher figure of a connected one.
         connected = [documents.client(phone, used_bytes=900)]
         self.assertEqual(overview.data_used({phone: 700, laptop: 50}, connected), 950)
+
+
+class CapUsageTests(ServiceTestCase):
+    """What counts against each device's data cap, as `twinfi status` reports it."""
+
+    PHONE, LAPTOP, TV = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", "12:34:56:78:9a:bc"
+
+    def caps(
+        self, data_cap: Optional[int] = None, own: Optional[Dict[str, int]] = None, period: str = "session"
+    ) -> Dict[str, Tuple[Optional[int], Optional[int]]]:
+        config = store.load()
+        config["data_cap"], config["client_caps"], config["data_cap_period"] = data_cap, own, period
+        found = [clients.Client(self.PHONE, used_bytes=900), clients.Client(self.LAPTOP, used_bytes=500)]
+        found.append(clients.Client(self.TV))  # the driver doesn't say
+        overview.count_caps(config, make_state(), found)
+        return {c.mac: (c.cap_bytes, c.cap_used_bytes) for c in found}
+
+    def test_no_cap(self) -> None:
+        self.assertEqual(set(self.caps().values()), {(None, None)})
+
+    def test_the_profiles_cap_and_a_devices_own(self) -> None:
+        caps = self.caps(2, {self.PHONE: 5, self.LAPTOP: 0})
+        self.assertEqual(caps[self.PHONE], (5_000_000, 900))
+        self.assertEqual(caps[self.LAPTOP], (None, None))  # 0: no cap for it
+        self.assertEqual(caps[self.TV], (2_000_000, None))
+
+    def test_a_daily_cap_counts_from_midnight(self) -> None:
+        self.assertEqual(self.caps(2, period="daily")[self.PHONE], (2_000_000, None))  # no watcher noted the day
+        today = datetime.now().astimezone().date()
+        state_store.save_cap_day({"day": today.isoformat(), "base": {self.PHONE: 600}})
+        caps = self.caps(2, period="daily")
+        self.assertEqual((caps[self.PHONE][1], caps[self.LAPTOP][1]), (300, 500))
+
+    def test_a_daily_cap_around_midnight(self) -> None:
+        state_store.save_cap_day({"day": "2026-01-01", "base": {}})
+        for clock, used in (("02T00:00:10", 0), ("02T09:00:00", None), ("03T00:00:10", None)):
+            # Just past midnight the watcher is about to note the day; later on, none runs.
+            now = datetime.fromisoformat(f"2026-01-{clock}+00:00")
+            with mock.patch.object(overview, "_now", return_value=now), self.subTest(clock):
+                self.assertEqual(self.caps(2, period="daily")[self.PHONE][1], used)
 
 
 class StopStatusTests(ServiceTestCase):

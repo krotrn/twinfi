@@ -61,6 +61,8 @@ class Client:
     connected_seconds: Optional[int] = None
     used_bytes: Optional[int] = None  # since the hotspot started (see ClientJson)
     capped: bool = False  # slowed for passing the data_cap
+    cap_bytes: Optional[int] = None  # its data cap, and what counts against it (services.overview.count_caps)
+    cap_used_bytes: Optional[int] = None
 
     def to_dict(self) -> ClientJson:
         return {
@@ -76,6 +78,8 @@ class Client:
             "connected_seconds": self.connected_seconds,
             "used_bytes": self.used_bytes,
             "capped": self.capped,
+            "cap_bytes": self.cap_bytes,
+            "cap_used_bytes": self.cap_used_bytes,
         }
 
 

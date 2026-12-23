@@ -592,8 +592,8 @@ class BackendTests(unittest.TestCase):
     def test_device_cap_options(self) -> None:
         options = helpers.device_cap_options(None, 2000)
         self.assertEqual(options.values, ["", "off", "500", "1000", "2000", "5000", "10000"])
-        self.assertEqual(options.at(0).label, "As the profile (2 GB)")
-        self.assertEqual(helpers.device_cap_options(None, None).at(0).label, "As the profile (no cap)")
+        self.assertEqual(options.at(0).label, "Profile's (2 GB)")
+        self.assertEqual(helpers.device_cap_options(None, None).at(0).label, "Profile's (no cap)")
         # A size set with the CLI is kept as a choice, in its place.
         own = helpers.device_cap_options(1500, None)
         self.assertEqual(own.at(own.index("1500")).label, "1.5 GB")
@@ -627,6 +627,47 @@ class BackendTests(unittest.TestCase):
         # Slowed by its cap: that speed isn't a limit you set.
         slowed = documents.client("aa", limit_kbps=256, capped=True)
         self.assertEqual(badges(slowed), [badge("Data cap used, slowed to 256 kbit/s", "warning")])
+
+    def test_cap_usage(self) -> None:
+        phone = documents.client("aa", cap_bytes=2_000_000_000, cap_used_bytes=500_000_000)
+        self.assertEqual(helpers.cap_usage(phone, "daily"), (0.25, "500 MB of 2 GB used today"))
+        self.assertEqual(helpers.cap_usage(phone, "session"), (0.25, "500 MB of 2 GB used since the hotspot started"))
+        self.assertEqual(helpers.cap_usage(phone, None), (0.25, "500 MB of 2 GB used"))
+        phone["cap_used_bytes"] = 3_000_000_000
+        self.assertEqual(helpers.cap_usage(phone, None), (1.0, "3 GB of 2 GB used"))
+        phone["cap_used_bytes"] = None
+        self.assertIsNone(helpers.cap_usage(phone, None))
+        self.assertIsNone(helpers.cap_usage(documents.client("aa", cap_used_bytes=1), None))
+
+    def test_device_limit_is_the_one_you_set(self) -> None:
+        phone = documents.client("aa", limit_kbps=256, capped=True)  # slowed for its cap
+        status = documents.status(hotspot=documents.hotspot(ssid="S"), clients=[phone])
+        self.assertEqual(helpers.device_limit(status, phone), 0)
+        status["config"]["client_limits"] = {"aa": 8000}
+        self.assertEqual(helpers.device_limit(status, phone), 8000)
+        # Another profile runs: its saved limits aren't in the status, but the limit in force is.
+        status["config"]["profiles"] = ["default", "travel"]
+        assert status["hotspot"] is not None
+        status["hotspot"]["profile"] = "travel"
+        self.assertIsNone(helpers.device_limit(status, phone))
+        phone["capped"] = False
+        self.assertEqual(helpers.device_limit(status, phone), 256)
+        self.assertIsNone(helpers.device_limit(status, phone, connected=False))
+
+    def test_typed_limit(self) -> None:
+        for text, kbps in (("8.0", "8000"), ("12,5", "12500"), (" 0 ", "0"), ("5000", "1000000"), ("-3", "0")):
+            self.assertEqual(helpers.typed_limit(text, 1.0), kbps, text)
+        for text in ("", "8x", "nan", "inf"):
+            self.assertEqual(helpers.typed_limit(text, 2.5), "2500", text)
+
+    def test_device_tiles(self) -> None:
+        phone = documents.client(
+            "aa", download_bytes=1_234_567_890, upload_bytes=84_213_377, signal_dbm=-52, connected_seconds=1502
+        )
+        tiles = [("Downloaded", "1.2 GB"), ("Uploaded", "84.2 MB"), ("Signal", "Good"), ("Connected for", "25 min")]
+        self.assertEqual(helpers.device_tiles(phone), tiles)
+        unknown = [("Downloaded", "–"), ("Uploaded", "–"), ("Signal", "–"), ("Connected for", "–")]
+        self.assertEqual(helpers.device_tiles(documents.client("aa")), unknown)
 
     def test_client_address(self) -> None:
         self.assertEqual(helpers.client_address(documents.client("aa", ip="10.0.0.2")), "10.0.0.2 · aa")

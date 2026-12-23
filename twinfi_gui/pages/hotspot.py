@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from gi.repository import Adw, Gtk, Pango
 
@@ -12,6 +12,7 @@ from twinfi_cli.schema import Detect, Status, StatusConfig
 from ..compat import copy_to_clipboard, esc, switch_row
 from ..helpers import stat_tiles, status_card, uplink
 from ..protocols import Window
+from .widgets import Tiles, clear
 
 
 class HotspotPage:
@@ -52,34 +53,10 @@ class HotspotPage:
         group.add(self.card)
         self.widget.add(group)
 
-        self.tiles = Gtk.FlowBox(
-            homogeneous=True,
-            min_children_per_line=2,
-            max_children_per_line=4,
-            selection_mode=Gtk.SelectionMode.NONE,
-            column_spacing=12,
-            row_spacing=12,
-        )
-        self.tiles.add_css_class("stat-tiles")
-        self.tile_values: Dict[str, Gtk.Label] = {}
+        self.tiles = Tiles()
         self.tile_group = Adw.PreferencesGroup()
-        self.tile_group.add(self.tiles)
+        self.tile_group.add(self.tiles.widget)
         self.widget.add(self.tile_group)
-
-    def _add_tile(self, label: str) -> None:
-        value = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        value.add_css_class("title-3")
-        value.add_css_class("numeric")
-        name = Gtk.Label(label=label, xalign=0)
-        name.add_css_class("dim-label")
-        name.add_css_class("caption")
-        tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        tile.add_css_class("card")
-        tile.add_css_class("stat-tile")
-        tile.append(name)
-        tile.append(value)
-        self.tiles.append(Gtk.FlowBoxChild(child=tile, focusable=False))
-        self.tile_values[label] = value
 
     def _build_details(self) -> None:
         """Joining and the technical details, shown while the hotspot runs."""
@@ -178,20 +155,14 @@ class HotspotPage:
     def _update_tiles(self, data: Optional[Status]) -> None:
         tiles = stat_tiles(data, datetime.now(timezone.utc))
         self.tile_group.set_visible(bool(tiles))
-        for tile in tiles:
-            if tile.label not in self.tile_values:
-                self._add_tile(tile.label)
-            self.tile_values[tile.label].set_label(tile.value)
+        self.tiles.show(tiles)
 
     def _update_why(self, notes: List[str]) -> None:
         self.why.set_visible(bool(notes))
         if notes == self._notes:
             return
         self._notes = list(notes)
-        child = self.why_box.get_first_child()
-        while child is not None:
-            self.why_box.remove(child)
-            child = self.why_box.get_first_child()
+        clear(self.why_box)
         for note in notes:
             label = Gtk.Label(label=note, xalign=0, wrap=True, selectable=True)
             self.why_box.append(label)

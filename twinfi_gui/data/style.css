@@ -32,6 +32,16 @@
   background-color: alpha(currentColor, 0.08);
 }
 
+.cap-bar > trough,
+.cap-bar > trough > progress {
+  min-height: 8px;
+  border-radius: 9999px;
+}
+
+.cap-bar.full > trough > progress {
+  background-color: @warning_bg_color;
+}
+
 /* A word on a tint. The text keeps the normal colour, so it reads on any tint. */
 .badge {
   padding: 2px 10px;
