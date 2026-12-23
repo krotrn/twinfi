@@ -19,6 +19,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from xml.etree import ElementTree
 
 from tests import documents
 from twinfi_cli import units
@@ -793,6 +794,64 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(tracker.known)
         tracker.add(failed, 101)  # it stopped saying
         self.assertEqual((tracker.samples, tracker.known), ([], False))
+
+    def test_speed_of_each_device(self) -> None:
+        tracker = helpers.SpeedTracker()
+
+        def look(now: float, **counts: Tuple[int, int]) -> None:
+            clients = [documents.client(mac, download_bytes=d, upload_bytes=u) for mac, (d, u) in counts.items()]
+            tracker.add(documents.status(hotspot=documents.hotspot(), clients=clients), now)
+
+        look(0, aa=(0, 0), bb=(0, 0))
+        self.assertEqual(tracker.devices, {})
+        look(5, aa=(10_000_000, 1_000_000), bb=(100, 0), cc=(5, 5))  # cc just joined: not known yet
+        self.assertEqual({mac: s.download for mac, s in tracker.devices.items()}, {"aa": 16e6, "bb": 160.0})
+        self.assertEqual(helpers.device_speed(tracker.devices["aa"]), "Now ↓ 16.0 Mbit/s ↑ 1.6 Mbit/s")
+        self.assertEqual(helpers.device_speed(tracker.devices["bb"]), "Not using data now")
+        self.assertEqual(helpers.device_speed(None), "")
+        self.assertEqual(helpers.busiest_device(tracker.devices), "aa")
+        look(200, aa=(10_000_000, 1_000_000))  # suspended: an average over it says nothing about now
+        self.assertEqual(tracker.devices, {})
+        tracker.add(documents.status(), 205)
+        self.assertEqual(tracker.devices, {})
+
+    def test_busiest_device_slows_the_others(self) -> None:
+        def speeds(**mbps: float) -> Dict[str, helpers.Speed]:
+            return {mac: helpers.Speed(value * 1e6, 0, 0, 5) for mac, value in mbps.items()}
+
+        for devices, busiest in (
+            (speeds(aa=20), None),  # nobody else to slow down
+            (speeds(aa=20, bb=1), "aa"),
+            (speeds(aa=5, bb=5, cc=5), None),  # they share it
+            (speeds(aa=0.5, bb=0), None),  # next to nothing
+            ({}, None),
+        ):
+            with self.subTest(devices):
+                self.assertEqual(helpers.busiest_device(devices), busiest)
+
+    def test_graphs_in_words(self) -> None:
+        """What a screen reader says for them."""
+        self.assertEqual(helpers.speed_summary([None, None]), "Speed over the last 5 minutes: measuring")
+        bars = [None, helpers.Speed(9e6, 1e6, 0, 5), helpers.Speed(2e6, 5e5, 5, 10)]
+        self.assertEqual(
+            helpers.speed_summary(bars),
+            "Speed over the last 5 minutes: now download 2.0 Mbit/s, upload 500 kbit/s; peak 10.0 Mbit/s together",
+        )
+        today = date(2026, 1, 20)
+        history = {"2026-01-20": {"aa": 2_000_000}, "2026-01-17": {"aa": 5_000_000_000}}
+        self.assertEqual(
+            helpers.usage_summary(helpers.daily_usage(history, today)),
+            "Data used each day in the last 30 days: today 2.0 MB; most on Sat 17 Jan, 5.0 GB; 5.0 GB in all",
+        )
+        self.assertIn("today 0 B", helpers.usage_summary(helpers.daily_usage({}, today)))
+
+    def test_shortcuts_are_unique_and_shown(self) -> None:
+        accels = [accel for shortcut in helpers.SHORTCUTS for accel in shortcut.accels]
+        self.assertEqual(len(accels), len(set(accels)))
+        shown = ElementTree.fromstring(helpers.shortcuts_ui())
+        titles = [p.text for p in shown.iter("property") if p.get("name") == "title"]
+        for shortcut in helpers.SHORTCUTS:
+            self.assertIn(shortcut.title, titles)
 
     def test_speed_bars_stand_at_their_time(self) -> None:
         tracker = helpers.SpeedTracker()

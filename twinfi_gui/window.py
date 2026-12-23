@@ -12,7 +12,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from twinfi_cli.schema import Detect, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
-from .compat import Spinner, app_layout, esc, toolbar
+from .compat import Spinner, app_layout, describe, esc, show_shortcuts_in, toolbar
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
     POLL_INTERVAL,
@@ -76,15 +76,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             # add_titled + set_icon_name instead of add_titled_with_icon (libadwaita 1.2)
             self.stack.add_titled(page.widget, name, title).set_icon_name(icon)
 
-        header = Adw.HeaderBar()
         self.spinner = Spinner()
-        header.pack_start(self.spinner.widget)
-        menu = Gio.Menu()
-        menu.append("Refresh", "win.refresh")
-        menu.append("About twinfi", "app.about")
-        menu.append("Quit", "app.quit")
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
-
         self.toasts = Adw.ToastOverlay()
         self.last_toast: Optional[Adw.Toast] = None
         self.toasts.set_child(self.stack)
@@ -92,17 +84,41 @@ class TwinfiWindow(Adw.ApplicationWindow):
         tiles = [
             each.widget for each in (self.hotspot_page.tiles, device.tiles, device.used_tiles, self.usage_page.tiles)
         ]
-        self.set_content(app_layout(self, header, self.stack, self.toasts, (self.hotspot_page.card,), tiles))
+        self.set_content(app_layout(self, self._header(), self.stack, self.toasts, (self.hotspot_page.card,), tiles))
 
-        refresh = Gio.SimpleAction.new("refresh", None)
-        refresh.connect("activate", lambda *_: self.refresh())
-        self.add_action(refresh)
+        self._add_actions()
 
         self.refresh()
         self.run_async(self.backend.detect, self._on_detect, _no_document)
         self._poll_id = GLib.timeout_add_seconds(POLL_INTERVAL, self._on_poll)
         self.connect("close-request", self._on_close)
         self.connect("notify::visible", self._on_visible)
+
+    def _header(self) -> Adw.HeaderBar:
+        header = Adw.HeaderBar()
+        header.pack_start(self.spinner.widget)
+        menu = Gio.Menu()
+        menu.append("Refresh", "win.refresh")
+        menu.append("Keyboard Shortcuts", "win.show-help-overlay")
+        menu.append("About twinfi", "app.about")
+        menu.append("Quit", "app.quit")
+        button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu")
+        describe(button, "Menu")
+        header.pack_end(button)
+        return header
+
+    def _add_actions(self) -> None:
+        def show(_action: Gio.SimpleAction, name: Optional[GLib.Variant]) -> None:
+            if name is not None:
+                self.show_page(name.get_string())
+
+        refresh = Gio.SimpleAction.new("refresh", None)
+        refresh.connect("activate", lambda *_: self.refresh())
+        page = Gio.SimpleAction.new("show-page", GLib.VariantType.new("s"))
+        page.connect("activate", show)
+        for action in (refresh, page):
+            self.add_action(action)
+        show_shortcuts_in(self)
 
     # ── background work ───────────────────────────────────────────────────────
 

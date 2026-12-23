@@ -9,8 +9,8 @@ from gi.repository import Adw, Gtk, Pango
 
 from twinfi_cli.schema import Detect, Status, StatusConfig
 
-from ..compat import copy_to_clipboard, esc, switch_row
-from ..helpers import addresses, format_speed, stat_tiles, status_card, uplink
+from ..compat import copy_to_clipboard, describe, esc, switch_row
+from ..helpers import addresses, format_speed, speed_summary, stat_tiles, status_card, uplink
 from ..protocols import Window
 from .charts import ChartCard
 from .widgets import Tiles, clear
@@ -71,6 +71,7 @@ class HotspotPage:
         self.ssid_row = Adw.ActionRow(title="Network name")
         copy_btn = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Copy name")
         copy_btn.add_css_class("flat")
+        describe(copy_btn, "Copy the network name")
         copy_btn.connect("clicked", lambda *_: self._copy_ssid())
         self.ssid_row.add_suffix(copy_btn)
         self.share_row = Adw.ActionRow(title="Share", subtitle="Show a QR code and the password")
@@ -174,7 +175,7 @@ class HotspotPage:
         texts = [f"↓ {format_speed(bar.download)}  ↑ {format_speed(bar.upload)}" if bar else "" for bar in bars]
         self.speed.title.set_label(texts[-1] or "Measuring…")
         both = [bar.download + bar.upload if bar else 0.0 for bar in bars]
-        self.speed.bars.show_bars(both, texts)
+        self.speed.bars.show_bars(both, texts, speed_summary(bars))
         self.speed.top.set_label(f"Peak {format_speed(max(both))}" if any(bars) else "")
 
     def _update_why(self, notes: List[str]) -> None:

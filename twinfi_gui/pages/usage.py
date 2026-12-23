@@ -11,7 +11,7 @@ from twinfi_cli import units
 from twinfi_cli.schema import Detect, Status, UsageDays
 
 from ..compat import esc
-from ..helpers import USAGE_DAYS, DayUse, DeviceUse, daily_usage, day_text, usage_by_device, usage_tiles
+from ..helpers import USAGE_DAYS, DayUse, DeviceUse, daily_usage, day_text, usage_by_device, usage_summary, usage_tiles
 from ..protocols import Window
 from .charts import ChartCard
 from .widgets import Tiles
@@ -76,7 +76,9 @@ class UsagePage:
         self._shown = (days, devices)
         self.tiles.show(usage_tiles(history or {}, today))
         self.chart.bars.show_bars(
-            [use.used for use in days], [f"{day_text(use.day)}: {units.data_size(use.used)}" for use in days]
+            [use.used for use in days],
+            [f"{day_text(use.day)}: {units.data_size(use.used)}" for use in days],
+            usage_summary(days),
         )
         self.chart.top.set_label(units.data_size(max(use.used for use in days)))
         self.chart.start.set_label(day_text(days[0].day))

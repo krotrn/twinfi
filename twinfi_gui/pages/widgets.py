@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Sequence
 
 from gi.repository import Gdk, Gtk, Pango
 
+from ..compat import describe
 from ..helpers import Badge, StatTile
 
 
@@ -24,6 +25,7 @@ def back_button(label: str, back: Callable[[], object]) -> Gtk.Button:
     content.append(Gtk.Label(label=label))
     button = Gtk.Button(child=content, halign=Gtk.Align.START, margin_bottom=12)
     button.set_tooltip_text(f"Back to {label}")
+    describe(button, f"Back to {label}")
     button.add_css_class("flat")
     button.connect("clicked", lambda *_: back())
     return button
@@ -85,13 +87,13 @@ class Badges:
 
     def __init__(self) -> None:
         self.widget = Gtk.Box(spacing=6, visible=False)
-        self._shown: List[Badge] = []
+        self.shown: List[Badge] = []
 
     def show(self, badges: List[Badge]) -> None:
         self.widget.set_visible(bool(badges))
-        if badges == self._shown:
+        if badges == self.shown:
             return
-        self._shown = badges
+        self.shown = badges
         clear(self.widget)
         for badge in badges:
             label = Gtk.Label(label=badge.text, ellipsize=Pango.EllipsizeMode.END)

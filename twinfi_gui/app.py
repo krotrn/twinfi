@@ -17,6 +17,7 @@ from .backend import TwinfiBackend  # noqa: E402
 from .compat import ICONS_DIR, ensure_font_dpi, load_styles, register_bundled_icons, show_about  # noqa: E402
 from .helpers import (  # noqa: E402
     APP_ID,
+    SHORTCUTS,
     TRAY_ICONS,
     band_change,
     band_label,
@@ -112,19 +113,19 @@ class TwinfiApp(Adw.Application):
         self.background = background  # start hidden in the tray (e.g. at login)
         self.tray: Optional[AppTray] = None
         self.connect("activate", self._on_activate)
-        actions: List[Tuple[str, Callable[[Gio.SimpleAction, Optional[GLib.Variant]], None], List[str]]] = [
-            ("quit", lambda _action, _parameter: self.quit(), ["<Control>q"]),
-            ("about", lambda _action, _parameter: show_about(self.get_active_window(), __version__, APP_ID), []),
+        actions: List[Tuple[str, Callable[[Gio.SimpleAction, Optional[GLib.Variant]], None]]] = [
+            ("quit", lambda _action, _parameter: self.quit()),
+            ("about", lambda _action, _parameter: show_about(self.get_active_window(), __version__, APP_ID)),
             # A "device joined" notification's click.
-            ("show-devices", lambda _action, _parameter: self.show_page("clients"), []),
+            ("show-devices", lambda _action, _parameter: self.show_page("clients")),
         ]
-        for name, callback, accels in actions:
+        for name, callback in actions:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
-            if accels:
-                self.set_accels_for_action(f"app.{name}", accels)
-        self.set_accels_for_action("win.refresh", ["<Control>r", "F5"])
+        for shortcut in SHORTCUTS:
+            if shortcut.action:
+                self.set_accels_for_action(shortcut.action, list(shortcut.accels))
 
     def show_page(self, name: str) -> None:
         """Bring the main window up on the tab called ``name``."""

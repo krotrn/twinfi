@@ -8,7 +8,7 @@ from gi.repository import Adw, Gtk
 
 from twinfi_cli.schema import AutostartJson, Detect, ScheduleJson, Status
 
-from ..compat import EntryField, Toggle, button_row, esc, switch_row
+from ..compat import EntryField, Toggle, button_row, describe, esc, switch_row
 from ..helpers import (
     AUTOSTART_INITS,
     BANDS,
@@ -541,6 +541,7 @@ class SettingsPage:
             row = Adw.ActionRow(title=esc(title), subtitle=esc(subtitle))
             icon = Gtk.Image(icon_name="emblem-ok-symbolic" if ok else "action-unavailable-symbolic")
             icon.add_css_class("success" if ok else "dim-label")
+            describe(icon, "Yes" if ok else "No")
             row.add_suffix(icon)
             self.hardware.add(row)
             self._hw_rows.append(row)
