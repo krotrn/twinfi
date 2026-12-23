@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -135,6 +136,7 @@ def remember_downtime(mac: str, when: Optional[str], profile: Optional[str] = No
 
 def local_now() -> datetime:
     """Local time, naive, as the devices' downtime is."""
+    time.tzset()  # a long-running watcher otherwise keeps the time zone it started in
     return datetime.now()
 
 

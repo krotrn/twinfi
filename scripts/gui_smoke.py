@@ -1472,7 +1472,13 @@ def check_guide_again(app: Adw.Application, backend: FakeBackend, out: Path) -> 
     again.activate_action("win.guide", None)
     pump(0.3)
     assert again.guide is not None
-    again.guide._close()
+    again.guide.password.set_text("secret123")
+    backend.fail_start = "No WiFi interface found."
+    again.guide.start.emit("clicked")
+    again.guide._close()  # before the start fails: the window says so
+    pump(0.8)
+    assert again.last_toast is not None and "No WiFi" in (again.last_toast.get_title() or "")
+    backend.fail_start = ""
     again.close()
 
     backend = FakeBackend(*SCENARIOS["off"])  # set up before: its password may stay
@@ -1509,9 +1515,9 @@ def check_joins(app: Adw.Application) -> None:
     pump(0.8)
     # The hotspot went from no devices to two, one of them slowed by the data cap: two separate notices.
     ids = [notification_id for notification_id, _ in told]
-    assert ids == ["twinfi-joined", "twinfi-capped"], told
+    assert ids == ["twinfi-joined", "twinfi-total-cap", "twinfi-capped"], told
     assert "joined the hotspot" in told[0][1], told
-    assert told[1][1] == "11:22:33:44:55:66 used its data cap and was slowed", told
+    assert told[2][1] == "11:22:33:44:55:66 used its data cap and was slowed", told
     win.show_page("settings")
     # The notification's click runs TwinfiApp's show-devices action.
     assert TwinfiApp(backend).lookup_action("show-devices") is not None

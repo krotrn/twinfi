@@ -240,7 +240,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             self.tell(joined_message(joined), "twinfi-joined")
         if total:
             self.tell(total, "twinfi-total-cap")
-        elif capped:
+        if capped:
             self.tell(capped_message(capped, data), "twinfi-capped")
 
     def _offer_guide(self) -> None:

@@ -337,17 +337,32 @@ def _attach_clsact(state: HotspotState) -> None:
         raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
 
 
-def _pause_filters(ap_iface: str, pref: int, mac: str) -> List[List[str]]:
-    """No IP traffic to or from ``mac`` except DHCP, so it stays connected and keeps its address.
-    What isn't IP (the WPA handshake, ARP) passes too."""
-    passed: List[List[str]] = []
+def _own_address(state: HotspotState) -> Optional[str]:
+    """This computer's address in the hotspot; NetworkManager chooses it in its modes."""
+    if state.gateway:
+        return state.gateway
+    found = re.search(r"\binet ([\d.]+)", shell.out(["ip", "-4", "-o", "addr", "show", "dev", state.ap_interface]))
+    return found.group(1) if found else None
+
+
+def _pause_filters(ap_iface: str, pref: int, mac: str, gateway: Optional[str]) -> List[List[str]]:
+    """No IP traffic to or from ``mac`` except DHCP with this computer, so it stays connected and
+    keeps its address (port 67 elsewhere would be a way out). What isn't IP (the WPA handshake,
+    ARP) passes too."""
+    dhcp = [("ingress", ["src_mac", mac, "ip_proto", "udp", "dst_ip", "255.255.255.255", "dst_port", "67"])]
+    if gateway:
+        dhcp += [
+            ("ingress", ["src_mac", mac, "ip_proto", "udp", "dst_ip", gateway, "dst_port", "67"]),
+            ("egress", ["dst_mac", mac, "ip_proto", "udp", "src_ip", gateway, "src_port", "67"]),
+        ]
+    add = ["tc", "filter", "add", "dev", ap_iface]
+    passed = [
+        [*add, direction, "pref", str(pref), "protocol", "ip", "flower", *match, "action", "pass"]
+        for direction, match in dhcp
+    ]
     dropped: List[List[str]] = []
-    for direction, device, dhcp in (("ingress", "src_mac", "dst_port"), ("egress", "dst_mac", "src_port")):
-        base = ["tc", "filter", "add", "dev", ap_iface, direction]
-        match = ["flower", device, mac]
-        passed.append(
-            [*base, "pref", str(pref), "protocol", "ip", *match, "ip_proto", "udp", dhcp, "67", "action", "pass"]
-        )
+    for direction, device in (("ingress", "src_mac"), ("egress", "dst_mac")):
+        base, match = [*add, direction], ["flower", device, mac]
         dropped += [
             [*base, "pref", str(pref + 1), "protocol", "ip", *match, "action", "drop"],
             [*base, "pref", str(pref + 2), "protocol", "ipv6", *match, "action", "drop"],
@@ -364,7 +379,7 @@ def pause(state: HotspotState, mac: str) -> None:
         pref += _PAUSE_PREFS
     _attach_clsact(state)
     _delete_pause(state.ap_interface, pref)
-    for argv in _pause_filters(state.ap_interface, pref, mac):
+    for argv in _pause_filters(state.ap_interface, pref, mac, _own_address(state)):
         result = shell.run(argv)
         if not result.ok:
             _delete_pause(state.ap_interface, pref)

@@ -113,6 +113,7 @@ def status_config(
     *,
     active_profile: str = "default",
     profiles: Sequence[str] = ("default",),
+    password_saved: bool = False,
     ssid: str = "twinfi",
     band: str = "auto",
     channel: str = "auto",
@@ -139,6 +140,7 @@ def status_config(
     return {
         "active_profile": active_profile,
         "profiles": list(profiles),
+        "password_saved": password_saved,
         "ssid": ssid,
         "band": band,
         "channel": channel,

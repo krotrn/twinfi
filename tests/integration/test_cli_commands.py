@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+import unittest.mock as mock
 from datetime import datetime
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from tests.integration.base import PHONE, FakeWorldTestCase
 from twinfi_cli import state as state_store
 from twinfi_cli.config import window
 from twinfi_cli.core import paths
+from twinfi_cli.core.errors import TwinfiError
 from twinfi_cli.services import schedule
 
 
@@ -188,6 +190,22 @@ class StatusOutputTests(FakeWorldTestCase):
         self.assertFalse(self.status_json()["clients"][0]["paused"])
         self.assertIn("wasn't paused", self.twinfi("clients", "resume", "phone")[1])
         self.twinfi("stop")
+
+    def test_a_pause_that_fails_is_not_saved(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        with mock.patch("twinfi_cli.net.clients.pause", side_effect=TwinfiError("no flower")):
+            code, _, err = self.twinfi("clients", "pause", PHONE)
+        self.assertEqual(code, 1)
+        self.assertIn("Could not pause", err)
+        self.assertIsNone(self.status_json()["config"]["paused_macs"])
+        self.twinfi("stop")
+
+    def test_status_says_whether_a_password_is_saved(self) -> None:
+        self.assertFalse(self.status_json()["config"]["password_saved"])
+        self.twinfi("config", "--generate-password")
+        self.assertTrue(self.status_json()["config"]["password_saved"])
+        with mock.patch("os.access", return_value=False):  # another user: one is there, whoever's
+            self.assertTrue(self.status_json()["config"]["password_saved"])
 
     def test_device_downtime(self) -> None:
         self.assertIn("No device has downtime", self.twinfi("clients", "downtime")[1])

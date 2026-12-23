@@ -366,6 +366,8 @@ def internet(data: Status, client: ClientJson) -> Internet:
     paused = paused_devices(data)
     if paused is None:
         return Internet(client["paused"], "No internet now" if client["paused"] else _PAUSE_TEXT)
+    if client["mac"] in paused and not client["paused"]:
+        return Internet(True, "Paused, but it still has internet: this kernel can't stop it")
     if client["mac"] in paused:
         return Internet(True, "No internet until you resume it")
     when = (downtimes(data) or {}).get(client["mac"])
@@ -554,6 +556,9 @@ class CapTracker:
         now = hotspot.get("capped") or []
         new = [mac for mac in now if self._seen is not None and mac not in self._seen]
         self._seen = list(now)
+        total, used = data["total_cap_bytes"], data["total_cap_used_bytes"]
+        if total and used is not None and used >= total:
+            return []  # every device is slowed for the hotspot's cap, not its own
         return new
 
 
@@ -661,11 +666,11 @@ class TotalCapTracker:
         before, self._share = self._share, share
         if before is None:
             return None
-        ends = _TOTAL_CAP_ENDS.get(data["config"]["total_cap_action"], "")
+        ends = "" if _other_profile_runs(data) else _TOTAL_CAP_ENDS.get(data["config"]["total_cap_action"], "")
         if before < 1 <= share:
-            return f"The hotspot's data cap is used up. {ends[:1].upper()}{ends[1:]}."
+            return "The hotspot's data cap is used up." + (f" {ends[:1].upper()}{ends[1:]}." if ends else "")
         if before < validate.TOTAL_CAP_WARN <= share < 1:
-            return f"{share:.0%} of the hotspot's data cap is used. When all of it is, {ends}."
+            return f"{share:.0%} of the hotspot's data cap is used." + (f" When all of it is, {ends}." if ends else "")
         return None
 
 
@@ -1258,6 +1263,10 @@ def guide_card(detect: Optional[Detect]) -> GuideCard:
             "Devices get internet if this computer has another connection, such as a cable."
         )
         return GuideCard("network-wireless-hotspot-symbolic", "Your Wi-Fi card can run a hotspot", text, True, True)
+    warnings = detect["verdict"].get("warnings", [])
+    if warnings:  # the start refuses unless the Wi-Fi moves or may drop
+        text = " ".join(warnings[:2])
+        return GuideCard("dialog-warning-symbolic", "Your Wi-Fi's channel can't host a hotspot", text, True, True)
     text = "It runs a hotspot and stays connected to Wi-Fi at the same time."
     return GuideCard("emblem-ok-symbolic", "Your Wi-Fi card is ready", text, True, False)
 
@@ -1271,7 +1280,7 @@ def wants_guide(data: Optional[Status], prefs: GuiPrefs) -> bool:
     """Is this someone who hasn't set up a hotspot, nor seen the guide?"""
     if not data or data["hotspot"] or prefs.get("guide_shown"):
         return False
-    return data["config"]["ssid"] == DEFAULT_SSID
+    return data["config"]["ssid"] == DEFAULT_SSID and not data["config"]["password_saved"]
 
 
 class GuiPrefs(TypedDict, total=False):

@@ -90,6 +90,16 @@ def load() -> Config:
     return config
 
 
+def password_saved(config: Config) -> bool:
+    """Is there a password for the active profile? Who may not read it learns whether there is any."""
+    if config["password"] or os.access(paths.SECRETS_PATH, os.R_OK):
+        return bool(config["password"])
+    try:
+        return paths.SECRETS_PATH.stat().st_size > len("{}\n")
+    except OSError:
+        return False
+
+
 def _has_plaintext_password(raw: Mapping[str, object]) -> bool:
     profiles = raw.get("profiles")
     if not isinstance(profiles, dict):

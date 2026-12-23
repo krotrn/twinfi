@@ -112,6 +112,8 @@ def _pause(client: str, pause: bool) -> int:
         profile = running.profile if running else None
         changed = hotspot.remember_paused(mac, pause, profile)
         failed = mac in hotspot.sync_paused()[2]
+        if pause and failed and changed:  # don't claim, now or at the next start, what can't be done
+            hotspot.remember_paused(mac, False, profile)
         when = (model.profile_or_active(store.load(), profile)["client_downtime"] or {}).get(mac)
     if pause and failed:
         raise SetupError(

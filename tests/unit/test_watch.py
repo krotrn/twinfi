@@ -150,6 +150,50 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(start.call_count, 2)
         stop.assert_called_once()
 
+    def test_keeps_watching_under_a_supervisor_that_would_run_it_again(self) -> None:
+        # runit and OpenRC start the watcher again when it exits, which would undo every stop.
+        states = iter([None, None, make_state(), None])
+        watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30), poll=0.001)
+
+        def load() -> Optional[HotspotState]:
+            state = next(states, None)
+            if start.call_count == 2:
+                watcher.stop_event.set()
+            return state
+
+        with (
+            mock.patch.object(watch, "supervised", return_value=True),
+            mock.patch.object(watcher, "_wait_for_wifi"),
+            mock.patch.object(
+                hotspot, "start", side_effect=[mock.Mock(state=make_state()), AlreadyRunning("")]
+            ) as start,
+            mock.patch.object(hotspot, "stop"),
+            mock.patch.object(state_store, "load", side_effect=load),
+        ):
+            self.assertEqual(watcher.run(), 0)
+        self.assertEqual(start.call_count, 2)  # the second takes on the hotspot someone else started
+        self.assertEqual([call[0][0].automatic for call in start.call_args_list], [False, True])
+
+    def test_who_would_run_it_again(self) -> None:
+        for comm, expected in (("runsv\n", True), ("supervise-daemo\n", True), ("systemd\n", False)):
+            with mock.patch.object(Path, "read_text", return_value=comm):
+                self.assertEqual(watch.supervised(), expected)
+        with mock.patch.object(Path, "read_text", side_effect=OSError):
+            self.assertFalse(watch.supervised())
+
+    def test_a_refused_restart_leaves_the_next_hotspot_alone(self) -> None:
+        # `twinfi restart` took the hotspot down: the watcher gives way, and stops only the one it saw.
+        with (
+            mock.patch.object(
+                hotspot, "start", side_effect=[mock.Mock(state=make_state()), hotspot.StopRequested("stopped")]
+            ),
+            mock.patch.object(hotspot, "stop") as stop,
+            mock.patch.object(state_store, "load", return_value=make_state(started_at="then")),
+            mock.patch.object(watch, "observe", return_value=watch.Observation(True, False, None)),
+        ):
+            self.assertEqual(watch.Watcher(hotspot.StartOptions(), poll=0.001).run(), 0)
+        stop.assert_called_once_with("then")
+
     def test_failed_stop_is_retried_instead_of_crashing(self) -> None:
         states = iter([make_state(), make_state(), None])
         with (

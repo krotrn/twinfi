@@ -53,7 +53,7 @@ class Guide:
         self.window = window
         config = data["config"]
         self._hidden = config["hidden"]
-        self._keep = config["ssid"] != DEFAULT_SSID  # set up before: its password may stay
+        self._keep = config["ssid"] != DEFAULT_SSID or config["password_saved"]  # set up before: its password may stay
         # Its height is the highest step's: one that follows each step's grows too wide while it changes.
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT)
         self.card = guide_card(detect)
@@ -139,6 +139,8 @@ class Guide:
         self._show("starting")
 
         def started() -> None:
+            if not self.stack.get_mapped():
+                return  # closed meanwhile
             if not password:  # the saved one: showing it needs authentication
                 self._close()
                 self.window.share()
@@ -147,6 +149,9 @@ class Guide:
             self._show("joined")
 
         def failed(result: Result) -> None:
-            self._fail(result.message)
+            if self.stack.get_mapped():
+                self._fail(result.message)
+            else:
+                self.window.toast(result.message)
 
         self.window.run_privileged(lambda: self.window.backend.start(allow, ssid, password), started, on_failure=failed)
