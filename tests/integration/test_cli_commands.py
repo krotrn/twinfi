@@ -191,12 +191,20 @@ class StatusOutputTests(FakeWorldTestCase):
         self.assertIn("wasn't paused", self.twinfi("clients", "resume", "phone")[1])
         self.twinfi("stop")
 
+    def test_limits_for_two_devices_and_a_changed_one(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}, {"mac": "11:22:33:44:55:66"}])
+        for mac, kbps in ((PHONE, "800"), ("11:22:33:44:55:66", "900"), (PHONE, "700")):
+            code, _, err = self.twinfi("clients", "limit", mac, kbps)
+            self.assertEqual(code, 0, err)
+        self.twinfi("stop")
+
     def test_a_pause_that_fails_is_not_saved(self) -> None:
         self.assertEqual(self.twinfi("start")[0], 0)
         with mock.patch("twinfi_cli.net.clients.pause", side_effect=TwinfiError("no flower")):
             code, _, err = self.twinfi("clients", "pause", PHONE)
         self.assertEqual(code, 1)
-        self.assertIn("Could not pause", err)
+        self.assertIn("no flower", err)
         self.assertIsNone(self.status_json()["config"]["paused_macs"])
         self.twinfi("stop")
 

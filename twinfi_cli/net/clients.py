@@ -333,7 +333,8 @@ def clear_filters(state: HotspotState) -> None:
 
 def _attach_clsact(state: HotspotState) -> None:
     qdisc = shell.run(["tc", "qdisc", "add", "dev", state.ap_interface, "clsact"])
-    if not qdisc.ok and "exists" not in qdisc.message().lower():
+    # There already, from another device: asked for, since kernels word that error differently.
+    if not qdisc.ok and "clsact" not in shell.out(["tc", "qdisc", "show", "dev", state.ap_interface]):
         raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
 
 

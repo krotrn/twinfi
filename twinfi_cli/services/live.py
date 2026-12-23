@@ -140,24 +140,25 @@ def local_now() -> datetime:
     return datetime.now()
 
 
-def sync_paused() -> Tuple[List[str], List[str], List[str]]:
+def sync_paused() -> Tuple[List[str], List[str], Dict[str, str]]:
     """Take the internet from the devices that shouldn't have it now (paused, or in their downtime,
     by the profile the hotspot runs), and give it back to the others.
 
-    Returns the devices paused, those resumed and those that couldn't be paused.
+    Returns the devices paused, those resumed and those that couldn't be paused, with why.
     The caller holds the command lock.
     """
     st = lifecycle.current()
     if st is None:
-        return [], [], []
+        return [], [], {}
     wanted = model.offline(model.profile_or_active(store.load(), st.profile), local_now())
-    paused, failed = [], []
+    paused: List[str] = []
+    failed: Dict[str, str] = {}
     for mac in sorted(wanted - set(st.paused)):
         try:
             clients.pause(st, mac)
             paused.append(mac)
-        except TwinfiError:
-            failed.append(mac)
+        except TwinfiError as exc:
+            failed[mac] = exc.message
     resumed = [mac for mac in st.paused if mac not in wanted]
     for mac in resumed:
         clients.resume(st, mac)
@@ -170,7 +171,7 @@ def apply_paused() -> Optional[str]:
     """sync_paused, with what happened in words for the user; None when nothing changed."""
     paused, resumed, failed = sync_paused()
     if failed:
-        return f"Couldn't pause {', '.join(failed)}: that needs tc flower support in the kernel."
+        return " ".join(failed.values())
     return "Applied to the running hotspot." if paused or resumed else None
 
 

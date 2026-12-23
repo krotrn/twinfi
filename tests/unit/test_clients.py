@@ -135,6 +135,12 @@ class ListTests(unittest.TestCase):
         self.assertEqual(clients.list_clients(st("nmcli"))[0].ip, "")
 
 
+def attached_already() -> FakeShell:
+    """tc on an interface that has the clsact qdisc, in current kernels' words."""
+    sh = FakeShell().on("tc", "qdisc", "show", stdout="qdisc clsact ffff: parent ffff:fff1")
+    return sh.on("tc", "qdisc", "add", rc=2, stderr="Error: Exclusivity flag on, cannot modify.")
+
+
 class ActionTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate_paths(self)
@@ -195,7 +201,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(clients.allocate_pref(limits, "aa:bb:cc:dd:ee:00"), clients.PREF_BASE)
 
     def test_set_and_clear_limit(self) -> None:
-        sh = FakeShell().on("tc", "qdisc", rc=2, stderr="RTNETLINK answers: File exists").install(self)
+        sh = attached_already().install(self)
         state = st()
         clients.set_limit(state, PHONE, 800)
         clients.set_limit(state, LAPTOP, 400)
@@ -233,7 +239,7 @@ class ActionTests(unittest.TestCase):
         self.assertTrue(sh.called("tc", "qdisc", "del", "dev", "wlo1", "clsact"))
 
     def test_pause_and_resume(self) -> None:
-        sh = FakeShell().on("tc", "qdisc", rc=2, stderr="RTNETLINK answers: File exists").install(self)
+        sh = attached_already().install(self)
         state = st()
         state.gateway = "192.168.42.1"
         clients.pause(state, PHONE)

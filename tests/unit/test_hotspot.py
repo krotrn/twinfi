@@ -272,7 +272,7 @@ class LiveChangeTests(ServiceTestCase):
 
     def test_sync_paused(self) -> None:
         phone, tv = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
-        self.assertEqual(hotspot.sync_paused(), ([], [], []))  # none runs
+        self.assertEqual(hotspot.sync_paused(), ([], [], {}))  # none runs
         config = store.load()
         model.set_paused(config, phone, True)
         model.set_downtime(config, tv, "21:00-07:00")
@@ -284,10 +284,10 @@ class LiveChangeTests(ServiceTestCase):
             mock.patch.object(clients, "pause", side_effect=lambda st, mac: st.paused.update({mac: 1})) as pause,
             mock.patch.object(clients, "resume", side_effect=lambda st, mac: st.paused.pop(mac)),
         ):
-            self.assertEqual(hotspot.sync_paused(), ([phone], [tv], []))
+            self.assertEqual(hotspot.sync_paused(), ([phone], [tv], {}))
             pause.side_effect = SetupError("no flower")
             live.local_now.return_value = datetime(2026, 1, 1, 22, 0)  # type: ignore[attr-defined]
-            self.assertEqual(hotspot.sync_paused(), ([], [], [tv]))
+            self.assertEqual(hotspot.sync_paused(), ([], [], {tv: "no flower"}))
         saved = state_store.load()
         self.assertEqual(saved.paused if saved else None, {phone: 1})
 

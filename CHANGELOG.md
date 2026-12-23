@@ -68,6 +68,9 @@ All notable changes to this project are documented here. The format follows
   stops the hostapd and dnsmasq that start left running, deletes its virtual
   interface and gives it back to NetworkManager. The next start, in any mode,
   does the same first. Before, only the NAT and IPv6 rules were removed.
+- `twinfi clients limit` failed for a second device, or when a limit was
+  changed ("Could not attach a clsact qdisc"), on current kernels. So did a
+  data cap that slowed more than one device.
 - With the OpenRC or runit service, a stop (`twinfi stop`, `idle_stop`) could
   be undone at once: the supervisor ran the watcher again, which started the
   hotspot. The watcher now stays and waits for the next start.

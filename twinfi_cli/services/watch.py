@@ -653,7 +653,7 @@ class Watcher:
         for mac in resumed:
             output.info(f"{mac} has internet again.")
         for mac in set(failed) - mem.pause_failed:
-            output.warn(f"Could not take the internet from {mac}; that needs tc flower support in the kernel.")
+            output.warn(failed[mac])
         mem.pause_failed = set(failed)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
