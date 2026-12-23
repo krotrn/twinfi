@@ -212,6 +212,24 @@ day whatever the period, so switching to `daily` counts from midnight. A
 device's own cap (`client_caps`, 0 for none) comes before `data_cap` in
 `over_cap()`.
 
+`total_cap` is compared with the same count for all devices together
+(`usage.total()`, so also those that left). Past it, `total_cap_action=slow`
+puts every device among the slowed ones, and `stop` stops the hotspot as
+`idle_stop` does, with a stop request, so nothing brings it back. Under runit
+and OpenRC, whose supervisors run a program that exits again, the watcher then
+stays and waits for the next hotspot (`supervised()`).
+
+`net.clients.pause()` takes a device's internet with `tc` filters on the
+hotspot's interface, which work in every mode: DHCP passes, other IPv4 and
+IPv6 is dropped, and what isn't IP (the WPA handshake, ARP) isn't touched, so
+the device stays connected. Their priorities (`PAUSE_BASE`) come before the
+speed limits', whose filters end the lookup. `model.offline()` says who should
+have none now: `paused_macs`, and the devices in their `client_downtime`
+(`config/window.py`, which the schedule uses too). `live.sync_paused()` brings
+the hotspot in line with it: after a change, and every
+`watch.PAUSE_CHECK_SECONDS` in the watcher when something differs. A start
+pauses them before it reports the hotspot as up.
+
 Every `watch.PASS_CHECK_SECONDS` the watcher also ends guest passes:
 `model.end_passes()` moves the devices whose pass ended from the profile's
 `guest_passes` to its `blocked_macs`, and `live.apply_blocklist()` blocks
@@ -395,13 +413,14 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
               bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
-  clients.py    device rows that open the device's page, blocked list, saved limits, caps and guest passes
-  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, guest pass, disconnect, block
+  clients.py    device rows that open the device's page, blocked list, what is saved for devices not connected (SavedGroup)
+  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, downtime, guest pass, disconnect, block
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
   settings.py   a list of pages (PARTS): network, radio, limits (each saves its own settings), profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
+guide.py      setup guide: the card, a name and password, start, QR code; opens by itself once (GuiPrefs.guide_shown)
 data/style.css  the app's own styling: only libadwaita's colours, only GTK 4.6 CSS
 compat.py     newest libadwaita widget when available, fallback otherwise
 backend.py    runs `twinfi … --json` and `pkexec twinfi …` (no GTK, unit-tested)

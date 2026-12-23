@@ -79,14 +79,15 @@ Verdict
 - **Fast**: up to 80 MHz channels on 5 GHz and Wi-Fi 6 if your card supports
   them: automatic for Wi-Fi Direct on Intel cards, `width=wide` elsewhere. It
   steps down when the driver refuses.
-- **Client management**: list, disconnect and speed-limit devices in any
-  mode; in hostapd mode also block them, or let only the devices you list
+- **Client management**: list, disconnect, pause and speed-limit devices in
+  any mode, and give them downtime (no internet after 21:00, say) or a data
+  cap; in hostapd mode also block them, or let only the devices you list
   join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
   default), passwords never on a command line, a scoped polkit action for the
   GUI.
-- **Desktop app** (GTK 4/libadwaita) with the speed now, a page for each
+- **Desktop app** (GTK 4/libadwaita) with a guide for the first start, the speed now, a page for each
   device, guest passes, data use by day, QR-code sharing and a system tray
   icon.
 
@@ -162,6 +163,7 @@ twinfi detect                         # what can my card do?
 sudo twinfi start                     # start (keeps WiFi when the card allows it)
 sudo twinfi start --allow-disconnect  # also allow a mode that drops WiFi
 sudo twinfi stop
+sudo twinfi restart                   # stop and start again, to use changed settings
 twinfi status                         # --check: exit code only (0 running, 3 not)
 
 sudo twinfi enable                    # start at boot, recover after sleep (systemd/OpenRC/runit)
@@ -205,8 +207,12 @@ Settings:
 | `idle_stop` | `off` (default) or minutes (1–1440) | Stop the hotspot once no device has been connected for this long, as `twinfi stop` would. The watcher does it, so it needs the service (`twinfi enable`) or systemd, where `twinfi start` and the app watch too. Changes apply to a running hotspot, and `twinfi status` and the app say when it will stop |
 | `data_cap` | `off` (default) or a size per device, such as `500MB` or `2GB` | Once a device has used this much since the hotspot started (download and upload, counted across reconnects), it is slowed to 256 Kbps until the hotspot stops: enough for messages, not for video. The watcher counts, so like `idle_stop` it needs the service or systemd. Raising the cap or turning it off lets slowed devices go |
 | `data_cap_period` | `session` (default), `daily` | What `data_cap` counts: `session`, everything since the hotspot started; `daily`, what each device used since midnight (this computer's time). With `daily` the cap starts again every midnight, and slowed devices go back to their own speed. USED in `twinfi clients` still counts from the start |
+| `total_cap` | `off` (default) or a size, such as `20GB` | A data cap for all devices together, for a data plan with a limit. The watcher (and the app) say so when 80% is used. Counted in the same period as `data_cap`, and by the watcher too; like it, a count with `session` starts again when the hotspot is started again |
+| `total_cap_action` | `slow` (default), `stop` | Once `total_cap` is used up: `slow` every device to 256 Kbps, or `stop` the hotspot. With `daily`, a hotspot started again the same day begins a new count |
 | `client_caps` | `MAC=SIZE` list | A device's own data cap instead of `data_cap`, such as `aa:bb:cc:dd:ee:ff=5GB`; `off` gives it no cap. Easier with `twinfi clients cap` (see below) |
 | `guest_passes` | `MAC=TIME` list | Devices that may join until a time, then are blocked; easier with `twinfi clients guest` (see below) |
+| `paused_macs` | MAC list | Devices without internet until resumed; easier with `twinfi clients pause` (see below) |
+| `client_downtime` | `MAC=FROM-UNTIL [DAYS]` list | When a device has no internet, such as `aa:bb:cc:dd:ee:ff=21:00-07:00 mon-fri`; easier with `twinfi clients downtime` (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -307,6 +313,24 @@ sudo twinfi clients cap laptop off      # no cap for this one
 sudo twinfi clients uncap phone         # the profile's data_cap again
 ```
 
+To take a device's internet without disconnecting it, pause it; or give it
+downtime, a time without internet that comes back every day or on the days
+you choose. A window across midnight belongs to the day it begins:
+
+```bash
+sudo twinfi clients pause tablet                  # until you resume it
+sudo twinfi clients resume tablet
+sudo twinfi clients downtime tablet 21:00-07:00   # every night
+sudo twinfi clients downtime tablet 21:00-07:00 --days mon-thu,sun   # school nights
+twinfi clients downtime                           # who has downtime
+sudo twinfi clients downtime tablet off
+```
+
+The device stays connected and keeps its address, so it doesn't look for
+another network, but nothing it sends or receives gets through. This works in
+every mode; the kernel needs `tc` with `cls_flower`, as speed limits do. The
+watcher begins and ends downtime, so it needs the service or systemd.
+
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
 MAC; iPhone: *Private Wi-Fi Address*).
@@ -346,6 +370,7 @@ the last 90 days, across restarts and reboots.
 ```bash
 twinfi usage          # today, the last 7 and the last 30 days, per device
 twinfi usage --json   # every day kept
+twinfi usage --csv > usage.csv   # the same for a spreadsheet: date, device, MAC, bytes
 ```
 
 `twinfi uninstall` removes the history too, unless `--keep-config` keeps the
@@ -374,37 +399,45 @@ twinfi status --json | jq -r '.clients[].ip'
   <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/settings.png" alt="Settings, as a list of pages" width="400">
 </p>
 <p>
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/share.png" alt="Share dialog with QR code" width="400">
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/narrow.png" alt="Narrow window with tabs at the bottom" width="170">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/share.png" alt="Share dialog with QR code" width="250">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/guide.png" alt="Setup guide: a name and a password" width="250">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/narrow.png" alt="Narrow window with tabs at the bottom" width="190">
 </p>
 
-Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
+Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`. The first
+time, a guide checks your WiFi card, asks for a name and a password, starts the
+hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 
 - **Hotspot**: one button to start/stop, whether you're still connected to
   your WiFi, devices, data and running time at a glance, a graph of the speed
-  over the last 5 minutes, a profile switcher, and **Share**: a QR code phones
+  over the last 5 minutes, how much of the hotspot's data cap is used, a
+  profile switcher, and **Share**: a QR code phones
   can scan, plus the password.
-- **Devices**: everything connected. Choose a device for its own page: its
+- **Devices**: everything connected, with each device's speed now and which one
+  uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
-  limit, data cap, guest pass, disconnecting and blocking. Blocked devices
-  can be unblocked here, and saved speed limits and data caps of devices that
-  aren't connected removed. When a
+  limit, data cap, pausing its internet, downtime, guest pass, disconnecting
+  and blocking. Blocked devices can be unblocked here, and what is saved for
+  devices that aren't connected removed. Blocking a device or removing a limit
+  offers *Undo*. When a
   device joins, or is slowed for using its data cap, the app says which one,
   with a desktop notification while it's in the tray (turn it off under
   *Settings*, *Startup and notifications*).
 - **Usage**: the data used today, in the last 7 and 30 days, each day as a
-  graph, and by device, as `twinfi usage` counts it.
+  graph, and by device, as `twinfi usage` counts it; *Export…* saves it as CSV.
 - **Settings**, in short pages: network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
-  interface, IPv6, *Stop when unused*, the devices allowed to join, profiles
+  interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, profiles
   (create and delete), notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi
-  card supports.
+  card supports. When a change waits for a restart, *Restart Now* does it.
 
 The window adapts to its size (the sidebar becomes tabs at the bottom of a narrow one),
 and follows your light/dark preference. Shortcuts: <kbd>Ctrl</kbd>+<kbd>R</kbd>
-or <kbd>F5</kbd> refresh, <kbd>Ctrl</kbd>+<kbd>Q</kbd> quit.
+or <kbd>F5</kbd> refresh, <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>4</kbd> open a
+tab, <kbd>Ctrl</kbd>+<kbd>Q</kbd> quits; <kbd>Ctrl</kbd>+<kbd>?</kbd> lists them.
+Screen readers read the graphs as a sentence.
 
 **System tray.** While the app runs, an icon in the panel shows whether the
 hotspot is on (faded and struck through when it's off, with a "!" when

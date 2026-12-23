@@ -47,19 +47,22 @@ Current hotspot, connected devices and configuration. Works without root.
     "metered": false,
     "isolated": false,
     "ipv6": {},
-    "capped": []
+    "capped": [],
+    "paused": {}
   },
   "clients": [
     {
       "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.42.17", "hostname": "pixel-8", "name": "Mia's phone",
       "limit_kbps": 8000, "blocked": false,
       "download_bytes": 1203398811, "upload_bytes": 84213377, "signal_dbm": -52, "connected_seconds": 1502,
-      "used_bytes": 2861023400, "capped": false,
+      "used_bytes": 2861023400, "capped": false, "paused": false,
       "cap_bytes": 5000000000, "cap_used_bytes": 2861023400
     }
   ],
   "idle_stop_at": null,
   "data_used_bytes": 2861023400,
+  "total_cap_bytes": 20000000000,
+  "total_cap_used_bytes": 2861023400,
   "interfaces": [
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
   ],
@@ -68,6 +71,7 @@ Current hotspot, connected devices and configuration. Works without root.
   "config": {
     "active_profile": "default",
     "profiles": ["default", "travel"],
+    "password_saved": true,
     "ssid": "MyHotspot",
     "band": "auto",
     "channel": "auto",
@@ -82,10 +86,14 @@ Current hotspot, connected devices and configuration. Works without root.
     "idle_stop": null,
     "data_cap": null,
     "data_cap_period": "session",
+    "total_cap": 20000,
+    "total_cap_action": "slow",
     "allowed_macs": null,
     "blocked_macs": ["aa:bb:cc:dd:ee:ff"],
     "client_limits": {"11:22:33:44:55:66": 8000},
     "client_caps": null,
+    "paused_macs": null,
+    "client_downtime": {"11:22:33:44:55:66": "21:00-07:00 daily"},
     "guest_passes": {"11:22:33:44:55:66": "2026-01-02T18:00:00+00:00"},
     "device_names": {"aa:bb:cc:dd:ee:ff": "Mia's phone"}
   }
@@ -96,14 +104,15 @@ Current hotspot, connected devices and configuration. Works without root.
 | ------------- | ------- |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
-| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `metered` says whether Android devices are told the connection is metered, and `isolated` whether devices are kept from reaching each other. `ipv6` is `{}` unless devices get IPv6; then `prefix` is their /64 and `gateway` this computer's address in it (its other keys are bookkeeping for `stop`). `capped` lists the MAC addresses slowed for passing the `data_cap`. `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
-| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` (what the device calls itself) may be empty; `name` is the name you gave it with `twinfi clients name`, or empty. `download_bytes` and `upload_bytes` are what the device received and sent during this connection, `signal_dbm` its signal strength at the hotspot and `connected_seconds` how long it has been connected; each is `null` when the driver doesn't report it. `used_bytes` is what it used both ways since the hotspot started, across reconnects, as the watcher counts it (without a watcher, this connection's), or `null`. `capped` says it passed the `data_cap` and is slowed. `cap_bytes` is its data cap (its own, else the profile's), or `null` without one, and `cap_used_bytes` what counts against it: since the start, or since midnight with `data_cap_period=daily`; `null` when it isn't known. |
+| `hotspot`     | The running hotspot, or `null`. `method` is `hostapd`, `nmcli`, `p2p` or `nmcli-single`. `band` is `bg` (2.4 GHz) or `a` (5 GHz). `width` is the channel width in MHz, or `null` when the driver doesn't report it, and `fast` says whether more than the plain 20 MHz settings are in use. `security` is `wpa2/wpa3` (WPA3 devices use WPA3, the rest WPA2) or `wpa2`. `metered` says whether Android devices are told the connection is metered, and `isolated` whether devices are kept from reaching each other. `ipv6` is `{}` unless devices get IPv6; then `prefix` is their /64 and `gateway` this computer's address in it (its other keys are bookkeeping for `stop`). `capped` lists the MAC addresses slowed for passing the `data_cap` or the `total_cap`, and `paused` has those without internet now (its numbers are bookkeeping). `subnet`/`gateway`/`firewall`/`supervisor` are set in hostapd and p2p mode (`p2p_backend` and `p2p_network` too in p2p mode), `connection_id` in nmcli modes. `firewall` and `client_limits` are internal bookkeeping for `stop`, and `start_options` (what `start` was given beyond the profile) for the restart after suspend; don't rely on their contents. `notes` explains the choices made at start (method, channel, settings that couldn't be followed), one sentence each, for display. |
+| `clients`     | Currently associated devices (not stale DHCP leases). `ip` and `hostname` (what the device calls itself) may be empty; `name` is the name you gave it with `twinfi clients name`, or empty. `download_bytes` and `upload_bytes` are what the device received and sent during this connection, `signal_dbm` its signal strength at the hotspot and `connected_seconds` how long it has been connected; each is `null` when the driver doesn't report it. `used_bytes` is what it used both ways since the hotspot started, across reconnects, as the watcher counts it (without a watcher, this connection's), or `null`. `capped` says it passed the `data_cap` or the `total_cap` and is slowed, and `paused` that it has no internet now: paused, or in its downtime. `cap_bytes` is its data cap (its own, else the profile's), or `null` without one, and `cap_used_bytes` what counts against it: since the start, or since midnight with `data_cap_period=daily`; `null` when it isn't known. |
 | `data_used_bytes` | What all devices used, both ways, since the hotspot started: the watcher's count, which includes devices that have left, or without a watcher the connected devices' own figures. `null` while the hotspot is off or the driver doesn't report it. |
 | `idle_stop_at` | With `idle_stop` set and no device connected, when the watcher will stop the hotspot unless one connects (ISO 8601, UTC); else `null`. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
 | `schedule`    | When the hotspot starts and stops by itself, as in [`schedule --json`](#twinfi-schedule---json), or `null`. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `data_cap_period` is `session` (the cap counts since the start) or `daily` (since midnight). `client_caps` maps MAC addresses to a device's own cap in MB (`0`: no cap for it), or is `null`. `guest_passes` maps MAC addresses to when their guest pass ends (ISO 8601, with its zone), or is `null`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart, and `ipv6` for IPv6 for devices. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
+| `total_cap_bytes`, `total_cap_used_bytes` | The `total_cap`, and what all devices together used of it: since the start, or since midnight with `data_cap_period=daily`. `null` while the hotspot is off or without a cap; the second also when it isn't known. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `password_saved` says whether the profile has a password; a user who may not read it learns whether any profile has one. `data_cap_period` is `session` (the cap counts since the start) or `daily` (since midnight). `client_caps` maps MAC addresses to a device's own cap in MB (`0`: no cap for it), or is `null`. `total_cap` is the MB all devices may use together, or `null`, and `total_cap_action` what happens then: `slow` or `stop`. `paused_macs` lists the devices without internet until resumed, and `client_downtime` maps MAC addresses to when a device has none (local times, and the days it begins), or either is `null`. `guest_passes` maps MAC addresses to when their guest pass ends (ISO 8601, with its zone), or is `null`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart, and `ipv6` for IPv6 for devices. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.
