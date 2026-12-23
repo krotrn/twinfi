@@ -185,12 +185,48 @@ class ActionTests(unittest.TestCase):
         clients.disconnect(st(), PHONE, block=False)
         self.assertTrue(sh.called("iw", "dev", "wlo1_ap", "station", "del", PHONE))
 
-    def test_block_needs_hostapd(self) -> None:
-        FakeShell().install(self)
-        with self.assertRaises(UsageError):
-            clients.disconnect(st("nmcli"), PHONE, block=True)
-        with self.assertRaises(UsageError):
-            clients.unblock(st("nmcli"), PHONE)
+    def test_block_without_hostapd_drops_all_it_sends_and_gets(self) -> None:
+        sh = FakeShell().install(self)
+        state = st("nmcli")
+        clients.disconnect(state, PHONE, block=True)
+        clients.disconnect(state, LAPTOP, block=True)
+        clients.disconnect(state, PHONE, block=True)  # blocked already: only sent away again
+        self.assertEqual(state.blocked, [PHONE, LAPTOP])
+        self.assertEqual(state.block_filters, {PHONE: clients.BLOCK_BASE, LAPTOP: clients.BLOCK_BASE + 1})
+        added = [" ".join(call) for call in sh.matching("tc", "filter", "add")]
+        self.assertEqual(len(added), 4)
+        # Every protocol, so it can't finish joining either, and before pauses, which let DHCP through.
+        self.assertTrue(all("protocol all" in call and "drop/drop" in call for call in added), added)
+        self.assertLess(max(state.block_filters.values()), clients.PAUSE_BASE)
+        self.assertEqual(len(sh.matching("iw", "dev", "wlo1_ap", "station", "del", PHONE)), 2)
+        clients.unblock(state, PHONE)
+        clients.unblock(state, PHONE)  # not blocked: nothing to do
+        self.assertEqual((state.blocked, list(state.block_filters)), ([LAPTOP], [LAPTOP]))
+        clients.clear_filters(state)
+        self.assertEqual(state.block_filters, {})
+
+    def test_a_device_that_left_is_blocked_all_the_same(self) -> None:
+        FakeShell().on("iw", "dev", rc=254, stderr="No such file or directory").install(self)
+        state = st("p2p")
+        clients.disconnect(state, PHONE, block=True)
+        self.assertEqual(state.blocked, [PHONE])
+
+    def test_a_blocked_device_that_joins_again_doesnt_count_and_is_sent_away(self) -> None:
+        dump = f"Station {PHONE} (on wlo1_ap)\nStation {LAPTOP} (on wlo1_ap)\n"
+        sh = FakeShell().on("iw", "dev", "wlo1_ap", "station", "dump", stdout=dump).install(self)
+        state = st("nmcli")
+        self.assertEqual((clients.keep_out(state), sh.calls), ([], []))  # nothing blocked: not even a look
+        state.blocked, state.block_filters = [PHONE], {PHONE: clients.BLOCK_BASE}
+        self.assertEqual(list(clients.stations(state)), [LAPTOP])
+        self.assertEqual(clients.keep_out(state), [PHONE])
+        self.assertEqual(len(sh.matching("iw", "dev", "wlo1_ap", "station", "del")), 1)
+
+    def test_a_block_that_fails_leaves_nothing(self) -> None:
+        FakeShell().on("tc", "filter", "add", rc=2, stderr="unknown filter flower").install(self)
+        state = st("nmcli")
+        with self.assertRaisesRegex(SetupError, "Could not block"):
+            clients.disconnect(state, PHONE, block=True)
+        self.assertEqual((state.blocked, state.block_filters), ([], {}))
 
     def test_allocate_pref_is_unique(self) -> None:
         limits: Dict[str, LimitRecord] = {}

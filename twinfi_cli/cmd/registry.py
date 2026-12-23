@@ -115,7 +115,7 @@ def _clients_arguments(p: argparse.ArgumentParser) -> None:
     actions.add_parser("list", help="List connected clients")
     c = actions.add_parser("disconnect", help="Disconnect a client (MAC, IP or hostname)")
     c.add_argument("client")
-    c.add_argument("--block", action="store_true", help="Also stop it reconnecting (hostapd mode)")
+    c.add_argument("--block", action="store_true", help="Also keep it out, until it is unblocked")
     actions.add_parser("unblock", help="Allow a blocked client again").add_argument("client")
     c = actions.add_parser("limit", help="Limit a client's bandwidth")
     c.add_argument("client")

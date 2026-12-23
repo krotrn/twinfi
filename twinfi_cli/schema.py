@@ -145,6 +145,7 @@ class HotspotJson(TypedDict):
     ipv6: Ipv6Record  # {} without IPv6 for devices
     capped: List[str]  # devices slowed for passing the data_cap
     paused: Dict[str, int]  # MAC -> the first tc priority of its pause; devices without internet now
+    block_filters: Dict[str, int]  # MAC -> the tc priority of its block, where hostapd doesn't keep it out
 
 
 class UsageRecord(TypedDict):

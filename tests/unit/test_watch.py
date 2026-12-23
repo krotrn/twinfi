@@ -679,6 +679,30 @@ class MeteredTests(unittest.TestCase):
         self.assertTrue(start.call_args.args[0].automatic)  # a restart: it gives way to `twinfi stop`
 
 
+class KeepOutTests(unittest.TestCase):
+    """Where hostapd doesn't refuse a blocked device, the watcher sends it away at every look."""
+
+    def test_every_look_sends_blocked_devices_away(self) -> None:
+        isolate_paths(self)
+        st = make_state(method="nmcli")
+        states = iter([st, st, None])
+        with (
+            mock.patch("sys.stdout"),
+            mock.patch("sys.stderr"),
+            mock.patch.object(hotspot, "start", return_value=mock.Mock(state=st)),
+            mock.patch.object(state_store, "load", side_effect=lambda: next(states, None)),
+            mock.patch.object(watch, "observe", side_effect=lambda st: watch.Observation(st is not None, True, None)),
+            mock.patch.object(watch, "idle_minutes", return_value=None),
+            mock.patch.object(watch.Watcher, "_metered_change", return_value=None),
+            mock.patch.object(watch.Watcher, "_count_usage"),
+            mock.patch.object(watch.Watcher, "_end_passes"),
+            mock.patch.object(watch.Watcher, "_follow_downtime"),
+            mock.patch.object(clients, "keep_out", side_effect=[["aa:bb:cc:dd:ee:ff"], RuntimeError("boom")]) as out,
+        ):
+            watch.Watcher(hotspot.StartOptions(), poll=0.001).run()
+        self.assertEqual(out.call_count, 2)  # it goes on after a failure
+
+
 class SlowTests(unittest.TestCase):
     """Slowing the devices past the data_cap, on the hotspot they were counted on."""
 
@@ -736,7 +760,7 @@ class GuestPassTests(unittest.TestCase):
     def test_a_block_that_failed_is_tried_again(self) -> None:
         self.st = make_state(method="hostapd")
         state_store.save(self.st)
-        self.apply.return_value = "hostapd refused to block aa:bb:cc:dd:ee:ff"
+        self.apply.return_value = "Couldn't block aa:bb:cc:dd:ee:ff"
         self.give(datetime.now(timezone.utc) - timedelta(seconds=1))
         self.look()
         self.look()  # the pass is gone, but the device isn't blocked yet

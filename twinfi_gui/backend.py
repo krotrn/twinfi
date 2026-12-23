@@ -265,9 +265,7 @@ class TwinfiBackend:
         """Let a device stay for ``length`` ("3h"), then have it blocked; "off" calls that off."""
         success = "Guest pass called off. The device can stay." if length == "off" else "Guest pass given."
         result = self._watched(self.privileged("clients", "guest", client, length, success=success))
-        if result.ok and "only hostapd mode can end the pass" in result.stderr:
-            result.message = "Saved, but this hotspot can't end it: blocking devices needs hostapd mode."
-        elif result.ok and "had no guest pass" in result.stdout:  # it ended meanwhile
+        if result.ok and "had no guest pass" in result.stdout:  # it ended meanwhile
             result.message = "The guest pass has already ended. If the device is blocked, unblock it."
         return result
 

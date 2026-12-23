@@ -81,7 +81,7 @@ Verdict
   steps down when the driver refuses.
 - **Client management**: list, disconnect, pause and speed-limit devices in
   any mode, and give them downtime (no internet after 21:00, say) or a data
-  cap; in hostapd mode also block them, or let only the devices you list
+  cap, or block them; in hostapd mode, let only the devices you list
   join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
@@ -271,7 +271,10 @@ sudo twinfi config --set allowed_macs=      # anyone with the password again
 Blocked devices are saved in the profile's `blocked_macs`, so they stay out
 after a stop, a restart or a reboot. You can also edit the list directly; a
 running hotspot applies it at once (devices added to it are disconnected).
-Like the allowlist, it needs hostapd mode.
+hostapd refuses them. The other modes have no such list, so there twinfi drops
+everything a blocked device sends or gets, and the watcher sends it away again
+when it joins: it has no internet, but for a few seconds it may reach your
+other devices (`isolate` prevents that).
 
 ```bash
 sudo twinfi config --set blocked_macs="aa:bb:cc:dd:ee:ff"
@@ -279,8 +282,7 @@ sudo twinfi config --set blocked_macs=      # unblock everyone
 ```
 
 A guest pass lets a device join for a while and then blocks it, for a
-visitor's phone. Like blocking, it needs hostapd mode, and the watcher (the
-service, or systemd) ends it; a pass that ended while nothing watched is a
+visitor's phone. The watcher (the service, or systemd) ends it; a pass that ended while nothing watched is a
 block at the next start. Passes are saved in the profile's `guest_passes`.
 With an allowlist (`allowed_macs`), add the guest to it first.
 

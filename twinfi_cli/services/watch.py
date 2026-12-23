@@ -320,7 +320,7 @@ def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
 def _block_ended_passes(st: HotspotState, mem: Memory) -> Tuple[List[str], Optional[str]]:
     """Move the ended passes of ``st``'s profile to its blocklist and block them on the air, if
     ``st`` is still the recorded hotspot; the devices, and what happened in words. Under the lock.
-    The devices are kept in ``mem.unblocked`` until hostapd blocks them, to try again."""
+    The devices are kept in ``mem.unblocked`` until they are blocked, to try again."""
     current = state_store.load()
     if current is None or current.started_at != st.started_at:
         return [], None
@@ -336,10 +336,9 @@ def _block_ended_passes(st: HotspotState, mem: Memory) -> Tuple[List[str], Optio
 
 
 def _not_blocked_yet(macs: Set[str], blocked: List[str]) -> Set[str]:
-    """Of ``macs``, still in the profile's ``blocked``, those the running hostapd doesn't block
-    yet; none for another method, which can't (it blocks them at its next start)."""
+    """Of ``macs``, still in the profile's ``blocked``, those the running hotspot doesn't block yet."""
     current = state_store.load()
-    if current is None or current.method != "hostapd":
+    if current is None:
         return set()
     return {mac for mac in macs if mac in blocked and mac not in current.blocked}
 
@@ -482,6 +481,7 @@ class Watcher:
                 self._count_usage(st, mem)
                 self._end_passes(st, mem)
                 self._follow_downtime(st, mem)
+                self._keep_out(st)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
                 return
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -655,6 +655,14 @@ class Watcher:
         for mac in set(failed) - mem.pause_failed:
             output.warn(failed[mac])
         mem.pause_failed = set(failed)
+
+    def _keep_out(self, st: HotspotState) -> None:
+        """Send away the blocked devices that joined again (hostapd refuses them itself)."""
+        try:
+            for mac in clients.keep_out(st):
+                output.dbg("Sent a blocked device away", mac=mac)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("keeping blocked devices out", exc)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

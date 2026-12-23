@@ -143,11 +143,11 @@ class AvailabilityTests(unittest.TestCase):
         c.allowed_macs = ["aa:bb:cc:dd:ee:ff"]
         self.assertIn("allowed_macs needs hostapd", strategies.P2pStrategy().unavailable(c) or "")
 
-    def test_blocklist_needs_hostapd(self) -> None:
+    def test_a_blocklist_works_with_every_method(self) -> None:
         c = ctx(allow=True)
         c.blocked = ["aa:bb:cc:dd:ee:ff"]
         for strategy in (strategies.P2pStrategy(), strategies.NmVirtualStrategy(), strategies.NmSingleStrategy()):
-            self.assertIn("blocked_macs needs hostapd", strategy.unavailable(c) or "")
+            self.assertNotIn("blocked", strategy.unavailable(c) or "")
 
     def test_isolate_needs_hostapd_or_a_recent_networkmanager(self) -> None:
         isolate_paths(self)

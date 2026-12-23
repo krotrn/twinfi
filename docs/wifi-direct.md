@@ -174,11 +174,11 @@ your WiFi changes channel, because the group never had to follow it.
 - **Speed is shared.** While the two channels differ, the radio splits its
   time between them. Expect roughly half the throughput on each side and a
   few extra milliseconds of latency.
-- **No allowlist or blocking.** `allowed_macs` and `twinfi clients disconnect
-  --block` use hostapd's access-list commands, which twinfi doesn't have for
-  a wpa_supplicant group. Listing and kicking clients work. With `allowed_macs` or
-  `blocked_macs` set, twinfi won't use `p2p`: it never runs a hotspot that
-  ignores your allowlist or lets blocked devices in.
+- **No allowlist.** `allowed_macs` uses hostapd's access-list commands, which
+  twinfi doesn't have for a wpa_supplicant group. With it set, twinfi won't use
+  `p2p`: it never runs a hotspot that ignores your allowlist. Listing, kicking
+  and blocking clients work; a blocked device can still join, but has no
+  internet, and the watcher sends it away again within seconds.
 - **Hidden networks** (`hidden=yes`) set `ignore_broadcast_ssid` on the group
   but haven't been tested on hardware yet.
 

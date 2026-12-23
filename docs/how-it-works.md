@@ -179,11 +179,10 @@ The same notes go to `/var/log/twinfi.log`.
   whatever your WiFi uses; twinfi tells you when that differs from your `band`
   setting, and `method=p2p` keeps the hotspot on your band. Set `band=bg` for
   these devices.
-- **Letting only your own devices join, and blocking devices**, need the
-  normal hotspot with hostapd installed. They aren't available in Wi-Fi Direct
-  mode, and twinfi won't start a hotspot that would ignore your allowlist.
-- **Guest passes**, like blocking, need the normal hotspot with hostapd
-  installed: when a pass ends, the device is blocked.
+- **Letting only your own devices join** needs the normal hotspot with hostapd
+  installed. It isn't available in Wi-Fi Direct mode, and twinfi won't start a
+  hotspot that would ignore your allowlist. Blocking a device and guest passes
+  work in every mode.
 - **IPv6 for devices** (`ipv6=yes`) works with the normal hotspot (hostapd) and
   Wi-Fi Direct, when your connection has IPv6. Devices get private IPv6
   addresses, so for sites that have both they usually still use IPv4; IPv6

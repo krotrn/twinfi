@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Blocking devices, and guest passes, work in every mode, not only with hostapd:
+  also on a Wi-Fi Direct or NetworkManager hotspot.
 - A guide for the first start in the app: what your Wi-Fi card can do, a name
   and a password, and the QR code to join. Also in the menu (*Setup Guide…*).
 - Pausing a device: `twinfi clients pause` and `resume`, or *Pause* on its

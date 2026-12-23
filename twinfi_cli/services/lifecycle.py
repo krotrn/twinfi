@@ -132,7 +132,7 @@ def _clean_up_killed_start() -> None:
 
 
 def _clear_filters(st: HotspotState) -> None:
-    if (st.client_limits or st.paused) and state_store.interface_exists(st.ap_interface):
+    if (st.client_limits or st.paused or st.block_filters) and state_store.interface_exists(st.ap_interface):
         clients.clear_filters(st)
 
 

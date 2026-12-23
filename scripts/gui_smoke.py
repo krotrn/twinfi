@@ -1022,10 +1022,10 @@ def check_guest_pass(win: TwinfiWindow, backend: FakeBackend, config: StatusConf
     assert badge_texts(device.badges)[-1].startswith("Guest until "), badge_texts(device.badges)
     assert (device.guest_row.get_subtitle() or "").startswith("Blocked after "), device.guest_row.get_subtitle()
     screenshot(device.guest_row.get_parent() or device.widget, out / "device-guest.png")
-    hotspot["method"] = "p2p"  # which can't block devices, so can't end a pass
+    hotspot["method"] = "p2p"  # every method can block devices, so end a pass
     win.refresh()
     pump(0.3)
-    assert "only hostapd mode" in (device.guest_row.get_subtitle() or ""), device.guest_row.get_subtitle()
+    assert device.guest.get_sensitive() and device.block.get_sensitive()
     hotspot["method"] = "hostapd"
     device.guest.emit("clicked")
     pump(0.5)

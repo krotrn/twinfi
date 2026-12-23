@@ -66,7 +66,7 @@ def give_pass(mac: str, until: Optional[datetime], profile: Optional[str] = None
             hints=["Add it first: sudo twinfi config --set allowed_macs=..., with the devices already there"],
         )
     st = lifecycle.current()
-    if until is not None and st is not None and st.method == "hostapd" and mac in st.blocked:
+    if until is not None and st is not None and mac in st.blocked:
         clients.unblock(st, mac)
         state_store.save(st)
     config = store.load()
@@ -215,10 +215,6 @@ def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:
     if st is None:
         return None
     wanted = list(blocked or [])
-    if st.method != "hostapd" and wanted:
-        return f"The running hotspot ({st.method}) can't block devices; the list applies when it next starts."
-    if st.method != "hostapd":
-        return None  # nothing was blocked, so nothing to undo
     added = [mac for mac in wanted if mac not in st.blocked]
     removed = [mac for mac in st.blocked if mac not in wanted]
     failed = []
@@ -231,7 +227,7 @@ def apply_blocklist(blocked: Optional[List[str]]) -> Optional[str]:
         clients.unblock(st, mac)
     state_store.save(st)
     if failed:
-        return f"hostapd refused to block {', '.join(failed)}; that applies when the hotspot next starts."
+        return f"Couldn't block {', '.join(failed)} now; that applies when the hotspot next starts."
     if added or removed:
         return "Applied to the running hotspot."
     return None

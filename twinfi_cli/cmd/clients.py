@@ -67,8 +67,8 @@ def cmd_clients(args: Args) -> int:
     client = required(args.client, "the client (MAC, IP or hostname)")
     with lock.command_lock("clients"):
         running = hotspot.current()
-        if _only_saved(action, running):
-            return _change_saved(action, client, args.kbps, running)
+        if running is None and action in ("unblock", "limit", "unlimit"):
+            return _change_saved(action, client, args.kbps)
         st = hotspot.with_running_state("Managing clients")
         target = clients.resolve(clients.list_clients(st, store.load()["device_names"]), client)
         change(st, target.mac, args)
@@ -203,8 +203,6 @@ def _guest(client: Optional[str], length: Optional[str]) -> int:
             output.info(f"{mac} had no guest pass.")
         return 0
     output.ok(f"{mac} may use the hotspot until {units.moment(until.isoformat())}; then it is blocked")
-    if running is not None and running.method != "hostapd":
-        output.warn(f"The running hotspot ({running.method}) can't block devices; only hostapd mode can end the pass.")
     config_cmd.warn_unwatched(["guest_passes"])
     return 0
 
@@ -227,14 +225,6 @@ def _list(as_json: bool) -> None:
         print(json.dumps(data["clients"], indent=2))
     else:
         print_clients(data["clients"], data["active"])
-
-
-def _only_saved(action: str, running: Optional[HotspotState]) -> bool:
-    """Is it a change to the saved settings alone? With the hotspot off, or (unblocking)
-    with a method that doesn't block devices, there is nothing live to change."""
-    if running is None:
-        return action in ("unblock", "limit", "unlimit")
-    return action == "unblock" and running.method != "hostapd"
 
 
 # Changes to a running hotspot. Each is saved in the state before the profile, so a
@@ -297,10 +287,8 @@ def _kbps(value: Optional[int]) -> int:
     return validate.kbps(str(value))
 
 
-def _change_saved(action: str, client: str, kbps: Optional[int], running: Optional[HotspotState]) -> int:
-    """Unblock or (un)limit while the hotspot is off (or unblock while it can't block devices):
-    only the profile's saved settings change (the running hotspot's profile, if one runs)."""
-    profile = running.profile if running is not None else None
+def _change_saved(action: str, client: str, kbps: Optional[int]) -> int:
+    """Unblock or (un)limit while the hotspot is off: only the active profile's saved settings change."""
     hotspot.require_root("Managing clients")
     try:
         mac = validate.mac(client)
@@ -310,15 +298,15 @@ def _change_saved(action: str, client: str, kbps: Optional[int], running: Option
             hints=["See saved blocks and limits with: twinfi config"],
         ) from None
     if action == "unblock":
-        if hotspot.remember_block(mac, False, profile):
+        if hotspot.remember_block(mac, False):
             output.ok(f"Unblocked {mac}")
         else:
             output.info(f"{mac} wasn't blocked.")
     elif action == "limit":
         limit = _kbps(kbps)
-        hotspot.remember_limit(mac, limit, profile)
+        hotspot.remember_limit(mac, limit)
         output.ok(f"Limited {mac} to {limit} Kbps from the next start")
-    elif hotspot.remember_limit(mac, None, profile):
+    elif hotspot.remember_limit(mac, None):
         output.ok(f"Removed the limit for {mac}")
     else:
         output.info(f"{mac} had no limit.")
