@@ -16,7 +16,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import List, Mapping, Optional
 
-from twinfi_cli.schema import ConfigJson, Detect, Status, conforms
+from twinfi_cli.schema import ConfigJson, Detect, Status, UsageDays, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -101,6 +101,10 @@ class TwinfiBackend:
     def detect(self) -> Optional[Detect]:
         data = self._json("detect", "--json")
         return data if conforms(data, Detect) else None
+
+    def usage(self) -> Optional[UsageDays]:
+        data = self._json("usage", "--json")
+        return data if conforms(data, UsageDays) else None
 
     def text(self, *args: str) -> str:
         try:

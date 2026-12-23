@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar
 
@@ -64,7 +64,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from tests import documents  # noqa: E402
-from twinfi_cli.schema import ClientJson, Detect, HotspotJson, Status, StatusConfig  # noqa: E402
+from twinfi_cli.schema import ClientJson, Detect, HotspotJson, Status, StatusConfig, UsageDays  # noqa: E402
 from twinfi_gui import compat  # noqa: E402
 
 # PyGObject < 3.44 can't return GskRenderNode from Gtk.Snapshot.to_node()
@@ -75,6 +75,7 @@ if gi.version_info < (3, 44, 0):
 from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
 from twinfi_gui.helpers import APP_ID, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
+from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
@@ -193,6 +194,7 @@ class FakeBackend(TwinfiBackend):
         super().__init__("/usr/bin/twinfi")
         self._status, self._detect = status, detect
         self.commands: List[Tuple[str, ...]] = []
+        self.history: UsageDays = {}
 
     def available(self) -> bool:
         return True
@@ -202,6 +204,9 @@ class FakeBackend(TwinfiBackend):
 
     def detect(self) -> Optional[Detect]:
         return self._detect
+
+    def usage(self) -> Optional[UsageDays]:
+        return self.history
 
     def text(self, *args: str) -> str:
         return "No USB WiFi adapters detected."
@@ -677,12 +682,105 @@ def check_device_cap(win: TwinfiWindow, backend: FakeBackend, mac: str, out: Pat
     assert win.clients_page.widget.get_visible_child_name() == "list"
 
 
+def smoke_history() -> UsageDays:
+    """A month of two devices, busier at weekends, with a few days off."""
+    history: UsageDays = {}
+    for ago in range(30):
+        day = date.today() - timedelta(days=ago)
+        if ago % 9 != 4:
+            busy = 3 if day.weekday() >= 5 else 1
+            phone = (400 + 137 * ago % 600) * busy * 1_000_000
+            history[day.isoformat()] = {"aa:bb:cc:dd:ee:ff": phone, "12:34:56:78:9a:bc": 350_000_000 * (ago % 4)}
+    return history
+
+
+def check_usage(app: Adw.Application, out: Path) -> None:
+    """The Usage tab, and the speed on the Hotspot tab, which grows with the devices' counters."""
+    status = smoke_status(smoke_hotspot(), [client.copy() for client in CLIENTS], data_used_bytes=1_287_612_188)
+    backend = FakeBackend(status, DETECT_OK)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    assert win.usage_page.widget.get_visible_child_name() == "empty"
+    assert win.hotspot_page.speed.title.get_label() == "Measuring…", win.hotspot_page.speed.title.get_label()
+    phone = status["clients"][0]
+    now = time.clock_gettime(time.CLOCK_BOOTTIME)
+    for i in range(1, 50):
+        phone["download_bytes"] = (phone["download_bytes"] or 0) + 1_000_000 * (3 + i * 7 % 11)
+        phone["upload_bytes"] = (phone["upload_bytes"] or 0) + 400_000
+        win.speeds.add(status, now + 5 * i)
+    win.hotspot_page.update(win.data, win.detect)
+    pump(0.3)
+    speed = win.hotspot_page.speed
+    assert "Mbit/s" in speed.title.get_label() and "Peak" in speed.top.get_label(), speed.title.get_label()
+    assert not speed.bars.tips[5] and "Mbit/s" in speed.bars.tips[-1], speed.bars.tips  # the newest on the right
+    screenshot(win, out / "speed.png")
+    speed.bars._point_at(speed.bars.get_width() - 1)
+    assert speed.bars.bar_at(speed.bars.get_width() - 1) == len(speed.bars.values) - 1
+
+    check_usage_tab(win, backend, phone["mac"], out)
+    # The status can't be read: no speed "now", but the graph is back with the next one that can.
+    win.hotspot_page.update(None, None)
+    assert not win.hotspot_page.speed_group.get_visible(), "a speed with nothing known"
+    win.hotspot_page.update(win.data, None)
+    assert win.hotspot_page.speed_group.get_visible()
+    win.close()
+    pump(0.2)
+
+
+def check_bars_drawn(bars: Bars) -> None:
+    """The graph really paints its bars (PyGObject < 3.44 can't tell)."""
+    if not SCREENSHOTS["enabled"]:
+        return
+    snapshot = Gtk.Snapshot()
+    bars.do_snapshot(snapshot)
+    drawn = snapshot.to_node()
+    assert drawn is not None, "the bars aren't drawn"
+    bounds, size = drawn.get_bounds(), (bars.get_width(), bars.get_height())
+    assert bounds.get_height() > 100, f"the bars aren't drawn: {bounds.get_width()}x{bounds.get_height()} of {size}"
+
+
+def check_usage_tab(win: TwinfiWindow, backend: FakeBackend, phone: str, out: Path) -> None:
+    """Totals, the graph, devices and days; new counts change the rows without making them again."""
+    backend.history = smoke_history()
+    win._usage_read = float("-inf")
+    win.refresh()
+    pump(0.5)
+    win.show_page("usage")
+    pump(0.3)
+    page = win.usage_page
+    assert page.widget.get_visible_child_name() == "usage"
+    assert [row.widget.get_title() for row in page.device_rows] == ["pixel-8", "Living room TV"], page.device_rows
+    assert len(page.day_rows) == len(backend.history), len(page.day_rows)
+    pump(0.5)  # laid out by now
+    screenshot(win, out / "usage.png")
+    check_bars_drawn(page.chart.bars)
+    page.days.set_expanded(True)
+    kept = page.day_rows[0].widget
+    backend.history = {**backend.history, date.today().isoformat(): {phone: 5_000_000_000}}
+    win._usage_read = float("-inf")
+    win.refresh()
+    pump(0.5)
+    assert page.days.get_expanded() and page.day_rows[0].widget is kept, "the rows were made again"
+    assert page.day_rows[0].size.get_label() == "5.0 GB", page.day_rows[0].size.get_label()
+    page.update(None, None)  # the status can't be read: the names stay
+    assert "Living room TV" in [row.widget.get_title() for row in page.device_rows], "names lost"
+    page.failed, win.usage = True, None
+    page.update(win.data, None)
+    assert page.empty.get_title() == "Usage unavailable", page.empty.get_title()
+    win.usage = backend.history
+    win.show_page("clients")
+    device = open_device(win, phone)
+    assert device.used_tiles.values["Last 30 days"].get_label() != "–"
+
+
 def check_device_page(app: Adw.Application, out: Path) -> None:
     """A device's page: its name and speed limit, a device that leaves, blocking, and the way back."""
     phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
     status = smoke_status(smoke_hotspot(blocked=()), [client.copy() for client in CLIENTS])
     config = status["config"]
     backend = FakeBackend(status, DETECT_OK)
+    backend.history = smoke_history()
     win = TwinfiWindow(app, backend)
     win.present()
     pump(0.8)
@@ -917,7 +1015,9 @@ def check_widths(app: Adw.Application, out: Path) -> None:
     hotspot["ssid"] = "MyVeryLongHotspotNetworkName2026"
     hotspot["started_at"] = (datetime.now(timezone.utc) - timedelta(hours=23, minutes=59)).isoformat()
     for width in (360, 560, 700, 860):
-        win = TwinfiWindow(app, FakeBackend(smoke_status(hotspot, CLIENTS), DETECT_OK))
+        backend = FakeBackend(smoke_status(hotspot, CLIENTS), DETECT_OK)
+        backend.history = smoke_history()
+        win = TwinfiWindow(app, backend)
         win.set_default_size(width, 700)
         win.present()
         pump(0.8)
@@ -925,6 +1025,11 @@ def check_widths(app: Adw.Application, out: Path) -> None:
         assert needed <= win.stack.get_width(), f"{width}px: the page needs {needed}, has {win.stack.get_width()}"
         assert win.get_width() <= width, f"{width}px: the window grew to {win.get_width()}"
         screenshot(win, out / f"width-{width}.png")
+        win.show_page("usage")
+        pump(0.3)
+        needed = win.usage_page.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        assert needed <= win.stack.get_width(), f"{width}px: usage needs {needed}, has {win.stack.get_width()}"
+        screenshot(win, out / f"width-{width}-usage.png")
         win.show_page("clients")
         pump(0.3)
         needed = open_device(win, "11:22:33:44:55:66").widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
@@ -1011,6 +1116,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
+        ("usage", lambda: check_usage(app, out)),
         ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
@@ -1151,7 +1257,7 @@ def check_sidebar(app: Adw.Application) -> None:
     sidebar = find(split.get_sidebar(), Gtk.ListBox)
     win.show_page("settings")
     selected = sidebar.get_selected_row()
-    assert selected is not None and selected.get_index() == 2, "the sidebar didn't follow the page"
+    assert selected is not None and selected.get_index() == 3, "the sidebar didn't follow the page"
     sidebar.select_row(sidebar.get_row_at_index(1))
     assert win.stack.get_visible_child_name() == "clients", win.stack.get_visible_child_name()
     win.close()

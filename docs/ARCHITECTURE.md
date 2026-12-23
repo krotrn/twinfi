@@ -383,6 +383,8 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows that open the device's page, blocked list, saved limits, caps and guest passes
   device.py     one device's page: numbers, data cap used, name, speed limit, data cap, guest pass, disconnect, block
+  usage.py      data used: totals, a graph of the last 30 days, by device, day by day
+  charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
   settings.py   network settings, profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
@@ -396,7 +398,10 @@ helpers.py    pure formatting / text logic (no GTK, unit-tested)
 
 **Data flow.** Every 5 seconds (and after every action) the window runs
 `twinfi status --json` in a worker thread and hands the result to each page's
-`update(data)` on the main loop. `twinfi detect --json` runs once at startup.
+`update(data)` on the main loop. `twinfi detect --json` runs once at startup,
+and `twinfi usage --json` every 30 seconds while the window is shown. The
+speed graph is worked out from the growth of the devices' byte counters
+between two statuses (`helpers.SpeedTracker`).
 Pages never block the main loop: subprocesses always run through
 `window.run_async(work, done)`, and widgets are touched only in `done`.
 

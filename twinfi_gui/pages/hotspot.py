@@ -10,8 +10,9 @@ from gi.repository import Adw, Gtk, Pango
 from twinfi_cli.schema import Detect, Status, StatusConfig
 
 from ..compat import copy_to_clipboard, esc, switch_row
-from ..helpers import stat_tiles, status_card, uplink
+from ..helpers import format_speed, stat_tiles, status_card, uplink
 from ..protocols import Window
+from .charts import ChartCard
 from .widgets import Tiles, clear
 
 
@@ -57,6 +58,12 @@ class HotspotPage:
         self.tile_group = Adw.PreferencesGroup()
         self.tile_group.add(self.tiles.widget)
         self.widget.add(self.tile_group)
+        self.speed = ChartCard()
+        self.speed.start.set_label("5 min ago")
+        self.speed.end.set_label("Now")
+        self.speed_group = Adw.PreferencesGroup(title="Speed now")
+        self.speed_group.add(self.speed.widget)
+        self.widget.add(self.speed_group)
 
     def _build_details(self) -> None:
         """Joining and the technical details, shown while the hotspot runs."""
@@ -114,6 +121,7 @@ class HotspotPage:
         hotspot = data.get("hotspot") if data else None
         self.show_card(data, self.window.busy)
         self._update_tiles(data)
+        self._update_speed(bool(hotspot))
         self._update_note(data, detect)
         self._update_why((hotspot.get("notes") if hotspot else None) or [])
         self.details.set_visible(bool(hotspot))
@@ -156,6 +164,17 @@ class HotspotPage:
         tiles = stat_tiles(data, datetime.now(timezone.utc))
         self.tile_group.set_visible(bool(tiles))
         self.tiles.show(tiles)
+
+    def _update_speed(self, on: bool) -> None:
+        """All devices together: what they download and upload now, and both over the last minutes."""
+        speeds = self.window.speeds
+        self.speed_group.set_visible(on and speeds.known)
+        bars = speeds.bars()
+        texts = [f"↓ {format_speed(bar.download)}  ↑ {format_speed(bar.upload)}" if bar else "" for bar in bars]
+        self.speed.title.set_label(texts[-1] or "Measuring…")
+        both = [bar.download + bar.upload if bar else 0.0 for bar in bars]
+        self.speed.bars.show_bars(both, texts)
+        self.speed.top.set_label(f"Peak {format_speed(max(both))}" if any(bars) else "")
 
     def _update_why(self, notes: List[str]) -> None:
         self.why.set_visible(bool(notes))

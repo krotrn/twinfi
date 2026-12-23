@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Callable, List, Optional
 
 from gi.repository import Adw, Gdk, Gtk, Pango
@@ -14,6 +15,7 @@ from ..compat import EntryField
 from ..helpers import (
     PASS_LENGTHS,
     Badge,
+    StatTile,
     cap_usage,
     client_address,
     client_badges,
@@ -25,6 +27,7 @@ from ..helpers import (
     device_limit,
     device_tiles,
     guest_passes,
+    period_tiles,
     typed_limit,
 )
 from ..protocols import Window
@@ -103,6 +106,12 @@ class DevicePage:
         self.cap_use = Adw.PreferencesGroup(title="Data cap")
         self.cap_use.add(box)
         self.widget.add(self.cap_use)
+
+        # Across connections, and hotspots.
+        self.used_tiles = Tiles()
+        used = Adw.PreferencesGroup(title="Data used")
+        used.add(self.used_tiles.widget)
+        self.widget.add(used)
 
     def _build_settings(self) -> None:
         """Its name, speed limit and data cap, each saved by its own button."""
@@ -209,6 +218,11 @@ class DevicePage:
         gone: List[Badge] = [] if connected else [Badge("Not connected", "warning")]
         self.badges.show(gone + client_badges(client, own_cap, ends))
         self.tiles.show(device_tiles(client))
+        since = StatTile("Since the start", units.data_size(client["used_bytes"]) or "–")
+        # A device the history doesn't have yet, or won't without a watcher: "–", not 0.
+        history = self.window.usage
+        counted = history if history and any(self.mac in day for day in history.values()) else None
+        self.used_tiles.show([since, *period_tiles(counted, date.today(), self.mac)])
 
         usage = cap_usage(client, config["data_cap_period"] if caps is not None else None)
         self.cap_use.set_visible(usage is not None)

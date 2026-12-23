@@ -15,10 +15,10 @@ import tempfile
 import types
 import unittest
 import unittest.mock as mock
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from tests import documents
 from twinfi_cli import units
@@ -26,6 +26,7 @@ from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import validate
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
+from twinfi_cli.schema import Status
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
@@ -700,6 +701,108 @@ class BackendTests(unittest.TestCase):
         unknown = [("Downloaded", "–"), ("Uploaded", "–"), ("Signal", "–"), ("Connected for", "–")]
         self.assertEqual(helpers.device_tiles(documents.client("aa")), unknown)
 
+    def test_usage_in_numbers(self) -> None:
+        history = {
+            "2026-01-20": {"aa": 100_000_000, "bb": 50_000_000},
+            "2026-01-14": {"aa": 1_000_000_000},
+            "2025-12-22": {"bb": 2_000_000_000},  # 30 days, today included
+            "2025-12-21": {"bb": 7_000_000_000},  # one too many
+            "2026-01-21": {"bb": 1},  # the clock was put back since
+        }
+        today = date(2026, 1, 20)
+        tiles = helpers.usage_tiles(history, today)
+        self.assertEqual(
+            tiles,
+            [("Today", "150 MB"), ("Last 7 days", "1.1 GB"), ("Last 30 days", "3.1 GB"), ("Busiest day", "22 Dec")],
+        )
+        only = [("Today", "100 MB"), ("Last 7 days", "1.1 GB"), ("Last 30 days", "1.1 GB")]
+        self.assertEqual(helpers.period_tiles(history, today, "aa"), only)
+        self.assertEqual(helpers.period_tiles(None, today, "aa")[0], ("Today", "–"))
+        self.assertEqual(helpers.period_tiles({}, today)[0], ("Today", "0 B"))
+        self.assertEqual(helpers.usage_tiles({}, today)[3], ("Busiest day", "–"))
+        days = helpers.daily_usage(history, today)
+        self.assertEqual(
+            (len(days), days[0], days[-1]), (30, (date(2025, 12, 22), 2_000_000_000), (today, 150_000_000))
+        )
+        self.assertEqual(days[1].used, 0)
+        status = documents.status(clients=[documents.client("bb", hostname="tablet")])
+        status["config"]["device_names"] = {"aa": "Mia's phone"}
+        devices = helpers.usage_by_device(history, today, status)
+        self.assertEqual(devices, [("tablet", "bb", 2_050_000_000), ("Mia's phone", "aa", 1_100_000_000)])
+        self.assertEqual(helpers.usage_by_device({"2026-01-20": {"cc": 5}}, today, None), [("cc", "", 5)])
+
+    def test_many_devices_are_folded(self) -> None:
+        history = {"2026-01-20": {f"{i:02}": i for i in range(1, 13)}}
+        devices = helpers.usage_by_device(history, date(2026, 1, 20), None)
+        self.assertEqual((len(devices), devices[0].used, devices[-1]), (10, 12, ("3 other devices", "", 6)))
+
+    def test_format_speed(self) -> None:
+        for bits, text in ((0, "0 kbit/s"), (640_400, "640 kbit/s"), (12_440_000, "12.4 Mbit/s"), (2e8, "200 Mbit/s")):
+            self.assertEqual(helpers.format_speed(bits), text)
+
+    def test_speed_tracker(self) -> None:
+        tracker = helpers.SpeedTracker()
+
+        def status(started: str = "a", **counts: Tuple[int, int]) -> Status:
+            clients = [documents.client(mac, download_bytes=d, upload_bytes=u) for mac, (d, u) in counts.items()]
+            hotspot = documents.hotspot()
+            hotspot["started_at"] = started
+            return documents.status(hotspot=hotspot, clients=clients)
+
+        tracker.add(status(aa=(1000, 500)), 0)
+        self.assertEqual((tracker.samples, tracker.known), ([], True))  # one look tells no speed
+        tracker.add(status(aa=(2000, 600), bb=(9000, 9000)), 5)  # what bb used before isn't of these 5 s
+        self.assertEqual(tracker.samples, [(1600.0, 160.0, 0, 5)])
+        tracker.add(status(aa=(3000, 600), bb=(9000, 9000)), 5.5)  # an extra look right after an action
+        self.assertEqual(len(tracker.samples), 1)
+        tracker.add(status(aa=(500, 0), bb=(9000, 9000)), 10)  # aa reconnected: its counters start again
+        self.assertEqual(tracker.samples[-1], (800.0, 0.0, 5, 10))
+        failed = status()
+        failed["clients"] = [documents.client("aa")]
+        for look in (None, failed):  # not known just now: the graph stays
+            tracker.add(look, 12)
+            self.assertEqual((len(tracker.samples), tracker.known), (2, True))
+        tracker.add(status("b", aa=(5000, 0)), 15)  # another hotspot
+        self.assertEqual((tracker.samples, tracker.known), ([], True))
+        tracker.add(documents.status(), 20)
+        self.assertEqual((tracker.samples, tracker.known), ([], False))
+        tracker.add(status(), 25)  # on, without a device: whether the driver says isn't known yet
+        tracker.add(status(), 30)
+        tracker.add(failed, 35)  # and it doesn't
+        self.assertFalse(tracker.known)
+        tracker.add(status(aa=(1, 1)), 40)
+        self.assertTrue(tracker.known)
+        tracker.add(failed, 101)  # it stopped saying
+        self.assertEqual((tracker.samples, tracker.known), ([], False))
+
+    def test_speed_bars_stand_at_their_time(self) -> None:
+        tracker = helpers.SpeedTracker()
+        self.assertEqual(set(tracker.bars()), {None})
+        phone = documents.client("aa", download_bytes=0, upload_bytes=0)
+        look = documents.status(hotspot=documents.hotspot(), clients=[phone])
+
+        def add(now: float, megabytes: int) -> None:
+            phone["download_bytes"] = (phone["download_bytes"] or 0) + megabytes * 1_000_000
+            tracker.add(look, now)
+
+        def shown() -> List[Optional[int]]:
+            return [round(speed.download / 1e6) if speed else None for speed in tracker.bars()]
+
+        add(1000, 0)
+        add(1005.2, 13)  # polls aren't exactly 5 s apart
+        add(1010.1, 0)
+        self.assertEqual(shown()[-3:], [None, 20, 0])
+        add(1025.1, 15)  # only every 15 s while the window is hidden: three bars
+        self.assertEqual(shown()[-6:], [None, 20, 0, 8, 8, 8])
+        add(1225.1, 500)  # suspended for 200 s: a gap
+        add(1230.1, 5)
+        self.assertEqual(shown()[-46:], [20, 0, 8, 8, 8, *[None] * 40, 8])
+        self.assertEqual(len(shown()), helpers.SPEED_BARS)
+        add(1290.1, 0)
+        add(1326.1, 0)
+        self.assertNotIn(20, shown())  # more than 5 minutes ago
+        self.assertEqual(len(tracker.samples), 3)
+
     def test_client_address(self) -> None:
         self.assertEqual(helpers.client_address(documents.client("aa", ip="10.0.0.2")), "10.0.0.2 · aa")
         self.assertEqual(helpers.client_address(documents.client("aa")), "no address yet · aa")
@@ -827,6 +930,11 @@ class BackendTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(status))):
             self.assertEqual(self.b.status(), status)
             self.assertIsNone(self.b.detect())  # a status document isn't a detect one
+        days = {"2026-01-20": {"aa:bb:cc:dd:ee:ff": 2100000}}
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(days))):
+            self.assertEqual(self.b.usage(), days)
+        with mock.patch.object(subprocess, "run", return_value=completed(out='{"2026-01-20": 5}')):
+            self.assertIsNone(self.b.usage())
         with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(detect))):
             self.assertEqual(self.b.detect(), detect)
         wrong = {**status, "active": "yes"}

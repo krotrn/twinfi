@@ -173,6 +173,9 @@ class CapDay(TypedDict):
     base: Dict[str, int]  # MAC -> bytes it had used since the start when the day began
 
 
+UsageDays = Dict[str, Dict[str, int]]  # ``usage --json``: local date (YYYY-MM-DD) -> MAC -> bytes that day
+
+
 class ScheduleTimes(TypedDict):
     """``schedule --json``, also in ``status --json``: when the hotspot starts and stops by itself."""
 

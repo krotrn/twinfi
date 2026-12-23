@@ -9,15 +9,17 @@ from typing import Callable, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from twinfi_cli.schema import Detect, Status
+from twinfi_cli.schema import Detect, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, app_layout, esc, toolbar
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
     POLL_INTERVAL,
+    USAGE_INTERVAL,
     CapTracker,
     JoinTracker,
+    SpeedTracker,
     capped_message,
     joined_message,
     load_gui_prefs,
@@ -25,6 +27,7 @@ from .helpers import (
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
+from .pages.usage import UsagePage
 from .protocols import Tray
 from .share import ShareDialog
 
@@ -38,6 +41,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.backend = backend
         self.data: Optional[Status] = None  # None until `twinfi status` worked
         self.detect: Optional[Detect] = None
+        self.usage: Optional[UsageDays] = None  # None until `twinfi usage` worked
+        self.speeds = SpeedTracker()
+        self._usage_read = float("-inf")
         self.busy = False
         self._refreshing = False
         self._last_refresh = 0.0
@@ -49,13 +55,15 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         self.hotspot_page = HotspotPage(self)
         self.clients_page = ClientsPage(self)
+        self.usage_page = UsagePage(self)
         self.settings_page = SettingsPage(self)
-        self.pages = (self.hotspot_page, self.clients_page, self.settings_page)
+        self.pages = (self.hotspot_page, self.clients_page, self.usage_page, self.settings_page)
 
         self.stack = Adw.ViewStack()
         for page, name, title, icon in (
             (self.hotspot_page, "hotspot", "Hotspot", "network-wireless-hotspot-symbolic"),
             (self.clients_page, "clients", "Devices", "computer-symbolic"),
+            (self.usage_page, "usage", "Usage", "network-transmit-receive-symbolic"),
             (self.settings_page, "settings", "Settings", "emblem-system-symbolic"),
         ):
             # add_titled + set_icon_name instead of add_titled_with_icon (libadwaita 1.2)
@@ -72,7 +80,10 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         self.toasts = Adw.ToastOverlay()
         self.toasts.set_child(self.stack)
-        tiles = (self.hotspot_page.tiles.widget, self.clients_page.device.tiles.widget)
+        device = self.clients_page.device
+        tiles = [
+            each.widget for each in (self.hotspot_page.tiles, device.tiles, device.used_tiles, self.usage_page.tiles)
+        ]
         self.set_content(app_layout(self, header, self.stack, self.toasts, (self.hotspot_page.card,), tiles))
 
         refresh = Gio.SimpleAction.new("refresh", None)
@@ -144,16 +155,29 @@ class TwinfiWindow(Adw.ApplicationWindow):
         if self.get_visible():
             self.refresh()
 
+    def _refresh_usage(self) -> None:
+        now = time.monotonic()
+        if self.get_visible() and now - self._usage_read >= USAGE_INTERVAL:
+            self._usage_read = now
+            self.run_async(self.backend.usage, self._on_usage, _no_document)
+
     def refresh(self) -> None:
+        self._refresh_usage()
         if self._refreshing:
             return
         self._refreshing = True
         self._last_refresh = time.monotonic()
         self.run_async(self.backend.status, self._on_status, _no_document)
 
+    def _on_usage(self, usage: Optional[UsageDays]) -> None:
+        self.usage = usage if usage is not None else self.usage
+        self.usage_page.failed = usage is None
+        self.usage_page.update(self.data, self.detect)
+
     def _on_status(self, data: Optional[Status]) -> None:
         self._refreshing = False
         self.data = data
+        self.speeds.add(data, time.clock_gettime(time.CLOCK_BOOTTIME))  # it also runs during suspend
         for page in self.pages:
             page.update(self.data, self.detect)
         self.update_tray()
