@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A guide for the first start in the app: what your Wi-Fi card can do, a name
+  and a password, and the QR code to join. Also in the menu (*Setup Guide…*).
+- Pausing a device: `twinfi clients pause` and `resume`, or *Pause* on its
+  page in the app. It stays connected, without internet.
+- Downtime for a device: no internet at set times, such as `twinfi clients
+  downtime tablet 21:00-07:00 --days mon-fri`; also in the app.
+- A data cap for the whole hotspot, `total_cap`. Once all devices together
+  used it up, every device is slowed or the hotspot stops (`total_cap_action`).
+  The app shows how much is used, and says so at 80%.
+- Each device's speed now in the app's Devices tab, and which one uses the most.
+- `twinfi usage --csv`, and *Export…* in the app's Usage tab: the usage history
+  for a spreadsheet.
+- `twinfi restart` stops the hotspot and starts it again the same way. The app
+  offers *Restart Now* when a saved setting waits for it.
+- *Undo* in the app after blocking a device, or removing a speed limit, a data
+  cap or downtime.
+- A window with the app's keyboard shortcuts, and Ctrl+1
+  to Ctrl+4 to open a tab.
+- Descriptions for screen readers of the app's graphs, device rows and buttons.
 - The app's Settings show the schedule and set or remove it (times and days),
   as `twinfi schedule` does. `status --json` reports it as `schedule`.
 - A *Support twinfi* link in the app's About window.
@@ -49,6 +68,9 @@ All notable changes to this project are documented here. The format follows
   stops the hostapd and dnsmasq that start left running, deletes its virtual
   interface and gives it back to NetworkManager. The next start, in any mode,
   does the same first. Before, only the NAT and IPv6 rules were removed.
+- With the OpenRC or runit service, a stop (`twinfi stop`, `idle_stop`) could
+  be undone at once: the supervisor ran the watcher again, which started the
+  hotspot. The watcher now stays and waits for the next start.
 
 ## [0.15.0] - 2026-12-21
 
