@@ -90,10 +90,10 @@ def load() -> Config:
     return config
 
 
-def password_saved(config: Config) -> bool:
+def configured(config: Config) -> bool:
     """Is there a password for the active profile? Who may not read it learns whether there is any."""
     if config["password"] or os.access(paths.SECRETS_PATH, os.R_OK):
-        return bool(config["password"])
+        return config["password"] is not None
     try:
         return paths.SECRETS_PATH.stat().st_size > len("{}\n")
     except OSError:

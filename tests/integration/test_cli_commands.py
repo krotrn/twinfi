@@ -201,11 +201,11 @@ class StatusOutputTests(FakeWorldTestCase):
         self.twinfi("stop")
 
     def test_status_says_whether_a_password_is_saved(self) -> None:
-        self.assertFalse(self.status_json()["config"]["password_saved"])
+        self.assertFalse(self.status_json()["config"]["configured"])
         self.twinfi("config", "--generate-password")
-        self.assertTrue(self.status_json()["config"]["password_saved"])
+        self.assertTrue(self.status_json()["config"]["configured"])
         with mock.patch("os.access", return_value=False):  # another user: one is there, whoever's
-            self.assertTrue(self.status_json()["config"]["password_saved"])
+            self.assertTrue(self.status_json()["config"]["configured"])
 
     def test_device_downtime(self) -> None:
         self.assertIn("No device has downtime", self.twinfi("clients", "downtime")[1])

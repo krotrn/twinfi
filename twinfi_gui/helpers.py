@@ -1280,7 +1280,7 @@ def wants_guide(data: Optional[Status], prefs: GuiPrefs) -> bool:
     """Is this someone who hasn't set up a hotspot, nor seen the guide?"""
     if not data or data["hotspot"] or prefs.get("guide_shown"):
         return False
-    return data["config"]["ssid"] == DEFAULT_SSID and not data["config"]["password_saved"]
+    return data["config"]["ssid"] == DEFAULT_SSID and not data["config"]["configured"]
 
 
 class GuiPrefs(TypedDict, total=False):

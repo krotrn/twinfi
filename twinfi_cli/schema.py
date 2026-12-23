@@ -231,7 +231,7 @@ class AutostartJson(TypedDict):
 class StatusConfig(Settings):
     active_profile: str
     profiles: List[str]
-    password_saved: bool
+    configured: bool
     device_names: Dict[str, str]
 
 

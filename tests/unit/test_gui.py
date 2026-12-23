@@ -690,7 +690,7 @@ class BackendTests(unittest.TestCase):
         self.assertFalse(helpers.wants_guide(None, {}))
         self.assertFalse(helpers.wants_guide(documents.status(config=documents.status_config(ssid="Mine")), {}))
         used = documents.status_config(ssid=helpers.DEFAULT_SSID)
-        used["password_saved"] = True  # it kept the default name
+        used["configured"] = True  # it kept the default name
         self.assertFalse(helpers.wants_guide(documents.status(config=used), {}))
         on = documents.status(hotspot=documents.hotspot(), config=documents.status_config(ssid=helpers.DEFAULT_SSID))
         self.assertFalse(helpers.wants_guide(on, {}))
