@@ -25,8 +25,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -79,11 +80,12 @@ from twinfi_gui.pages.settings import SettingsPage  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
+W = TypeVar("W", bound=Gtk.Widget)
 SSID = "Café <Laptop> & co"
 
 
 def smoke_hotspot(blocked: Sequence[str] = ("de:ad:be:ef:00:01",), capped: Sequence[str] = ()) -> HotspotJson:
-    return documents.hotspot(
+    hotspot = documents.hotspot(
         ssid=SSID,
         capped=capped,
         subnet="192.168.42.0/24",
@@ -96,6 +98,8 @@ def smoke_hotspot(blocked: Sequence[str] = ("de:ad:be:ef:00:01",), capped: Seque
             "Channel 6 (2.4 GHz): the same as your WiFi's (this card uses one channel for both).",
         ],
     )
+    hotspot["started_at"] = (datetime.now(timezone.utc) - timedelta(hours=3, minutes=5)).isoformat()
+    return hotspot
 
 
 def smoke_config(blocked_macs: Optional[List[str]] = None) -> StatusConfig:
@@ -605,6 +609,10 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
 
 
+def badges(row: ClientRow) -> List[str]:
+    return [badge.text for badge in row._shown_badges]
+
+
 def check_device_caps(app: Adw.Application, out: Path) -> None:
     """A device's own data cap: shown, changed in its menu, and removed for one that isn't connected."""
     phone, laptop, tv = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66", "12:34:56:78:9a:bc"
@@ -618,9 +626,8 @@ def check_device_caps(app: Adw.Application, out: Path) -> None:
     win.show_page("clients")
     pump(0.3)
     page = win.clients_page
-    shown = page.rows[phone].widget.get_subtitle() or ""
-    assert "own data cap 750 MB" in shown, shown
-    assert "own data cap" not in (page.rows[laptop].widget.get_subtitle() or "")
+    assert "750 MB cap" in badges(page.rows[phone]), badges(page.rows[phone])
+    assert not any(text.endswith(" cap") for text in badges(page.rows[laptop])), badges(page.rows[laptop])
 
     check_cap_menu(win, backend, page.rows[phone], out)
     check_saved_caps(win, backend, page.rows[phone], status, out)
@@ -665,8 +672,10 @@ def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, row: ClientRow, st
     status["hotspot"]["profile"] = "travel"
     win.refresh()
     pump(0.5)
+    laptop = page.rows["11:22:33:44:55:66"].usage.get_label()
+    assert "11:22:33:44:55:66" in laptop, laptop  # no name: its address
     assert not page.cap_rows and not row.cap_box.get_visible()
-    assert "data cap" not in (row.widget.get_subtitle() or ""), row.widget.get_subtitle()
+    assert badges(row) == ["8 Mbit/s limit"], badges(row)
 
     # Off, with nothing else saved: the caps can still be removed.
     status["hotspot"], status["clients"] = None, []
@@ -730,6 +739,53 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_save_offered(page: SettingsPage) -> None:
+    """Save lights up with a change, and goes out when it's undone."""
+    assert not page.save_btn.get_sensitive(), "Save offered with nothing changed"
+    page.ssid.set_text("Other")
+    assert page.save_btn.get_sensitive(), "Save not offered after a change"
+    page.ssid.set_text(SSID)
+    assert not page.save_btn.get_sensitive(), "Save still offered after undoing the change"
+
+
+def check_saved_elsewhere(app: Adw.Application) -> None:
+    """Settings changed outside the app are shown without offering Save; one it has no choice for can be replaced."""
+    status = smoke_status(None)
+    win = TwinfiWindow(app, FakeBackend(status, DETECT_OK))
+    win.present()
+    pump(0.8)
+    page, config = win.settings_page, status["config"]
+    assert page._channels.at(page.channel.get_selected()).value == "157", page._channels.values
+    config["band"], config["channel"] = "bg", "6"  # another profile, or the tray's menu
+    win.refresh()
+    pump(0.5)
+    assert page._channels.at(page.channel.get_selected()).value == "6", page._channels.values
+    assert not page.save_btn.get_sensitive(), "Save offered after a change made elsewhere"
+    config["interface"] = "wlan9"  # unplugged
+    win.refresh()
+    pump(0.5)
+    assert page.iface.get_selected() == 0 and page.save_btn.get_sensitive(), "a missing interface can't be replaced"
+    win.close()
+    pump(0.2)
+
+
+def check_widths(app: Adw.Application, out: Path) -> None:
+    """The Hotspot tab fits every width the window can have, with the longest network name."""
+    hotspot = smoke_hotspot()
+    hotspot["ssid"] = "MyVeryLongHotspotNetworkName2026"
+    hotspot["started_at"] = (datetime.now(timezone.utc) - timedelta(hours=23, minutes=59)).isoformat()
+    for width in (360, 560, 700, 860):
+        win = TwinfiWindow(app, FakeBackend(smoke_status(hotspot, CLIENTS), DETECT_OK))
+        win.set_default_size(width, 700)
+        win.present()
+        pump(0.8)
+        needed = win.hotspot_page.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        assert needed <= win.stack.get_width(), f"{width}px: the page needs {needed}, has {win.stack.get_width()}"
+        assert win.get_width() <= width, f"{width}px: the window grew to {win.get_width()}"
+        screenshot(win, out / f"width-{width}.png")
+        win.close()
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -747,6 +803,7 @@ def check_settings(app: Adw.Application) -> None:
     assert page.isolate.get_active(), "isolate not shown from the profile"
     assert page.delete_row.get_visible() and page._deletable == ["travel"], page._deletable
 
+    check_save_offered(page)
     page.allowed.set_text("aa:bb:cc:dd:ee:ff, phone")
     page._on_save()
     pump(0.3)
@@ -790,6 +847,7 @@ def check_settings(app: Adw.Application) -> None:
 
 def run(app: Adw.Application, out: Path) -> None:
     compat.register_bundled_icons("com.github.twinfi.Gtk")
+    compat.load_styles()
     compat.ensure_font_dpi()  # same startup steps as twinfi_gui.app
     # Headless displays have no frame clock driving animations, so dialogs would
     # stay at their first (transparent) frame. Real sessions are unaffected.
@@ -800,6 +858,9 @@ def run(app: Adw.Application, out: Path) -> None:
         print(f"scenario {name}", flush=True)
         check_scenario(app, name, FakeBackend(status, detect), out)
     steps: List[Tuple[str, Callable[[], None]]] = [
+        ("sidebar", lambda: check_sidebar(app)),
+        ("window widths", lambda: check_widths(app, out)),
+        ("settings saved elsewhere", lambda: check_saved_elsewhere(app)),
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("settings", lambda: check_settings(app)),
@@ -824,19 +885,20 @@ def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: P
     win = TwinfiWindow(app, backend)
     win.present()
     pump(0.8)
-    for page in ("hotspot", "clients", "settings"):
-        print(f"  page {page}", flush=True)
-        win.show_page(page)
-        screenshot(win, out / f"{name}-{page}.png")
+    for tab in ("hotspot", "clients", "settings"):
+        print(f"  page {tab}", flush=True)
+        win.show_page(tab)
+        screenshot(win, out / f"{name}-{tab}.png")
     if status and status["config"]["blocked_macs"] and not status["hotspot"]:
         print("  unblock while off", flush=True)
         check_saved_devices(win, backend, status)
     if status and status["hotspot"]:
         check_running(win, backend, status, out / f"{name}-share.png")
-        devices = win.hotspot_page.clients_row.get_subtitle() or ""
-        assert ("stops at" in devices) == bool(status["idle_stop_at"]), devices
-        hero = win.hotspot_page.subtitle.get_label()
-        assert ("used" in hero) == bool(status["data_used_bytes"]), hero
+        page = win.hotspot_page
+        assert page.title.get_label() == SSID and page.badge.get_label() == "On", page.title.get_label()
+        assert ("Stops at" in page.subtitle.get_label()) == bool(status["idle_stop_at"]), page.subtitle.get_label()
+        assert page.tile_values["Devices"].get_label() == str(len(status["clients"]))
+        assert (page.tile_values["Data used"].get_label() != "–") == bool(status["data_used_bytes"])
     print("  toggle", flush=True)
     win.hotspot_page.toggle.emit("clicked")
     pump(0.5)
@@ -941,6 +1003,41 @@ def check_joins(app: Adw.Application) -> None:
     assert not told, told
     win.settings_page.notify_joins.set_active(True)
     win.close()
+
+
+def check_sidebar(app: Adw.Application) -> None:
+    """The sidebar shows the current page, however it was opened, and opens the one you choose."""
+    if not compat.HAS_BREAKPOINT:
+        return
+    win = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
+    win.present()
+    pump(0.8)
+    split = win.get_content()
+    assert isinstance(split, Adw.OverlaySplitView), split
+    if split.get_collapsed():  # large text: the window counts as narrow
+        win.close()
+        return
+    sidebar = find(split.get_sidebar(), Gtk.ListBox)
+    win.show_page("settings")
+    selected = sidebar.get_selected_row()
+    assert selected is not None and selected.get_index() == 2, "the sidebar didn't follow the page"
+    sidebar.select_row(sidebar.get_row_at_index(1))
+    assert win.stack.get_visible_child_name() == "clients", win.stack.get_visible_child_name()
+    win.close()
+
+
+def find(widget: Optional[Gtk.Widget], kind: Type[W]) -> W:
+    """The first ``kind`` in ``widget``, depth first."""
+    todo = [widget]
+    while todo:
+        current = todo.pop()
+        if isinstance(current, kind):
+            return current
+        child = current.get_last_child() if current else None
+        while child is not None:
+            todo.append(child)
+            child = child.get_prev_sibling()
+    raise AssertionError(f"no {kind.__name__}")
 
 
 def check_narrow(app: Adw.Application, out: Path) -> None:

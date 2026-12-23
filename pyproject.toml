@@ -82,7 +82,7 @@ include = ["twinfi_cli*", "twinfi_gui*"]
 
 [tool.setuptools.package-data]
 twinfi_cli = ["data/*"]
-twinfi_gui = ["data/*.desktop", "data/*.metainfo.xml", "data/icons/hicolor/*/apps/*.svg"]
+twinfi_gui = ["data/*.desktop", "data/*.metainfo.xml", "data/*.css", "data/icons/hicolor/*/apps/*.svg"]
 
 # ── Tooling ───────────────────────────────────────────────────────────────────
 

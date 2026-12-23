@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Collection, Dict, List, Mapping, Optional
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gtk, Pango
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
@@ -13,13 +13,18 @@ from twinfi_cli.schema import ClientJson, Detect, Status
 from ..backend import Result, TwinfiBackend
 from ..compat import esc
 from ..helpers import (
-    client_subtitle,
+    Badge,
+    client_address,
+    client_badges,
     client_title,
+    client_usage,
     device_cap_options,
     device_cap_value,
     device_caps,
+    device_icon,
     format_rate,
     saved_device,
+    signal_icon,
 )
 from ..protocols import Window
 
@@ -30,15 +35,38 @@ class ClientRow:
     def __init__(self, page: ClientsPage, mac: str):
         self.page = page
         self.mac = mac
-        self.widget = Adw.ActionRow()
-        self.widget.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
-
         menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Actions")
         menu.add_css_class("flat")
         self.popover = Gtk.Popover()
         menu.set_popover(self.popover)
-        self.widget.add_suffix(menu)
+        self._build_row(menu)
+        self._build_menu()
 
+    def _build_row(self, menu: Gtk.MenuButton) -> None:
+        """The device at a glance: what it is, what it used, its limits and its signal."""
+        self.widget = Adw.PreferencesRow(activatable=False)
+        self.icon = Gtk.Image(valign=Gtk.Align.CENTER)
+        self.icon.add_css_class("device-icon")
+        self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.title.add_css_class("heading")
+        self.usage = Gtk.Label(xalign=0, wrap=True)
+        for style in ("caption", "dim-label", "numeric"):
+            self.usage.add_css_class(style)
+        self.badges = Gtk.Box(spacing=6, margin_top=4)
+        self._shown_badges: List[Badge] = []
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
+        for part in (self.title, self.usage, self.badges):
+            text.append(part)
+        self.signal = Gtk.Image(valign=Gtk.Align.CENTER)
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("device-row")
+        parts: List[Gtk.Widget] = [self.icon, text, self.signal, menu]
+        for w in parts:
+            row.append(w)
+        self.widget.set_child(row)
+
+    def _build_menu(self) -> None:
+        """Its address, name and limits, disconnecting and blocking."""
         box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6
         )
@@ -71,7 +99,10 @@ class ClientRow:
         self.block.add_css_class("flat")
         self.block.add_css_class("error")
         self.block.connect("clicked", lambda *_: self._act(lambda b: b.disconnect(self.mac, block=True)))
-        widgets: List[Gtk.Widget] = [name_label, self.name, self.save_name, Gtk.Separator()]
+        self.address = Gtk.Label(xalign=0)
+        self.address.add_css_class("caption")
+        self.address.add_css_class("dim-label")
+        widgets: List[Gtk.Widget] = [self.address, name_label, self.name, self.save_name, Gtk.Separator()]
         widgets += [label, self.rate, limit_buttons, Gtk.Separator(), self.cap_box, disconnect, self.block]
         for w in widgets:
             box.append(w)
@@ -115,10 +146,36 @@ class ClientRow:
     def update(self, client: ClientJson, can_block: bool) -> None:
         self._given_name = client.get("name") or ""
         self.name.set_placeholder_text(client.get("hostname") or "Unknown device")
-        self.widget.set_title(esc(client_title(client)))
-        self.widget.set_subtitle(esc(client_subtitle(client, self._own_cap)))
+        self.icon.set_from_icon_name(device_icon(client))
+        self.title.set_label(client_title(client))
+        # Without a name, its address tells it from the others.
+        nameless = "" if client["name"] or client["hostname"] else client_address(client)
+        self.usage.set_label("\n".join(line for line in (nameless, client_usage(client)) if line))
+        self.usage.set_visible(bool(self.usage.get_label()))
+        self.address.set_label(client_address(client))
+        signal = signal_icon(client["signal_dbm"])
+        self.signal.set_from_icon_name(signal or None)
+        self.signal.set_visible(bool(signal))
+        self.signal.set_tooltip_text(f"{units.signal_quality(client['signal_dbm']).capitalize()} signal")
+        self._show_badges(client_badges(client, self._own_cap))
         self.remove_btn.set_sensitive(bool(client.get("limit_kbps")))
         self.block.set_visible(can_block)
+
+    def _show_badges(self, badges: List[Badge]) -> None:
+        self.badges.set_visible(bool(badges))
+        if badges == self._shown_badges:
+            return
+        self._shown_badges = badges
+        child = self.badges.get_first_child()
+        while child is not None:
+            self.badges.remove(child)
+            child = self.badges.get_first_child()
+        for badge in badges:
+            label = Gtk.Label(label=badge.text, ellipsize=Pango.EllipsizeMode.END)
+            for style in ("badge", badge.style):
+                if style:
+                    label.add_css_class(style)
+            self.badges.append(label)
 
     def _rename(self) -> None:
         name = self.name.get_text().strip()

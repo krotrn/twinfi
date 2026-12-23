@@ -380,10 +380,11 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
               StatusNotifierItem, menu.py com.canonical.dbusmenu,
               bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
-  hotspot.py    status hero + start/stop, connection details, profile switcher
+  hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows with a menu (speed limit, data cap, disconnect, block), blocked list, saved limits and caps
   settings.py   network settings, profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
+data/style.css  the app's own styling: only libadwaita's colours, only GTK 4.6 CSS
 compat.py     newest libadwaita widget when available, fallback otherwise
 backend.py    runs `twinfi … --json` and `pkexec twinfi …` (no GTK, unit-tested)
 protocols.py  what the pages need from the window, and the window from the tray,
@@ -469,7 +470,7 @@ the newest widgets available and falls back on older systems, entirely inside
 | Need                  | ≥ this libadwaita                        | Fallback                    |
 | --------------------- | ---------------------------------------- | --------------------------- |
 | window layout         | ToolbarView (1.4)                        | Gtk.Box                     |
-| tabs                  | header + bottom bar via Breakpoint (1.4) | compact header switcher     |
+| tabs                  | sidebar (OverlaySplitView) + bottom bar via Breakpoint (1.4) | compact header switcher |
 | text fields           | EntryRow / PasswordEntryRow (1.2)        | ActionRow + Gtk.Entry       |
 | toggles               | SwitchRow (1.4)                          | ActionRow + Gtk.Switch      |
 | action rows           | ButtonRow (1.6)                          | ActionRow + Gtk.Button      |

@@ -14,7 +14,7 @@ from twinfi_cli import __version__  # noqa: E402
 from twinfi_cli.schema import Status  # noqa: E402
 
 from .backend import TwinfiBackend  # noqa: E402
-from .compat import ICONS_DIR, ensure_font_dpi, register_bundled_icons, show_about  # noqa: E402
+from .compat import ICONS_DIR, ensure_font_dpi, load_styles, register_bundled_icons, show_about  # noqa: E402
 from .helpers import (  # noqa: E402
     APP_ID,
     TRAY_ICONS,
@@ -136,6 +136,7 @@ class TwinfiApp(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         register_bundled_icons(APP_ID)
+        load_styles()
         ensure_font_dpi()
 
     def do_shutdown(self) -> None:

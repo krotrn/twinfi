@@ -12,7 +12,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from twinfi_cli.schema import Detect, Status
 
 from .backend import Result, TwinfiBackend
-from .compat import Spinner, adaptive_tabs, esc, toolbar
+from .compat import Spinner, app_layout, esc, toolbar
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
     POLL_INTERVAL,
@@ -33,7 +33,7 @@ T = TypeVar("T")
 
 class TwinfiWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, backend: TwinfiBackend):
-        super().__init__(application=app, title="Hotspot", default_width=640, default_height=760)
+        super().__init__(application=app, title="Hotspot", default_width=920, default_height=760)
         self.set_size_request(360, 480)
         self.backend = backend
         self.data: Optional[Status] = None  # None until `twinfi status` worked
@@ -62,7 +62,6 @@ class TwinfiWindow(Adw.ApplicationWindow):
             self.stack.add_titled(page.widget, name, title).set_icon_name(icon)
 
         header = Adw.HeaderBar()
-        tab_bar = adaptive_tabs(self, header, self.stack)
         self.spinner = Spinner()
         header.pack_start(self.spinner.widget)
         menu = Gio.Menu()
@@ -73,7 +72,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         self.toasts = Adw.ToastOverlay()
         self.toasts.set_child(self.stack)
-        self.set_content(toolbar(header, self.toasts, tab_bar))
+        self.set_content(
+            app_layout(self, header, self.stack, self.toasts, (self.hotspot_page.card,), (self.hotspot_page.tiles,))
+        )
 
         refresh = Gio.SimpleAction.new("refresh", None)
         refresh.connect("activate", lambda *_: self.refresh())
@@ -112,7 +113,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
         self.spinner.set_busy(busy)
-        self.hotspot_page.toggle.set_sensitive(not busy)
+        self.hotspot_page.show_card(self.data, busy)
         self.update_tray()
 
     def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:

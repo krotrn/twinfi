@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence, TypeVar
+from typing import Callable, Dict, List, Optional, Sequence, Set, TypeVar
 
 from gi.repository import Adw, Gtk
 
@@ -45,6 +45,7 @@ class SettingsPage:
     def __init__(self, window: Window):
         self.window = window
         self._synced: Dict[str, object] = {}
+        self._not_offered: Set[str] = set()  # settings saved with a value the app has no choice for
         self._autostart: Optional[AutostartJson] = None  # from the last status, for unwatched_note
         self._ifaces: List[str] = []
         self._updating = False
@@ -130,6 +131,49 @@ class SettingsPage:
         for row in rows + (save_row,):
             net.add(row)
         self.widget.add(net)
+        self._watch_changes()
+
+    def _watch_changes(self) -> None:
+        """Offer Save only once something differs from what is saved."""
+        self._fields: Dict[str, Callable[[], object]] = {
+            "ssid": self.ssid.get_text,
+            "allowed": self.allowed.get_text,
+            "band": self.band.get_selected,
+            "channel": self.channel.get_selected,
+            "width": self.speed.get_selected,
+            "security": self.security.get_selected,
+            "metered": self.metered.get_selected,
+            "method": self.method.get_selected,
+            "iface": self.iface.get_selected,
+            "idle_stop": self.idle_stop.get_selected,
+            "data_cap": self.data_cap.get_selected,
+            "data_cap_period": self.cap_period.get_selected,
+            "hidden": self.hidden.get_active,
+            "isolate": self.isolate.get_active,
+        }
+        for entry in (self.ssid, self.password, self.allowed):
+            entry.on_change(self._offer_save)
+        for combo in (
+            self.band,
+            self.channel,
+            self.speed,
+            self.security,
+            self.metered,
+            self.method,
+            self.iface,
+            self.idle_stop,
+            self.data_cap,
+            self.cap_period,
+        ):
+            combo.connect("notify::selected", lambda *_: self._offer_save())
+        for toggle in (self.hidden, self.isolate):
+            toggle.connect("notify::active", lambda *_: self._offer_save())
+        self._offer_save()
+
+    def _offer_save(self) -> None:
+        changed = any(key in self._synced and value() != self._synced[key] for key, value in self._fields.items())
+        changed = changed or bool(self._not_offered)  # what is shown instead can be saved
+        self.save_btn.set_sensitive(changed or bool(self.password.get_text()))
 
     def _build_watched_rows(self) -> None:
         """The settings the watcher follows: when to stop, and how much each device may use."""
@@ -302,7 +346,11 @@ class SettingsPage:
             self._synced[key] = value
 
     def _sync_choice(self, key: str, row: Adw.ComboRow, choices: Choices, value: Optional[str]) -> None:
+        self._note_offered(key, choices.get(value) is not None)
         self._sync(key, row.get_selected(), choices.index(value), row.set_selected)
+
+    def _note_offered(self, key: str, offered: bool) -> None:
+        (self._not_offered.discard if offered else self._not_offered.add)(key)
 
     def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
         config = data.get("config") if data else None
@@ -311,7 +359,10 @@ class SettingsPage:
         self._updating = True
         try:
             self._sync("ssid", self.ssid.get_text(), config.get("ssid") or "", self.ssid.set_text)
+            untouched = self.channel.get_selected() == self._synced.get("channel")
             self._sync_choice("band", self.band, BANDS, config.get("band") or "bg")
+            if untouched:
+                self._synced.pop("channel", None)  # another band has other channels: show the saved one
             self._sync_choice("channel", self.channel, self._channels, config.get("channel"))
             self._sync_choice("width", self.speed, WIDTHS, config.get("width"))
             self._sync_choice("security", self.security, SECURITY, config.get("security"))
@@ -325,6 +376,7 @@ class SettingsPage:
                 self.iface_model.splice(1, self.iface_model.get_n_items() - 1, names)
                 self._ifaces = names
             wanted = config.get("interface")
+            self._note_offered("iface", not wanted or wanted in names)
             iface_index = names.index(wanted) + 1 if wanted in names else 0
             self._sync("iface", self.iface.get_selected(), iface_index, self.iface.set_selected)
             self._sync("hidden", self.hidden.get_active(), bool(config.get("hidden")), self.hidden.set_active)
@@ -348,6 +400,7 @@ class SettingsPage:
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
+        self._offer_save()
 
     def _sync_data_cap(self, mb: Optional[int]) -> None:
         value = data_cap_value(mb)
