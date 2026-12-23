@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Callable, NamedTuple, Optional, TypeVar
+from typing import Callable, List, NamedTuple, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -85,6 +85,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.spinner = Spinner()
         self.toasts = Adw.ToastOverlay()
         self.last_toast: Optional[Adw.Toast] = None
+        self._toast_buttons: List[Callable[[], object]] = []  # each toast's says which one is its own
         self.toasts.set_child(self.stack)
         device = self.clients_page.device
         tiles = [
@@ -119,6 +120,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
             if name is not None:
                 self.show_page(name.get_string())
 
+        def press(_action: Gio.SimpleAction, number: Optional[GLib.Variant]) -> None:
+            if number is not None:
+                self._toast_buttons[number.get_int32()]()
+
+        toast_button = Gio.SimpleAction.new("toast-button", GLib.VariantType.new("i"))
+        toast_button.connect("activate", press)
+        self.add_action(toast_button)
         refresh = Gio.SimpleAction.new("refresh", None)
         refresh.connect("activate", lambda *_: self.refresh())
         page = Gio.SimpleAction.new("show-page", GLib.VariantType.new("s"))
@@ -309,7 +317,10 @@ class TwinfiWindow(Adw.ApplicationWindow):
         if button is not None:
             toast.set_button_label(button.label)
             toast.set_priority(Adw.ToastPriority.HIGH)  # now, not after the toasts still waiting
-            toast.connect("button-clicked", lambda *_: button.clicked())
+            # An action: the toast's own signal for it needs libadwaita 1.2.
+            toast.set_action_name("win.toast-button")
+            toast.set_action_target_value(GLib.Variant("i", len(self._toast_buttons)))
+            self._toast_buttons.append(button.clicked)
         self.last_toast = toast
         self.toasts.add_toast(toast)
 
