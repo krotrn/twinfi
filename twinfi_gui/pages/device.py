@@ -259,7 +259,7 @@ class DevicePage:
         self._offer_caps(own_cap, config["data_cap"])
         self.cap_setting.show(device_cap_value(own_cap), start)
 
-        self._show_internet(client, data, start)
+        self._show_internet(client, data, connected, start)
         self.disconnect.set_sensitive(connected)
         can_block = data["hotspot"] is not None and data["hotspot"]["method"] == "hostapd"
         self.block.set_sensitive(can_block)
@@ -267,8 +267,8 @@ class DevicePage:
         self._show_pass(ends, can_block)
         self.block_row.set_subtitle("It can't join until you unblock it" if can_block else "Needs hostapd mode")
 
-    def _show_internet(self, client: ClientJson, data: Status, start: bool) -> None:
-        state = internet(data, client)
+    def _show_internet(self, client: ClientJson, data: Status, connected: bool, start: bool) -> None:
+        state = internet(data, client, connected)
         self._paused = state.paused
         self.pause.set_label("Resume" if state.paused else "Pause")
         self.pause_row.set_subtitle(state.text)

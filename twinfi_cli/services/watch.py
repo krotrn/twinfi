@@ -448,16 +448,17 @@ class Watcher:
                 finally:
                     self._save_history(mem)  # what the last minutes added
                     release_history(mem)
-            if self.stop_event.is_set() or not supervised() or not self._wait_for_hotspot():
+            if self.stop_event.is_set() or not supervised() or not self._wait_while_stopped():
                 return 0
             self.refused = False
             self.opts = dataclasses.replace(first, automatic=True, wait_sta=0.0)
 
-    def _wait_for_hotspot(self) -> bool:
-        """After a stop, wait until someone starts a hotspot again; False when the service stops."""
+    def _wait_while_stopped(self) -> bool:
+        """Wait as long as `twinfi stop` holds: until someone starts a hotspot again, also when that
+        start failed (a resume, say) and is this watcher's to retry. False when the service stops."""
         output.info("Waiting until the hotspot is started again.")
         while not self.stop_event.wait(self.poll):
-            if state_store.load() is not None:
+            if not paths.STOP_REQUEST.exists():
                 return True
         return False
 

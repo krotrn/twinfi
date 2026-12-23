@@ -152,27 +152,36 @@ class WatcherTests(unittest.TestCase):
 
     def test_keeps_watching_under_a_supervisor_that_would_run_it_again(self) -> None:
         # runit and OpenRC start the watcher again when it exits, which would undo every stop.
-        states = iter([None, None, make_state(), None])
+        isolate_paths(self)
         watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30), poll=0.001)
+        waits: List[None] = []
 
-        def load() -> Optional[HotspotState]:
-            state = next(states, None)
-            if start.call_count == 2:
+        def start(_opts: hotspot.StartOptions) -> mock.Mock:
+            if started.call_count == 1:
+                hotspot.request_stop()  # then `twinfi stop`
+            elif started.call_count == 2:
+                raise TwinfiError("the WiFi isn't ready")  # as after a resume: tried again
+            else:
                 watcher.stop_event.set()
-            return state
+                raise AlreadyRunning("")
+            return mock.Mock(state=make_state())
+
+        def supervised() -> bool:
+            waits.append(None)
+            threading.Timer(0.05, lambda: paths.STOP_REQUEST.unlink()).start()  # someone starts one
+            return True
 
         with (
-            mock.patch.object(watch, "supervised", return_value=True),
+            mock.patch.object(watch, "supervised", side_effect=supervised),
+            mock.patch.object(watch, "RETRY_MIN", 0.001),
             mock.patch.object(watcher, "_wait_for_wifi"),
-            mock.patch.object(
-                hotspot, "start", side_effect=[mock.Mock(state=make_state()), AlreadyRunning("")]
-            ) as start,
+            mock.patch.object(hotspot, "start", side_effect=start) as started,
             mock.patch.object(hotspot, "stop"),
-            mock.patch.object(state_store, "load", side_effect=load),
+            mock.patch.object(state_store, "load", return_value=None),
         ):
             self.assertEqual(watcher.run(), 0)
-        self.assertEqual(start.call_count, 2)  # the second takes on the hotspot someone else started
-        self.assertEqual([call[0][0].automatic for call in start.call_args_list], [False, True])
+        self.assertEqual((started.call_count, len(waits)), (3, 1))
+        self.assertEqual([call[0][0].automatic for call in started.call_args_list], [False, True, True])
 
     def test_who_would_run_it_again(self) -> None:
         for comm, expected in (("runsv\n", True), ("supervise-daemo\n", True), ("systemd\n", False)):

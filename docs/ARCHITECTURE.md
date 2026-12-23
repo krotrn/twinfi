@@ -217,7 +217,7 @@ device's own cap (`client_caps`, 0 for none) comes before `data_cap` in
 puts every device among the slowed ones, and `stop` stops the hotspot as
 `idle_stop` does, with a stop request, so nothing brings it back. Under runit
 and OpenRC, whose supervisors run a program that exits again, the watcher then
-stays and waits for the next hotspot (`supervised()`).
+stays and waits until a start takes the stop request away (`supervised()`).
 
 `net.clients.pause()` takes a device's internet with `tc` filters on the
 hotspot's interface, which work in every mode: DHCP passes, other IPv4 and

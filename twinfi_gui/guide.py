@@ -139,8 +139,8 @@ class Guide:
         self._show("starting")
 
         def started() -> None:
-            if not self.stack.get_mapped():
-                return  # closed meanwhile
+            if self.dialog.closed:
+                return
             if not password:  # the saved one: showing it needs authentication
                 self._close()
                 self.window.share()
@@ -149,9 +149,8 @@ class Guide:
             self._show("joined")
 
         def failed(result: Result) -> None:
-            if self.stack.get_mapped():
-                self._fail(result.message)
-            else:
+            self._fail(result.message)
+            if self.dialog.closed:
                 self.window.toast(result.message)
 
         self.window.run_privileged(lambda: self.window.backend.start(allow, ssid, password), started, on_failure=failed)
