@@ -6,11 +6,13 @@ from typing import Callable, List, Optional
 
 from gi.repository import Adw, Gdk, Gtk, Pango
 
+from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
 
 from ..backend import Result, TwinfiBackend
 from ..compat import EntryField
 from ..helpers import (
+    PASS_LENGTHS,
     Badge,
     cap_usage,
     client_address,
@@ -22,6 +24,7 @@ from ..helpers import (
     device_icon,
     device_limit,
     device_tiles,
+    guest_passes,
     typed_limit,
 )
 from ..protocols import Window
@@ -37,6 +40,7 @@ class DevicePage:
         self.window = window
         self.close = closed
         self.mac = ""
+        self._has_pass = False
         self._client: Optional[ClientJson] = None  # as last seen: it may leave while the page is open
         self.widget = Adw.PreferencesPage()
         self._build_header()
@@ -155,7 +159,15 @@ class DevicePage:
         self.block.connect("clicked", lambda *_: self._block())
         self.block_row = Adw.ActionRow(title="Block")
         self.block_row.add_suffix(self.block)
+        self.length = Gtk.DropDown(model=Gtk.StringList.new(PASS_LENGTHS.labels), valign=Gtk.Align.CENTER)
+        self.length.set_selected(PASS_LENGTHS.index("3h"))
+        self.guest = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.guest.connect("clicked", lambda *_: self._set_pass())
+        self.guest_row = Adw.ActionRow(title="Guest pass")
+        self.guest_row.add_suffix(self.length)
+        self.guest_row.add_suffix(self.guest)
         group = Adw.PreferencesGroup(title="Access")
+        group.add(self.guest_row)
         group.add(disconnect_row)
         group.add(self.block_row)
         self.widget.add(group)
@@ -192,8 +204,10 @@ class DevicePage:
         self.title.set_label(given or client_title({**client, "name": ""}))
         address = client_address(client)
         self.address.set_label(f"{address} · {client['hostname']}" if given and client["hostname"] else address)
+        passes = guest_passes(data)
+        ends = passes.get(self.mac) if passes else None
         gone: List[Badge] = [] if connected else [Badge("Not connected", "warning")]
-        self.badges.show(gone + client_badges(client, own_cap))
+        self.badges.show(gone + client_badges(client, own_cap, ends))
         self.tiles.show(device_tiles(client))
 
         usage = cap_usage(client, config["data_cap_period"] if caps is not None else None)
@@ -203,6 +217,8 @@ class DevicePage:
             self.bar.set_fraction(usage.fraction)
             (self.bar.add_css_class if client["capped"] else self.bar.remove_css_class)("full")
 
+        if start:
+            self.length.set_selected(PASS_LENGTHS.index("3h"))
         self.name_setting.show(given, start)
         self.limit_row.set_visible(limit is not None)
         if limit is not None:
@@ -214,6 +230,8 @@ class DevicePage:
         self.disconnect.set_sensitive(connected)
         can_block = data["hotspot"] is not None and data["hotspot"]["method"] == "hostapd"
         self.block.set_sensitive(can_block)
+        self.guest_row.set_visible(passes is not None)
+        self._show_pass(ends, can_block)
         self.block_row.set_subtitle("It can't join until you unblock it" if can_block else "Needs hostapd mode")
 
     # ── its settings ──────────────────────────────────────────────────────────
@@ -247,6 +265,24 @@ class DevicePage:
     def _set_cap(self) -> None:
         value = self._chosen_cap()
         self._act(lambda b, mac: b.cap(mac, value))
+
+    def _show_pass(self, ends: Optional[str], can_block: bool) -> None:
+        """Offer a guest pass, or to call off the one that ``ends`` then."""
+        self._has_pass = ends is not None
+        self.length.set_visible(not ends)
+        self.guest.set_label("Call Off" if ends else "Give Pass")
+        for w in (self.length, self.guest):
+            w.set_sensitive(can_block or bool(ends))
+        if ends and not can_block:
+            self.guest_row.set_subtitle(f"Until {units.moment(ends)}, but only hostapd mode can end it")
+        elif ends:
+            self.guest_row.set_subtitle(f"Blocked after {units.moment(ends)}")
+        else:
+            self.guest_row.set_subtitle("Blocked once the time is over" if can_block else "Needs hostapd mode")
+
+    def _set_pass(self) -> None:
+        length = "off" if self._has_pass else PASS_LENGTHS.at(self.length.get_selected()).value
+        self._act(lambda b, mac: b.guest(mac, length))
 
     def _block(self) -> None:
         mac = self.mac

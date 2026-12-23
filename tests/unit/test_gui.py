@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Sequence, Tuple
 
 from tests import documents
+from twinfi_cli import units
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import validate
 from twinfi_cli.core import shell
@@ -628,6 +629,36 @@ class BackendTests(unittest.TestCase):
         slowed = documents.client("aa", limit_kbps=256, capped=True)
         self.assertEqual(badges(slowed), [badge("Data cap used, slowed to 256 kbit/s", "warning")])
 
+    def test_guest_passes(self) -> None:
+        ends = "2030-01-02T18:00:00+00:00"
+        config = documents.status_config(profiles=["default", "travel"], guest_passes={"aa": ends})
+        self.assertEqual(helpers.guest_passes(documents.status(config=config)), {"aa": ends})
+        self.assertEqual(helpers.guest_passes(documents.status()), {})
+        hotspot = documents.hotspot()
+        hotspot["profile"] = "travel"  # another profile's passes aren't in the status
+        self.assertIsNone(helpers.guest_passes(documents.status(hotspot=hotspot, config=config)))
+        when = units.moment(ends)
+        badges = helpers.client_badges(documents.client("aa"), pass_ends=ends)
+        self.assertEqual(badges, [helpers.Badge(f"Guest until {when}")])
+
+    def test_guest_pass_lengths_as_the_cli_takes_them(self) -> None:
+        minutes = [validate.pass_length(value) for value in helpers.PASS_LENGTHS.values]
+        self.assertEqual(minutes, sorted(set(minutes)))
+
+    def test_guest_pass_that_cant_end_says_so(self) -> None:
+        for stderr, said in (
+            ("", "Guest pass given."),
+            ("! The running hotspot (p2p) can't block devices; only hostapd mode can end the pass.", "can't end it"),
+            ("! No watcher runs for the hotspot, so it won't follow guest_passes", "nothing watches"),
+        ):
+            with mock.patch.object(backend, "_run", return_value=completed(err=stderr)), self.subTest(stderr):
+                self.assertIn(said, self.b.guest("aa", "3h").message)
+
+    def test_calling_off_a_pass_that_ended_doesnt_promise_a_stay(self) -> None:
+        for out, said in (("Called off the guest pass of aa", "can stay"), ("aa had no guest pass.", "already ended")):
+            with mock.patch.object(backend, "_run", return_value=completed(out=out)), self.subTest(out):
+                self.assertIn(said, self.b.guest("aa", "off").message)
+
     def test_cap_usage(self) -> None:
         phone = documents.client("aa", cap_bytes=2_000_000_000, cap_used_bytes=500_000_000)
         self.assertEqual(helpers.cap_usage(phone, "daily"), (0.25, "500 MB of 2 GB used today"))
@@ -825,6 +856,8 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.cap("aa", "500"), ["clients", "cap", "aa", "500"]),
                 (lambda: self.b.cap("aa", "off"), ["clients", "cap", "aa", "off"]),
                 (lambda: self.b.cap("aa", ""), ["clients", "uncap", "aa"]),
+                (lambda: self.b.guest("aa", "3h"), ["clients", "guest", "aa", "3h"]),
+                (lambda: self.b.guest("aa", "off"), ["clients", "guest", "aa", "off"]),
                 (lambda: self.b.rename("aa", "-Mia"), ["clients", "name", "--", "aa", "-Mia"]),
                 (lambda: self.b.rename("aa", ""), ["clients", "name", "--", "aa"]),
                 (lambda: self.b.set_autostart(True), ["enable"]),

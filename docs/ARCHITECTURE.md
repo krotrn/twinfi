@@ -381,8 +381,8 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
               bus.py exporting objects, pixmaps.py the icon as pictures
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
-  clients.py    device rows that open the device's page, blocked list, saved limits and caps
-  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, disconnect, block
+  clients.py    device rows that open the device's page, blocked list, saved limits, caps and guest passes
+  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, guest pass, disconnect, block
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
   settings.py   network settings, profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
