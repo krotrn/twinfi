@@ -17,6 +17,7 @@ fake internet behind a veth pair. CI runs them on every pull request
 | `Ipv6Test` | `ipv6=yes`: a phone gets an fd00::/8 address and reaches the fake IPv6 internet through NAT66; stop puts forwarding and accept_ra back. |
 | `CrashTest` | A start killed with `kill -9` part-way: the next start works and its stop leaves nothing behind. |
 | `SpeedLimitTest` | `clients limit` slows a phone's downloads, `unlimit` lifts it. |
+| `PauseTest` | `clients pause` takes a phone's internet but not its connection: it can still join again and get an address. `resume` gives it back, a speed limit or not. |
 
 ## Running them
 

@@ -184,6 +184,8 @@ class RestartHintTests(unittest.TestCase):
             ("total_cap", "2GB"),
             ("total_cap_action", "stop"),
             ("data_cap_period", "daily"),
+            ("paused_macs", "aa:bb:cc:dd:ee:ff"),
+            ("client_downtime", "aa:bb:cc:dd:ee:ff=21:00-07:00"),
             ("client_caps", "aa:bb:cc:dd:ee:ff=1GB"),
         ):
             self.assertFalse(self.changed(key, value), key)
@@ -261,6 +263,10 @@ class DisplayTests(unittest.TestCase):
             config_cmd.display("client_caps", caps), "aa:bb:cc:dd:ee:ff: 1.5 GB, 11:22:33:44:55:66: no cap"
         )
         self.assertEqual(config_cmd.unset_text("client_caps"), "(none)")
+        self.assertEqual(
+            config_cmd.display("client_downtime", {"aa:bb:cc:dd:ee:ff": "21:00-07:00 daily"}),
+            "aa:bb:cc:dd:ee:ff: no internet 21:00-07:00 daily",
+        )
 
 
 STUBBORN = """#!{python}

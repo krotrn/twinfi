@@ -226,11 +226,39 @@ class ActionTests(unittest.TestCase):
         state = st("nmcli-single")
         state.ap_interface = state.base_interface
         state.client_limits = {PHONE: {"pref": 49152, "kbps": 800}}
-        clients.clear_limits(state)
+        clients.clear_filters(state)
         self.assertEqual(state.client_limits, {})
         self.assertTrue(sh.matching("tc", "filter", "del"))
         # On the WiFi interface itself, the clsact qdisc twinfi added goes too.
         self.assertTrue(sh.called("tc", "qdisc", "del", "dev", "wlo1", "clsact"))
+
+    def test_pause_and_resume(self) -> None:
+        sh = FakeShell().on("tc", "qdisc", rc=2, stderr="RTNETLINK answers: File exists").install(self)
+        state = st()
+        clients.pause(state, PHONE)
+        clients.pause(state, LAPTOP)
+        self.assertEqual(state.paused, {PHONE: clients.PAUSE_BASE, LAPTOP: clients.PAUSE_BASE + 3})
+        added = [" ".join(call) for call in sh.matching("tc", "filter", "add")][:6]
+        # DHCP first, so the device stays connected; then no IP either way. Nothing touches the
+        # rest (EAPOL, ARP), and it all comes before the speed limits.
+        self.assertEqual(
+            [("pass" in call, "drop" in call) for call in added], [(True, False)] * 2 + [(False, True)] * 4
+        )
+        self.assertEqual({call.split("protocol ")[1].split()[0] for call in added}, {"ip", "ipv6"})
+        self.assertLess(max(state.paused.values()) + 2, clients.PREF_BASE)
+        clients.resume(state, PHONE)
+        clients.resume(state, PHONE)  # not paused: nothing to do
+        self.assertEqual(state.paused, {LAPTOP: clients.PAUSE_BASE + 3})
+        clients.clear_filters(state)
+        self.assertEqual(state.paused, {})
+
+    def test_a_pause_that_fails_leaves_nothing(self) -> None:
+        sh = FakeShell().on("tc", "filter", "add", rc=2, stderr="unknown filter flower").install(self)
+        state = st()
+        with self.assertRaisesRegex(SetupError, "pause"):
+            clients.pause(state, PHONE)
+        self.assertEqual(state.paused, {})
+        self.assertEqual(len(sh.matching("tc", "filter", "del")), 12)  # before, and after the failure
 
     def test_limit_errors(self) -> None:
         FakeShell().on("tc", "qdisc", rc=2, stderr="no clsact").install(self)

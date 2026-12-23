@@ -903,6 +903,7 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     assert backend.ran("clients") == ("clients", "unlimit", phone), backend.commands
     press_toast(win, "Undo")
     assert backend.ran("clients") == ("clients", "limit", phone, "12500"), backend.commands
+    check_pause(win, backend, status, out)
     check_guest_pass(win, backend, config, out)
 
     # It leaves while its name is typed: the page and the text stay.
@@ -925,6 +926,57 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     check_other_device(win, backend, status, laptop, out)
     win.close()
     pump(0.2)
+
+
+def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
+    """Taking the open device's internet now and at set times, and what the list keeps for others."""
+    page, device, config = win.clients_page, win.clients_page.device, status["config"]
+    tv, client = "12:34:56:78:9a:bc", status["clients"][0]
+    assert not device.downtime.get_expanded() and device.set_downtime.get_sensitive(), "a suggestion to set"
+    device.pause.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "pause", device.mac), backend.commands
+    device.down_from.set_text("9 pm")
+    device.set_downtime.emit("clicked")
+    assert win.last_toast is not None and "9 pm" in (win.last_toast.get_title() or ""), win.last_toast
+    device.down_from.set_text("21:30")
+    device.down_days.set_selected(device._down_days.index("mon-thu,sun"))
+    device.set_downtime.emit("clicked")
+    pump(0.5)
+    want = ("clients", "downtime", device.mac, "21:30-07:00", "--days", "mon-thu,sun")
+    assert backend.ran("clients") == want, backend.commands
+
+    config["paused_macs"], client["paused"] = [device.mac, tv], True
+    config["client_downtime"] = {device.mac: "21:30-07:00 mon-thu,sun", tv: "13:00-14:00 tue"}
+    win.refresh()
+    pump(0.3)
+    assert "No internet" in badge_texts(device.badges), badge_texts(device.badges)
+    assert device.downtime.get_subtitle() == "No internet 21:30–07:00, Sunday to Thursday"
+    assert not device.set_downtime.get_sensitive(), "nothing left to set"
+    device.downtime.set_expanded(True)
+    pump(0.5)
+    screenshot(device.pause_row.get_parent() or device.widget, out / "device-downtime.png")
+    device.pause.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "resume", device.mac), backend.commands
+    device.remove_downtime.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "downtime", device.mac, "off"), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == want, backend.commands
+    assert set(page.paused.rows) == set(page.downtimes.rows) == {tv}, "those of connected devices show in their rows"
+    page.paused.buttons[tv].emit("clicked")
+    pump(0.5)
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "pause", tv), backend.commands
+    page.downtimes.buttons[tv].emit("clicked")
+    pump(0.5)
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "downtime", tv, "13:00-14:00", "--days", "tue"), backend.commands
+    device.downtime.set_expanded(False)
+    config["paused_macs"], config["client_downtime"], client["paused"] = None, None, False
+    win.refresh()
+    pump(0.3)
 
 
 def check_guest_pass(win: TwinfiWindow, backend: FakeBackend, config: StatusConfig, out: Path) -> None:
@@ -954,10 +1006,10 @@ def check_guest_pass(win: TwinfiWindow, backend: FakeBackend, config: StatusConf
     device.guest.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "guest", device.mac, "off"), backend.commands
-    assert set(page.pass_rows) == {tv}, page.pass_rows  # the connected device's is in its row
+    assert set(page.passes.rows) == {tv}, page.passes.rows  # the connected device's is in its row
     hotspot["blocked"] = []
     config["guest_passes"] = None
-    page.unpass_buttons[tv].emit("clicked")
+    page.passes.buttons[tv].emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "guest", tv, "off"), backend.commands
 
@@ -1002,10 +1054,10 @@ def check_other_device(win: TwinfiWindow, backend: FakeBackend, status: Status, 
 def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, mac: str, status: Status, out: Path) -> None:
     """The caps of devices that aren't connected (``mac``: one that is), with the hotspot on and off."""
     page, tv = win.clients_page, "12:34:56:78:9a:bc"
-    assert set(page.cap_rows) == {tv}, page.cap_rows
-    assert page.cap_rows[tv].get_subtitle() == f"{tv} · No data cap", page.cap_rows[tv].get_subtitle()
+    assert set(page.caps.rows) == {tv}, page.caps.rows
+    assert page.caps.rows[tv].get_subtitle() == f"{tv} · No data cap", page.caps.rows[tv].get_subtitle()
     screenshot(win, out / "devices-caps.png")
-    page.uncap_buttons[tv].emit("clicked")
+    page.caps.buttons[tv].emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "uncap", tv), backend.commands
     press_toast(win, "Undo")
@@ -1018,7 +1070,7 @@ def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, mac: str, status: 
     pump(0.5)
     laptop = page.rows["11:22:33:44:55:66"].usage.get_label()
     assert "11:22:33:44:55:66" in laptop, laptop  # no name: its address
-    assert not page.cap_rows, page.cap_rows
+    assert not page.caps.rows, page.caps.rows
     assert badges(page.rows[mac]) == ["8 Mbit/s limit"], badges(page.rows[mac])
     device = open_device(win, mac)
     assert not device.cap_row.get_visible(), "a cap offered that may be another one"
@@ -1029,7 +1081,7 @@ def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, mac: str, status: 
     status["config"]["client_limits"] = None
     win.refresh()
     pump(0.5)
-    assert set(page.cap_rows) == {mac, tv}, page.cap_rows
+    assert set(page.caps.rows) == {mac, tv}, page.caps.rows
     assert page.widget.get_visible_child_name() == "list"
 
 
@@ -1341,8 +1393,8 @@ def check_saved_devices(win: TwinfiWindow, backend: FakeBackend, status: Status)
     win.clients_page.unblock_buttons[blocked_macs[0]].emit("clicked")
     pump(0.5)
     assert backend.ran("clients", "unblock"), backend.commands
-    assert set(win.clients_page.limit_rows) == set(status["config"]["client_limits"] or {}), "saved limits"
-    win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
+    assert set(win.clients_page.limits.rows) == set(status["config"]["client_limits"] or {}), "saved limits"
+    win.clients_page.limits.buttons["12:34:56:78:9a:bc"].emit("clicked")
     pump(0.5)
     assert backend.ran("clients", "unlimit", "12:34:56:78:9a:bc"), backend.commands
     press_toast(win, "Undo")
@@ -1357,9 +1409,9 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     capture_dialog(win, share_shot)
     # A connected device's limit is in its row, not again under Speed limits.
     connected = {c["mac"] for c in status["clients"]}
-    assert not connected & set(win.clients_page.limit_rows), win.clients_page.limit_rows
-    assert "12:34:56:78:9a:bc" in win.clients_page.limit_rows
-    tv = win.clients_page.limit_rows["12:34:56:78:9a:bc"]
+    assert not connected & set(win.clients_page.limits.rows), win.clients_page.limits.rows
+    assert "12:34:56:78:9a:bc" in win.clients_page.limits.rows
+    tv = win.clients_page.limits.rows["12:34:56:78:9a:bc"]
     assert tv.get_title() == "Living room TV", tv.get_title()  # a saved device shows its name
     assert (tv.get_subtitle() or "").startswith("12:34:56:78:9a:bc · Limited to"), tv.get_subtitle()
 

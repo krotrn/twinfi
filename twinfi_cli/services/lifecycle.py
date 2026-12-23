@@ -138,8 +138,8 @@ def stop() -> Optional[HotspotState]:
             if not paths.STATE_PATH.exists():  # a damaged file may be a hotspot that still runs
                 _clean_up_killed_start()
             return None
-        if st.client_limits and state_store.interface_exists(st.ap_interface):
-            clients.clear_limits(st)
+        if (st.client_limits or st.paused) and state_store.interface_exists(st.ap_interface):
+            clients.clear_filters(st)
         strategies.for_state(st).stop(st)
         state_store.clear()
         return st

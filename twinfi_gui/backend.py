@@ -236,6 +236,23 @@ class TwinfiBackend:
         success = "The device has no data cap." if value == "off" else "Data cap set."
         return self._watched(self.privileged("clients", "cap", client, value, success=success))
 
+    def pause(self, client: str) -> Result:
+        """Take a device's internet until it is resumed; it stays connected."""
+        return self.privileged("clients", "pause", client, success="The device has no internet now.")
+
+    def resume(self, client: str) -> Result:
+        result = self.privileged("clients", "resume", client, success="The device has internet again.")
+        if result.ok and "still has downtime" in result.stdout:
+            result.message = "Resumed. The device still has no internet in its downtime."
+        return result
+
+    def downtime(self, client: str, times: str, days: str) -> Result:
+        """A device has no internet at ``times`` ("21:00-07:00"; "off": it always has it) on ``days``."""
+        if times == "off":
+            return self.privileged("clients", "downtime", client, "off", success="Downtime removed.")
+        args = ("clients", "downtime", client, times, "--days", days)
+        return self._watched(self.privileged(*args, success="Downtime set."))
+
     def guest(self, client: str, length: str) -> Result:
         """Let a device stay for ``length`` ("3h"), then have it blocked; "off" calls that off."""
         success = "Guest pass called off. The device can stay." if length == "off" else "Guest pass given."

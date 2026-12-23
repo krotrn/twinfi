@@ -21,7 +21,7 @@ from ..net.strategies import StartContext, Strategy
 from ..net.transaction import Transaction
 from ..schema import Config, ResumeOptions
 from ..state import HotspotState
-from . import lifecycle
+from . import lifecycle, live
 from .lifecycle import StartOptions, StartResult, StopRequested
 
 
@@ -262,6 +262,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result.state.start_options = resume_options(replace(opts, profile=result.state.profile))
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
+            _pause_offline(result.state, config)
             state_store.save(result.state)
             state_store.save_join(result.state.ssid, ctx.password, ctx.hidden)
             return result
@@ -282,6 +283,15 @@ def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
             clients.set_limit(st, mac, kbps)
         except TwinfiError as exc:
             st.notes.append(f"The speed limit for {mac} was lost: {exc.message}")
+
+
+def _pause_offline(st: HotspotState, config: Config) -> None:
+    """Take the internet from the devices that shouldn't have it now; say where that failed."""
+    for mac in sorted(model.offline(config, live.local_now())):
+        try:
+            clients.pause(st, mac)
+        except TwinfiError as exc:
+            st.notes.append(f"{mac} has internet, though it should not: {exc.message}")
 
 
 def resume_options(opts: StartOptions) -> ResumeOptions:

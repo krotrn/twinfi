@@ -5,10 +5,12 @@ import os
 import subprocess
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from tests.integration.base import PHONE, FakeWorldTestCase
 from twinfi_cli import state as state_store
+from twinfi_cli.config import window
 from twinfi_cli.core import paths
 from twinfi_cli.services import schedule
 
@@ -102,7 +104,7 @@ class StatusOutputTests(FakeWorldTestCase):
     def test_json_has_the_schedule(self) -> None:
         self.assertIsNone(self.status_json()["schedule"])
         paths.SYSTEMD_UNIT_DIR.mkdir(parents=True)
-        for name, text in schedule.units(schedule.parse("22:00-06:00", "weekdays"), "/usr/bin/twinfi").items():
+        for name, text in schedule.units(window.parse("22:00-06:00", "weekdays"), "/usr/bin/twinfi").items():
             (paths.SYSTEMD_UNIT_DIR / name).write_text(text)
         self.assertEqual(self.status_json()["schedule"], {"on": "22:00", "off": "06:00", "days": "mon-fri"})
 
@@ -170,6 +172,44 @@ class StatusOutputTests(FakeWorldTestCase):
         paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 phone *\n")
         self.assertEqual(self.twinfi("clients", "cap", "phone", "1GB")[0], 0)  # running: by name too
         self.assertEqual(self.status_json()["config"]["client_caps"], {PHONE: 1000})
+        self.twinfi("stop")
+
+    def test_pausing_devices(self) -> None:
+        code, out, err = self.twinfi("clients", "pause", PHONE)  # off: saved for the next start
+        self.assertEqual(code, 0, err)
+        self.assertIn("no internet", out)
+        self.assertEqual(self.status_json()["config"]["paused_macs"], [PHONE])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.50 phone *\n")
+        self.assertTrue(self.status_json()["clients"][0]["paused"])
+        self.assertIn("paused", self.twinfi("clients")[1])
+        self.assertIn("internet again", self.twinfi("clients", "resume", "phone")[1])
+        self.assertFalse(self.status_json()["clients"][0]["paused"])
+        self.assertIn("wasn't paused", self.twinfi("clients", "resume", "phone")[1])
+        self.twinfi("stop")
+
+    def test_device_downtime(self) -> None:
+        self.assertIn("No device has downtime", self.twinfi("clients", "downtime")[1])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        # Two windows that cover the whole day between them: it is in one of them now.
+        now = datetime.now().strftime("%H:%M") < "12:00"
+        inside, outside = ("00:00-12:00", "12:00-00:00") if now else ("12:00-00:00", "00:00-12:00")
+        code, out, err = self.twinfi("clients", "downtime", PHONE, inside)
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"no internet {inside} daily", out)
+        self.assertTrue(self.status_json()["clients"][0]["paused"])
+        self.assertIn(PHONE, self.twinfi("clients", "downtime")[1])
+        self.assertIn("downtime", self.twinfi("clients", "resume", PHONE)[1])  # why it still has none
+        self.twinfi("clients", "downtime", PHONE, outside)
+        self.assertFalse(self.status_json()["clients"][0]["paused"])
+        self.twinfi("config", "--set", f"client_downtime={PHONE}={inside}")
+        self.assertTrue(self.status_json()["clients"][0]["paused"])
+        self.assertEqual(self.twinfi("clients", "downtime", PHONE, "off")[0], 0)
+        self.assertFalse(self.status_json()["clients"][0]["paused"])
+        self.assertIn("had no downtime", self.twinfi("clients", "downtime", PHONE, "off")[1])
+        self.assertEqual(self.twinfi("clients", "downtime", PHONE)[0], 2)
         self.twinfi("stop")
 
     def test_no_hotspot_is_not_a_warning(self) -> None:

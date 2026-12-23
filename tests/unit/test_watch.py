@@ -22,7 +22,7 @@ from twinfi_cli.hw import interfaces
 from twinfi_cli.hw.interfaces import StaLink
 from twinfi_cli.net import clients, nm, usage
 from twinfi_cli.net.channels import Channel
-from twinfi_cli.services import hotspot, lifecycle, watch
+from twinfi_cli.services import hotspot, lifecycle, live, watch
 from twinfi_cli.state import HotspotState
 
 
@@ -731,6 +731,61 @@ class GuestPassTests(unittest.TestCase):
         self.apply.assert_not_called()
         self.look()
         self.apply.assert_called_once_with([self.PHONE])
+
+
+class DowntimeTests(unittest.TestCase):
+    TV = "11:22:33:44:55:66"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        self.addCleanup(mock.patch.stopall)
+        self.said = mock.patch.object(output, "info").start()
+        self.warned = mock.patch.object(output, "warn").start()
+        self.sync = mock.patch.object(hotspot, "sync_paused", return_value=([self.TV], [], [])).start()
+        self.now = mock.patch.object(live, "local_now", return_value=datetime(2026, 1, 1, 20, 0)).start()
+        self.watcher, self.mem, self.st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state()
+        state_store.save(self.st)
+        config = store.load()
+        model.set_downtime(config, self.TV, "21:00-07:00")
+        store.save(config)
+
+    def look(self) -> None:
+        self.mem.pauses_checked = float("-inf")
+        self.watcher._follow_downtime(self.st, self.mem)
+
+    def test_downtime_begins_and_ends(self) -> None:
+        self.look()
+        self.sync.assert_not_called()  # nothing to change: no lock taken
+        self.now.return_value = datetime(2026, 1, 1, 21, 0)
+        self.look()
+        self.sync.assert_called_once_with()
+        self.assertIn(self.TV, self.said.call_args.args[0])
+        self.st.paused = {self.TV: 45056}
+        self.look()
+        self.sync.assert_called_once_with()
+        self.now.return_value, self.sync.return_value = datetime(2026, 1, 2, 7, 0), ([], [self.TV], [])
+        self.look()
+        self.assertIn("internet again", self.said.call_args.args[0])
+
+    def test_a_failure_is_said_once_and_tried_again(self) -> None:
+        self.now.return_value, self.sync.return_value = datetime(2026, 1, 1, 21, 0), ([], [], [self.TV])
+        self.look()
+        self.look()
+        self.assertEqual((self.sync.call_count, self.warned.call_count), (2, 1))
+
+    def test_a_busy_lock_and_another_hotspot(self) -> None:
+        self.now.return_value = datetime(2026, 1, 1, 21, 0)
+        with lock.command_lock("test"), mock.patch.object(watch, "RECORD_LOCK_SECONDS", 0.0):
+            self.look()
+        state_store.save(make_state(started_at="2026-01-02T11:00:00+00:00"))
+        self.look()
+        self.sync.assert_not_called()
+
+    def test_looks_every_so_often(self) -> None:
+        self.now.return_value = datetime(2026, 1, 1, 21, 0)
+        self.mem.pauses_checked = time.monotonic()
+        self.watcher._follow_downtime(self.st, self.mem)
+        self.sync.assert_not_called()
 
 
 class DataCapTests(unittest.TestCase):

@@ -6,6 +6,7 @@ import json
 import time
 from typing import Callable
 
+from ..config import window
 from ..core import fsutil, output, paths
 from ..core.errors import TwinfiError
 from ..services import hotspot, schedule
@@ -34,7 +35,7 @@ def cmd_schedule(args: Args) -> int:
         else:
             output.info("There was no schedule.")
         return 0
-    wanted = schedule.parse(args.window, args.days)
+    wanted = window.parse(args.window, args.days)
     if detect_init() != "systemd":
         raise TwinfiError(
             "A schedule needs systemd timers.",
@@ -63,7 +64,7 @@ def _apply() -> int:
     return code
 
 
-def _start(wanted: schedule.Schedule) -> int:
+def _start(wanted: window.Schedule) -> int:
     fsutil.remove(paths.STOP_REQUEST)  # an earlier stop (last night's) doesn't hold this start back
 
     def still_wanted() -> bool:  # and not stopped meanwhile with `twinfi stop`
@@ -75,7 +76,7 @@ def _start(wanted: schedule.Schedule) -> int:
     )
 
 
-def _stop(wanted: schedule.Schedule, running: bool) -> int:
+def _stop(wanted: window.Schedule, running: bool) -> int:
     # A start on its way (a resume after sleep, a watcher waiting for the WiFi) gives way too.
     fsutil.remove(paths.RESUME_MARKER)
     hotspot.request_stop()
@@ -89,7 +90,7 @@ def _stop(wanted: schedule.Schedule, running: bool) -> int:
     return _tries(wanted, "stop", lambda: hotspot_cmd.cmd_stop(Args()), still_wanted)
 
 
-def _tries(wanted: schedule.Schedule, what: str, attempt: Callable[[], int], still_wanted: Callable[[], bool]) -> int:
+def _tries(wanted: window.Schedule, what: str, attempt: Callable[[], int], still_wanted: Callable[[], bool]) -> int:
     """``attempt`` and, if it fails (no WiFi yet, another action holds the lock), again a minute
     later, up to TRIES times while ``still_wanted`` and the schedule is still ``wanted``.
     Here rather than with systemd's Restart=, which oneshot units only take from systemd 244."""
@@ -111,7 +112,7 @@ def _tries(wanted: schedule.Schedule, what: str, attempt: Callable[[], int], sti
             return 0
 
 
-def _wait_to_retry(wanted: schedule.Schedule, still_wanted: Callable[[], bool]) -> bool:
+def _wait_to_retry(wanted: window.Schedule, still_wanted: Callable[[], bool]) -> bool:
     """Wait RETRY_SECONDS; False as soon as a retry isn't wanted, or the schedule was removed
     or changed (which waits for this)."""
     waited = 0.0

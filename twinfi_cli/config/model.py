@@ -9,7 +9,8 @@ Shape on disk (config.json, world-readable)::
                                "isolate": false, "ipv6": false, "idle_stop": null, "data_cap": null,
                                "data_cap_period": "session", "total_cap": null, "total_cap_action": "slow",
                                "allowed_macs": null, "blocked_macs": null,
-                               "client_limits": null, "client_caps": null, "guest_passes": null}},
+                               "client_limits": null, "client_caps": null, "guest_passes": null,
+                               "paused_macs": null, "client_downtime": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
@@ -23,11 +24,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Set
 
 from ..core.errors import UsageError
 from ..schema import Config, Profile, Settings
-from . import validate
+from . import validate, window
 
 PROFILE_KEYS = (
     "ssid",
@@ -51,6 +52,8 @@ PROFILE_KEYS = (
     "blocked_macs",
     "client_limits",
     "client_caps",
+    "paused_macs",
+    "client_downtime",
     "guest_passes",
 )
 
@@ -77,6 +80,8 @@ DEFAULT_PROFILE: Profile = {
     "allowed_macs": None,  # None: anyone with the password; else only these devices
     "blocked_macs": None,  # devices refused even with the password (hostapd)
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
+    "paused_macs": None,  # devices without internet until resumed; they stay connected
+    "client_downtime": None,  # {mac: "21:00-07:00 daily"}: when a device has no internet, local time
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
 }
@@ -161,6 +166,22 @@ def _limits(val: object) -> Optional[Dict[str, int]]:
         return None
 
 
+def _downtime(val: object) -> Optional[Dict[str, str]]:
+    """MAC -> times, without the entries that aren't valid."""
+    if isinstance(val, str):
+        try:
+            return validate.downtime_map(val)
+        except UsageError:
+            return None
+    found: Dict[str, str] = {}
+    for mac, when in val.items() if isinstance(val, dict) else ():
+        try:
+            found[validate.mac(str(mac))] = validate.downtime(str(when))
+        except UsageError:
+            continue
+    return found or None
+
+
 def _caps(val: object) -> Optional[Dict[str, int]]:
     if isinstance(val, dict):
         val = ",".join(f"{mac}={size or 'off'}" for mac, size in val.items())
@@ -224,6 +245,8 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "blocked_macs": _mac_list(raw("blocked_macs")),
         "client_limits": _limits(raw("client_limits")),
         "client_caps": _caps(raw("client_caps")),
+        "paused_macs": _mac_list(raw("paused_macs")),
+        "client_downtime": _downtime(raw("client_downtime")),
         "guest_passes": _passes(raw("guest_passes")),
     }
 
@@ -308,6 +331,8 @@ def settings_of(profile: Settings) -> Settings:
         "blocked_macs": profile["blocked_macs"],
         "client_limits": profile["client_limits"],
         "client_caps": profile["client_caps"],
+        "paused_macs": profile["paused_macs"],
+        "client_downtime": profile["client_downtime"],
         "guest_passes": profile["guest_passes"],
     }
 
@@ -420,6 +445,48 @@ def set_cap(config: Config, mac: str, mb: Optional[int], profile_name: Optional[
     profile["client_caps"] = current or None
     _resync(config)
     return True
+
+
+def set_paused(config: Config, mac: str, paused: bool, profile_name: Optional[str] = None) -> bool:
+    """Pause a device (no internet), or resume it, in ``profile_name`` if it exists, else the
+    active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = _profile_named(config, profile_name)
+    current = list(profile.get("paused_macs") or [])
+    if (mac in current) == paused:
+        return False
+    if paused:
+        current.append(mac)
+    else:
+        current.remove(mac)
+    profile["paused_macs"] = current or None
+    _resync(config)
+    return True
+
+
+def set_downtime(config: Config, mac: str, when: Optional[str], profile_name: Optional[str] = None) -> bool:
+    """When a device has no internet ("21:00-07:00 mon-fri"; None: always has it), in ``profile_name``
+    if it exists, else the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    when = validate.downtime(when) if when is not None else None
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("client_downtime") or {})
+    if current.get(mac) == when:
+        return False
+    if when is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = when
+    profile["client_downtime"] = current or None
+    _resync(config)
+    return True
+
+
+def offline(profile: Settings, now: datetime) -> Set[str]:
+    """The devices without internet at ``now`` (local time): paused, or in their downtime."""
+    return set(profile["paused_macs"] or []) | {
+        mac for mac, when in (profile["client_downtime"] or {}).items() if window.parse(*when.split(" ", 1)).covers(now)
+    }
 
 
 def set_pass(config: Config, mac: str, until: Optional[datetime], profile_name: Optional[str] = None) -> bool:

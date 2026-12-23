@@ -37,6 +37,7 @@ def hotspot(
     blocked: Sequence[str] = (),
     notes: Sequence[str] = (),
     capped: Sequence[str] = (),
+    paused: Sequence[str] = (),
 ) -> HotspotJson:
     """``status.hotspot`` of a hotspot on ``base_interface``."""
     return HotspotState(
@@ -52,6 +53,7 @@ def hotspot(
         blocked=list(blocked),
         notes=list(notes),
         capped=list(capped),
+        paused={mac: 45056 + 3 * i for i, mac in enumerate(paused)},
     ).to_dict()
 
 
@@ -71,6 +73,7 @@ def client(
     capped: bool = False,
     cap_bytes: Optional[int] = None,
     cap_used_bytes: Optional[int] = None,
+    paused: bool = False,
 ) -> ClientJson:
     return {
         "mac": mac,
@@ -87,6 +90,7 @@ def client(
         "capped": capped,
         "cap_bytes": cap_bytes,
         "cap_used_bytes": cap_used_bytes,
+        "paused": paused,
     }
 
 
@@ -126,6 +130,8 @@ def status_config(
     blocked_macs: Optional[List[str]] = None,
     client_limits: Optional[Dict[str, int]] = None,
     client_caps: Optional[Dict[str, int]] = None,
+    paused_macs: Optional[List[str]] = None,
+    client_downtime: Optional[Dict[str, str]] = None,
     guest_passes: Optional[Dict[str, str]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
@@ -153,6 +159,8 @@ def status_config(
         "blocked_macs": blocked_macs,
         "client_limits": client_limits,
         "client_caps": client_caps,
+        "paused_macs": paused_macs,
+        "client_downtime": client_downtime,
         "guest_passes": guest_passes,
         "device_names": dict(device_names or {}),
     }
@@ -181,6 +189,8 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "blocked_macs": config["blocked_macs"],
         "client_limits": config["client_limits"],
         "client_caps": config["client_caps"],
+        "paused_macs": config["paused_macs"],
+        "client_downtime": config["client_downtime"],
         "guest_passes": config["guest_passes"],
     }
     return {

@@ -8,9 +8,9 @@ from typing import Callable, Dict, List, Optional
 
 from .. import state as state_store
 from .. import units
-from ..config import model, store, validate
+from ..config import model, store, validate, window
 from ..core import lock, output
-from ..core.errors import UsageError
+from ..core.errors import SetupError, UsageError
 from ..net import clients, usage
 from ..schema import ClientJson
 from ..services import hotspot, watch
@@ -44,6 +44,7 @@ def _client_row(c: ClientJson) -> str:
         f"{units.data_size(c['used_bytes']) or '-':>9} "
         f"{units.signal_quality(c['signal_dbm']) or '-':<7} {units.duration(c['connected_seconds']) or '-':<10} {limit}"
         + (" (data cap)" if c["capped"] else "")
+        + (" (paused)" if c["paused"] else "")
     )
 
 
@@ -56,9 +57,10 @@ def cmd_clients(args: Args) -> int:
         return _name(args.client, args.name)
     if action == "guest":
         return _guest(args.client, args.length)
-    if action in ("cap", "uncap"):
-        size = required(args.size, "the size") if action == "cap" else None
-        return _cap(required(args.client, "the client (MAC, IP or hostname)"), size)
+    if action == "downtime":
+        return _downtime(args.client, args.window, args.days)
+    if action in ("cap", "uncap", "pause", "resume"):
+        return _saved_change(action, required(args.client, "the client (MAC, IP or hostname)"), args)
     change = _CHANGES.get(action)
     if change is None:
         raise UsageError(f"Unknown clients action: {action}")
@@ -92,6 +94,67 @@ def _name(client: Optional[str], name: Optional[str]) -> int:
         output.ok(f"Forgot the name of {mac}")
     else:
         output.info(f"{mac} had no name.")
+    return 0
+
+
+def _saved_change(action: str, client: str, args: Args) -> int:
+    if action in ("pause", "resume"):
+        return _pause(client, action == "pause")
+    return _cap(client, required(args.size, "the size") if action == "cap" else None)
+
+
+def _pause(client: str, pause: bool) -> int:
+    """Take the internet from a device until it is resumed, or give it back."""
+    hotspot.require_root("Pausing devices")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        running = hotspot.current()
+        profile = running.profile if running else None
+        changed = hotspot.remember_paused(mac, pause, profile)
+        failed = mac in hotspot.sync_paused()[2]
+        when = (model.profile_or_active(store.load(), profile)["client_downtime"] or {}).get(mac)
+    if pause and failed:
+        raise SetupError(
+            f"Could not pause {mac}.", hints=["That needs tc flower support in the kernel (cls_flower, act_gact)."]
+        )
+    if pause:
+        output.ok(f"Paused {mac}: it has no internet until you resume it")
+    elif changed:
+        output.ok(f"{mac} has internet again")
+    else:
+        output.info(f"{mac} wasn't paused.")
+    if not pause and when:
+        output.info(f"It still has downtime: no internet {when}.")
+    return 0
+
+
+def _downtime(client: Optional[str], times: Optional[str], days: Optional[str]) -> int:
+    """Set when a device has no internet (``times`` "21:00-07:00"; "off": never), or list the devices'."""
+    if client is None:
+        running = hotspot.current()
+        found = model.profile_or_active(store.load(), running.profile if running else None)["client_downtime"] or {}
+        for mac, saved in found.items():
+            output.detail(f"{mac}  no internet {saved}")
+        if not found:
+            output.info("No device has downtime. Set it with: sudo twinfi clients downtime DEVICE 21:00-07:00")
+        return 0
+    text = required(times, "the times, such as 21:00-07:00 (or off)")
+    when = None if text.strip().lower() == "off" else str(window.parse(text, days))
+    hotspot.require_root("Setting downtime")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        running = hotspot.current()
+        changed = hotspot.remember_downtime(mac, when, running.profile if running else None)
+        message = hotspot.apply_paused()
+    if when is not None:
+        output.ok(f"{mac} has no internet {when}")
+    elif changed:
+        output.ok(f"{mac} has no downtime any more")
+    else:
+        output.info(f"{mac} had no downtime.")
+    if message:
+        output.info(message)
+    config_cmd.warn_unwatched(["client_downtime"] if when else [])
     return 0
 
 

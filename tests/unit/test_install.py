@@ -13,6 +13,7 @@ from typing import List, Tuple
 
 from tests.support import FakeShell, as_root, isolate_paths, make_state
 from twinfi_cli import __version__, cli
+from twinfi_cli.config import window
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.services import installation, schedule
@@ -336,7 +337,7 @@ class UninstallTests(unittest.TestCase):
 
     def test_the_schedule_goes_too(self) -> None:
         self.installed("deb")
-        schedule.install(schedule.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
+        schedule.install(window.Schedule("08:00", "23:00", "daily"), "/usr/bin/twinfi")
         code, out, _ = run_cli("uninstall", "-y", "--keep-config")
         self.assertEqual(code, 0)
         self.assertIsNone(schedule.current())

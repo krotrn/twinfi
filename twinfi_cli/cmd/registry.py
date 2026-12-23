@@ -128,6 +128,14 @@ def _clients_arguments(p: argparse.ArgumentParser) -> None:
     c = actions.add_parser("guest", help="Let a client join for a while, such as 3h, then block it (off: call it off)")
     c.add_argument("client", nargs="?")
     c.add_argument("length", nargs="?")
+    actions.add_parser("pause", help="Take the internet from a client until you resume it").add_argument("client")
+    actions.add_parser("resume", help="Give a paused client its internet back").add_argument("client")
+    c = actions.add_parser(
+        "downtime", help="When a client has no internet, such as 21:00-07:00 (off: never; no client: list them)"
+    )
+    c.add_argument("client", nargs="?")
+    c.add_argument("window", nargs="?", help="FROM-UNTIL times, such as 21:00-07:00; off: no downtime")
+    c.add_argument("--days", help="the days it begins: daily (default), weekdays, or days such as mon-thu,sun")
     c = actions.add_parser("name", help="Name a client (no name: forget it; no client: list the names)")
     c.add_argument("client", nargs="?")
     c.add_argument("name", nargs="?")

@@ -38,6 +38,8 @@ class Settings(TypedDict):
     allowed_macs: Optional[List[str]]  # None: anyone with the password
     blocked_macs: Optional[List[str]]
     client_limits: Optional[Dict[str, int]]  # MAC -> kbit/s
+    paused_macs: Optional[List[str]]  # devices without internet until resumed
+    client_downtime: Optional[Dict[str, str]]  # MAC -> when it has no internet: "21:00-07:00 daily"
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
@@ -142,6 +144,7 @@ class HotspotJson(TypedDict):
     isolated: bool  # devices can't reach each other
     ipv6: Ipv6Record  # {} without IPv6 for devices
     capped: List[str]  # devices slowed for passing the data_cap
+    paused: Dict[str, int]  # MAC -> the first tc priority of its pause; devices without internet now
 
 
 class UsageRecord(TypedDict):
@@ -205,6 +208,7 @@ class ClientJson(TypedDict):
     # this connection's download + upload without one); None where the driver doesn't say.
     used_bytes: Optional[int]
     capped: bool  # slowed for passing the data_cap or the total_cap
+    paused: bool  # has no internet now: paused, or in its downtime
     cap_bytes: Optional[int]  # its data cap: its own, else the profile's; None: none
     cap_used_bytes: Optional[int]  # what counts against it; None without a cap, or if not known
 

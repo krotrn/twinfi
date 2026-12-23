@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Collection, Dict, List, Mapping, Optional
+from typing import Callable, Collection, Dict, List, Mapping, NamedTuple, Optional
 
 from gi.repository import Adw, Gtk, Pango
 
@@ -23,16 +23,17 @@ from ..helpers import (
     device_caps,
     device_icon,
     device_speed,
+    downtime_text,
+    downtimes,
     format_rate,
     guest_passes,
+    paused_devices,
     saved_device,
     signal_icon,
 )
 from ..protocols import Window
 from .device import DevicePage
 from .widgets import Badges
-
-Undo = Callable[[], Result]
 
 
 class ClientRow:
@@ -92,20 +93,68 @@ class ClientRow:
         describe(self.widget, ". ".join(t for t in (*said, signal_text, *(b.text for b in self.badges.shown)) if t))
 
 
+class Saved(NamedTuple):
+    """What is saved for a device: in words, and as the CLI takes it."""
+
+    text: str
+    value: str
+
+
+class SavedGroup:
+    """A row per device that something is saved for, with a button to ``remove`` it. ``restore``
+    puts back the value that was there, for Undo."""
+
+    def __init__(
+        self,
+        window: Window,
+        title: str,
+        about: str,
+        label: str,
+        remove: Callable[[str], Result],
+        restore: Optional[Callable[[str, str], Result]] = None,
+    ):
+        self.window, self.label, self.remove, self.restore = window, label, remove, restore
+        self.group = Adw.PreferencesGroup(title=title, description=about)
+        self.rows: Dict[str, Adw.ActionRow] = {}
+        self.buttons: Dict[str, Gtk.Button] = {}
+        self._saved: Mapping[str, Saved] = {}
+
+    def sync(self, saved: Mapping[str, Saved], names: Mapping[str, str]) -> None:
+        self._saved = saved
+        for mac in list(self.rows):
+            if mac not in saved:
+                self.group.remove(self.rows.pop(mac))
+                self.buttons.pop(mac, None)
+        for mac, (text, _) in saved.items():
+            if mac not in self.rows:
+                self._add(mac)
+            title, named_mac = saved_device(mac, names)
+            self.rows[mac].set_title(esc(title))
+            self.rows[mac].set_subtitle(esc(f"{named_mac} · {text}" if named_mac else text))
+            describe(self.buttons[mac], f"{self.label} for {title}")
+        self.group.set_visible(bool(self.rows))
+
+    def _add(self, mac: str) -> None:
+        row = Adw.ActionRow()
+        button = Gtk.Button(label=self.label, valign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda *_: self._remove(mac))
+        row.add_suffix(button)
+        self.rows[mac], self.buttons[mac] = row, button
+        self.group.add(row)
+
+    def _remove(self, mac: str) -> None:
+        restore, value = self.restore, self._saved[mac].value
+        self.window.run_privileged(
+            lambda: self.remove(mac), undo=(lambda: restore(mac, value)) if restore is not None else None
+        )
+
+
 class ClientsPage:
     def __init__(self, window: Window):
         self.window = window
         self.rows: Dict[str, ClientRow] = {}
         self.blocked_rows: Dict[str, Adw.ActionRow] = {}
         self.unblock_buttons: Dict[str, Gtk.Button] = {}
-        self.limit_rows: Dict[str, Adw.ActionRow] = {}
-        self.unlimit_buttons: Dict[str, Gtk.Button] = {}
-        self.cap_rows: Dict[str, Adw.ActionRow] = {}
-        self.uncap_buttons: Dict[str, Gtk.Button] = {}
-        self.pass_rows: Dict[str, Adw.ActionRow] = {}
-        self.unpass_buttons: Dict[str, Gtk.Button] = {}
-        self._saved_limits: Mapping[str, int] = {}  # as shown, for Undo
-        self._saved_caps: Mapping[str, int] = {}
         self._listening = False
         self._names: Mapping[str, str] = {}  # MAC -> the name you gave the device
 
@@ -118,24 +167,59 @@ class ClientsPage:
         self.blocked = Adw.PreferencesGroup(
             title="Blocked devices", description="These devices can't join until unblocked."
         )
-        self.limits = Adw.PreferencesGroup(
-            title="Speed limits", description="Saved for devices that aren't connected; they apply when they join."
-        )
-        self.caps = Adw.PreferencesGroup(
-            title="Data caps", description="Devices with a cap of their own that aren't connected."
-        )
-        self.passes = Adw.PreferencesGroup(
-            title="Guest passes", description="Devices that aren't connected; they may join until the time given."
-        )
+        self._build_saved()
         self.page.add(self.group)
         self.page.add(self.blocked)
-        self.page.add(self.limits)
-        self.page.add(self.caps)
-        self.page.add(self.passes)
+        for saved in self.saved:
+            self.page.add(saved.group)
         self.widget.add_named(self.page, "list")
         self.device = DevicePage(window, self.show_list)
         self.widget.add_named(self.device.widget, "device")
         self._list = "empty"  # what the tab shows while no device is open: "empty" or "list"
+
+    def _build_saved(self) -> None:
+        """What is saved for devices that aren't connected, with a button to remove it."""
+        backend = self.window.backend
+        self.paused = SavedGroup(
+            self.window,
+            "Paused devices",
+            "They have no internet when they join, until resumed.",
+            "Resume",
+            backend.resume,
+            lambda mac, _saved: backend.pause(mac),
+        )
+        self.downtimes = SavedGroup(
+            self.window,
+            "Downtime",
+            "Devices that aren't connected; they have no internet at these times.",
+            "Remove downtime",
+            lambda mac: backend.downtime(mac, "off", ""),
+            lambda mac, when: backend.downtime(mac, *when.split(" ", 1)),
+        )
+        self.limits = SavedGroup(
+            self.window,
+            "Speed limits",
+            "Saved for devices that aren't connected; they apply when they join.",
+            "Remove limit",
+            backend.unlimit,
+            lambda mac, kbps: backend.limit(mac, int(kbps)),
+        )
+        self.caps = SavedGroup(
+            self.window,
+            "Data caps",
+            "Devices with a cap of their own that aren't connected.",
+            "Remove cap",
+            lambda mac: backend.cap(mac, ""),
+            backend.cap,
+        )
+        self.passes = SavedGroup(
+            self.window,
+            "Guest passes",
+            "Devices that aren't connected; they may join until the time given.",
+            "Call off",
+            lambda mac: backend.guest(mac, "off"),
+        )
+        self.saved = (self.paused, self.downtimes, self.limits, self.caps, self.passes)
 
     # ── one device's page ─────────────────────────────────────────────────────
 
@@ -178,46 +262,54 @@ class ClientsPage:
         # Blocks are saved in the profile: while the hotspot is off, show those, so they can be lifted.
         source = hotspot.get("blocked") if hotspot else config.get("blocked_macs") if config else None
         blocked = source or []
-        # Saved speed limits; those of connected devices show in their rows.
-        connected = {c["mac"] for c in clients}
-        saved = (config.get("client_limits") if config else None) or {}
-        limits = {mac: kbps for mac, kbps in saved.items() if mac not in connected}
-        own_caps = device_caps(data) if data else None
-        caps = {mac: mb for mac, mb in (own_caps or {}).items() if mac not in connected}
-        all_passes = (guest_passes(data) if data else None) or {}
-        passes = {mac: ends for mac, ends in all_passes.items() if mac not in connected and mac not in blocked}
-        saved_any = bool(blocked or limits or caps or passes)
-        if not hotspot and not saved_any:
-            self.empty.set_title("Hotspot is off")
-            self.empty.set_description("Devices that join your hotspot appear here.")
-            self._show("empty")
-            return
         self._names = (config.get("device_names") if config else None) or {}
-        if not hotspot:
-            self.empty.set_icon_name("network-wireless-offline-symbolic")
+        own_caps = (device_caps(data) if data else None) or {}
+        passes = (guest_passes(data) if data else None) or {}
+        self._sync_saved(data, {c["mac"] for c in clients}, own_caps, passes, blocked)
+        self._sync_blocked(blocked)
+        self._sync_rows(clients, own_caps, passes)
+
+        off, waiting = "network-wireless-offline-symbolic", "network-wireless-hotspot-symbolic"
+        if clients or blocked or any(saved.rows for saved in self.saved):
             self._show("list")
-            self._sync_rows([], {}, {})
-            self._sync_blocked(blocked)
-            self._sync_limits(limits)
-            self._sync_caps(caps)
-            self._sync_passes(passes)
-            return
-        if not clients and not saved_any:
-            self.empty.set_icon_name("network-wireless-hotspot-symbolic")
+        elif hotspot:
             self.empty.set_title("No devices yet")
             self.empty.set_description(
                 f"Join “{esc(hotspot['ssid'])}” from another device, or use Share on the Hotspot tab."
             )
             self._show("empty")
-            return
-        self.empty.set_icon_name("network-wireless-offline-symbolic")
-        self._show("list")
+        else:
+            self.empty.set_title("Hotspot is off")
+            self.empty.set_description("Devices that join your hotspot appear here.")
+            self._show("empty")
+        self.empty.set_icon_name(waiting if hotspot else off)
 
-        self._sync_rows(clients, own_caps or {}, all_passes)
-        self._sync_blocked(blocked)
-        self._sync_limits(limits)
-        self._sync_caps(caps)
-        self._sync_passes(passes)
+    def _sync_saved(
+        self,
+        data: Optional[Status],
+        connected: Collection[str],
+        caps: Mapping[str, int],
+        passes: Mapping[str, str],
+        blocked: Collection[str],
+    ) -> None:
+        """What is saved for the devices that aren't ``connected``; theirs shows in their rows."""
+        limits = (data["config"]["client_limits"] if data else None) or {}
+        paused = (paused_devices(data) if data else None) or []
+        times = (downtimes(data) if data else None) or {}
+        for group, saved in (
+            (self.paused, {mac: Saved("Paused", "") for mac in paused}),
+            (self.downtimes, {mac: Saved(downtime_text(when), when) for mac, when in times.items()}),
+            (self.limits, {mac: Saved(f"Limited to {format_rate(k)}", str(k)) for mac, k in limits.items()}),
+            (
+                self.caps,
+                {m: Saved(units.megabytes(mb) if mb else "No data cap", data_cap_value(mb)) for m, mb in caps.items()},
+            ),
+            (
+                self.passes,
+                {m: Saved(f"Until {units.moment(ends)}", ends) for m, ends in passes.items() if m not in blocked},
+            ),
+        ):
+            group.sync({mac: each for mac, each in saved.items() if mac not in connected}, self._names)
 
     def _sync_rows(self, clients: List[ClientJson], caps: Mapping[str, int], passes: Mapping[str, str]) -> None:
         seen, speeds = set(), self.window.speeds.devices
@@ -267,71 +359,3 @@ class ClientsPage:
         title, subtitle = saved_device(mac, self._names)
         row.set_title(esc(title))
         row.set_subtitle(esc(subtitle))
-
-    def _sync_limits(self, limits: Mapping[str, int]) -> None:
-        self._saved_limits = limits
-        texts = {mac: f"Limited to {format_rate(kbps)}" for mac, kbps in limits.items()}
-        backend = self.window.backend
-
-        def restore(mac: str) -> Undo:
-            kbps = self._saved_limits[mac]
-            return lambda: backend.limit(mac, kbps)
-
-        self._sync_saved(
-            self.limits, self.limit_rows, self.unlimit_buttons, texts, "Remove limit", backend.unlimit, restore
-        )
-
-    def _sync_caps(self, caps: Mapping[str, int]) -> None:
-        self._saved_caps = caps
-        texts = {mac: units.megabytes(mb) if mb else "No data cap" for mac, mb in caps.items()}
-        backend = self.window.backend
-
-        def restore(mac: str) -> Undo:
-            value = data_cap_value(self._saved_caps[mac])
-            return lambda: backend.cap(mac, value)
-
-        self._sync_saved(
-            self.caps, self.cap_rows, self.uncap_buttons, texts, "Remove cap", lambda mac: backend.cap(mac, ""), restore
-        )
-
-    def _sync_passes(self, passes: Mapping[str, str]) -> None:
-        texts = {mac: f"Until {units.moment(ends)}" for mac, ends in passes.items()}
-        backend = self.window.backend
-        self._sync_saved(
-            self.passes, self.pass_rows, self.unpass_buttons, texts, "Call off", lambda mac: backend.guest(mac, "off")
-        )
-
-    def _sync_saved(
-        self,
-        group: Adw.PreferencesGroup,
-        rows: Dict[str, Adw.ActionRow],
-        buttons: Dict[str, Gtk.Button],
-        texts: Mapping[str, str],
-        label: str,
-        remove: Callable[[str], Result],
-        restore: Optional[Callable[[str], Undo]] = None,
-    ) -> None:
-        """A row in ``group`` per device of ``texts`` (MAC -> what is saved for it), with a button to ``remove``
-        it. ``restore`` gives what puts back what is saved for a device then."""
-
-        def removal(mac: str) -> None:
-            self.window.run_privileged(lambda: remove(mac), undo=restore(mac) if restore else None)
-
-        for mac in list(rows):
-            if mac not in texts:
-                group.remove(rows.pop(mac))
-                buttons.pop(mac, None)
-        for mac, text in texts.items():
-            if mac not in rows:
-                row = Adw.ActionRow()
-                button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
-                button.connect("clicked", lambda _b, m=mac: removal(m))
-                row.add_suffix(button)
-                rows[mac] = row
-                buttons[mac] = button
-                group.add(row)
-            title, named_mac = saved_device(mac, self._names)
-            rows[mac].set_title(esc(title))
-            describe(buttons[mac], f"{label} for {title}")
-            rows[mac].set_subtitle(esc(f"{named_mac} · {text}" if named_mac else text))
-        group.set_visible(bool(rows))

@@ -331,6 +331,30 @@ class BlockTest(RuntimeCase):
 
 
 @unittest.skipUnless(RUNTIME, SKIP_REASON)
+class PauseTest(RuntimeCase):
+    """twinfi clients pause takes a device's internet, not its connection; resume gives it back."""
+
+    def test_a_paused_phone_stays_connected_without_internet(self) -> None:
+        hotspot = self.start()
+        lease = self.online(self.phone, hotspot)
+        mac, url = self.phone.mac, self.lab.url(self.lab.server_v4)
+        self.twinfi("clients", "limit", mac, "8000")  # a limit's filters must not let it through
+        self.twinfi("clients", "pause", mac)
+        self.assertTrue(self.client(mac)["paused"])
+        self.assertNotEqual(self.phone.curl(url, max_time=4).returncode, 0, "a paused phone reached the internet")
+        self.assertFalse(self.phone.ping(lease.router))
+        # It can join again and get an address, so it doesn't look for another network.
+        self.phone.leave()
+        self.phone.join()
+        self.assertEqual(self.phone.dhcp().ip, lease.ip)
+        self.assertNotEqual(self.phone.curl(url, max_time=4).returncode, 0, "it got through by joining again")
+
+        self.twinfi("clients", "resume", mac)
+        self.assertEqual(self.phone.fetch(url), self.lab.up_v4)
+        self.stop_and_check()
+
+
+@unittest.skipUnless(RUNTIME, SKIP_REASON)
 class IsolationTest(RuntimeCase):
     """isolate=yes: devices reach the internet but not each other (which they do without it)."""
 

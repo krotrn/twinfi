@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Union
 
 from ..core.errors import UsageError
+from . import window
 
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,15}$")
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
@@ -190,6 +191,29 @@ def cap_map(value: str) -> Optional[Dict[str, int]]:
     return caps or None
 
 
+def downtime_map(value: str) -> Optional[Dict[str, str]]:
+    """``MAC=ON-OFF [DAYS]`` entries separated by commas or spaces: when each device has no internet,
+    as :mod:`~twinfi_cli.config.window` takes the times and days; empty means none."""
+    found: Dict[str, str] = {}
+    # The days may have commas and spaces of their own: an entry ends before the next MAC=.
+    for item in re.split(r"[,\s]+(?=[^\s,=]+=)", value.strip(", \t\n")):
+        if not item:
+            continue
+        address, sep, when = item.partition("=")
+        if not sep:
+            raise UsageError(
+                f"Expected MAC=ON-OFF, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=21:00-07:00 mon-fri"]
+            )
+        found[mac(address)] = downtime(when)
+    return found or None
+
+
+def downtime(value: str) -> str:
+    """One device's downtime, "21:00-7:00" or "21:00-07:00 mon-fri", in full."""
+    times, _, days = value.strip().partition(" ")
+    return str(window.parse(times, days or None))
+
+
 def pass_length(value: str) -> int:
     """How long a guest pass lasts, in minutes: "90m", "3h", "1h30m", "2d"; a bare number is minutes."""
     text = re.sub(r"\s+", "", value.lower())
@@ -315,6 +339,8 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "blocked_macs": mac_list,
     "client_limits": limit_map,
     "client_caps": cap_map,
+    "paused_macs": mac_list,
+    "client_downtime": downtime_map,
     "guest_passes": pass_map,
 }
 
