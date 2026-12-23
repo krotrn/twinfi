@@ -53,6 +53,11 @@ def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
     return None
 
 
+# Changing a schedule waits up to two minutes for a scheduled start or stop under way,
+# then for systemd; the time to type the password counts too.
+SCHEDULE_TIMEOUT = 300
+
+
 def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
@@ -196,6 +201,15 @@ class TwinfiBackend:
         """Name a device; an empty ``name`` forgets its name."""
         # "--": a name may start with "-" and must not be read as an option.
         return self.privileged("clients", "name", "--", mac, *([name] if name else []), success="Device renamed.")
+
+    def set_schedule(self, window: str, days: str) -> Result:
+        """Start and stop the hotspot at the times of ``window`` ("08:00-23:00") on ``days``."""
+        return self.privileged(
+            "schedule", window, "--days", days, success="Schedule set. It applies from now.", timeout=SCHEDULE_TIMEOUT
+        )
+
+    def remove_schedule(self) -> Result:
+        return self.privileged("schedule", "off", success="Schedule removed.", timeout=SCHEDULE_TIMEOUT)
 
     def set_autostart(self, enabled: bool) -> Result:
         if enabled:

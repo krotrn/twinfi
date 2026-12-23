@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..core import fsutil, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
+from ..schema import ScheduleJson
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _NAMED_DAYS = {"daily": "daily", "everyday": "daily", "weekdays": "mon-fri", "weekends": "sat,sun"}
@@ -143,7 +144,7 @@ def current() -> Optional[Schedule]:
     """The installed schedule; None if there is none, or it isn't twinfi's."""
     try:
         first = (paths.SYSTEMD_UNIT_DIR / TIMERS[0]).read_text(encoding="utf-8").splitlines()[0]
-    except (OSError, IndexError):
+    except (OSError, IndexError, UnicodeDecodeError):
         return None
     if not first.startswith(_HEADER):
         return None
@@ -152,6 +153,12 @@ def current() -> Optional[Schedule]:
         return parse(window, days)
     except UsageError:
         return None
+
+
+def info() -> ScheduleJson:
+    """The installed schedule as ``--json`` output has it."""
+    schedule = current()
+    return {"on": schedule.on, "off": schedule.off, "days": schedule.days} if schedule else None
 
 
 def install(schedule: Schedule, binary: str) -> None:

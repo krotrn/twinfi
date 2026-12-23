@@ -10,6 +10,7 @@ from pathlib import Path
 from tests.integration.base import PHONE, FakeWorldTestCase
 from twinfi_cli import state as state_store
 from twinfi_cli.core import paths
+from twinfi_cli.services import schedule
 
 
 class ConfigCommandTests(FakeWorldTestCase):
@@ -98,6 +99,13 @@ class SubprocessSmokeTests(unittest.TestCase):
 
 
 class StatusOutputTests(FakeWorldTestCase):
+    def test_json_has_the_schedule(self) -> None:
+        self.assertIsNone(self.status_json()["schedule"])
+        paths.SYSTEMD_UNIT_DIR.mkdir(parents=True)
+        for name, text in schedule.units(schedule.parse("22:00-06:00", "weekdays"), "/usr/bin/twinfi").items():
+            (paths.SYSTEMD_UNIT_DIR / name).write_text(text)
+        self.assertEqual(self.status_json()["schedule"], {"on": "22:00", "off": "06:00", "days": "mon-fri"})
+
     def test_text_output_with_devices_and_json_start(self) -> None:
         code, out, err = self.twinfi("start", "--json")
         self.assertEqual(code, 0, err)

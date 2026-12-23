@@ -12,7 +12,7 @@ from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence
 
 from twinfi_cli import units
 from twinfi_cli.config import validate
-from twinfi_cli.schema import AutostartJson, ClientJson, Detect, Status, StatusConfig
+from twinfi_cli.schema import AutostartJson, ClientJson, Detect, ScheduleJson, Status, StatusConfig
 from twinfi_cli.share import qr_matrix
 
 APP_ID = "com.github.twinfi.Gtk"
@@ -191,6 +191,48 @@ def data_cap_options(mb: Optional[int]) -> Choices:
         [Choice("off", "No cap", "Devices use as much as they like")]
         + [Choice(str(s), units.megabytes(s), "Then that device is slowed") for s in sizes]
     )
+
+
+_SCHEDULE_DAYS = (
+    Choice("daily", "Every day"),
+    Choice("mon-fri", "Monday to Friday"),
+    Choice("sat,sun", "Weekends"),
+)
+_CLOCK_RE = re.compile(r"([0-9]{1,2}):([0-9]{2})")
+
+
+def _clock(text: str) -> str:
+    """``text`` as HH:MM; ValueError, worded for display, if it isn't a time."""
+    match = _CLOCK_RE.fullmatch(text.strip())
+    if not match or int(match.group(1)) > 23 or int(match.group(2)) > 59:
+        raise ValueError(f"“{text.strip()}” isn't a time. Use HH:MM, from 00:00 to 23:59.")
+    return f"{int(match.group(1)):02d}:{match.group(2)}"
+
+
+def schedule_window(on: str, off: str) -> str:
+    """The times as ``twinfi schedule`` takes them ("08:00-23:00"); ValueError says what's wrong."""
+    start, stop = _clock(on), _clock(off)
+    if start == stop:
+        raise ValueError("The hotspot can't start and stop at the same time.")
+    return f"{start}-{stop}"
+
+
+def schedule_day_options(days: str) -> Choices:
+    """The schedule's days; ``days`` set with the CLI ("mon,wed-fri") are kept as a choice."""
+    known = any(choice.value == days for choice in _SCHEDULE_DAYS)
+    label = ", ".join("–".join(day.capitalize() for day in part.split("-")) for part in days.split(","))
+    return Choices([*_SCHEDULE_DAYS, *([] if known else [Choice(days, label)])])
+
+
+def schedule_text(schedule: ScheduleJson) -> str:
+    """What is set, in a line."""
+    if schedule is None:
+        return "No schedule"
+    on, off, days = schedule["on"], schedule["off"], schedule["days"]
+    chosen = schedule_day_options(days).get(days)
+    label = chosen.label if chosen else days
+    overnight = " (next day)" if off < on else ""
+    return f"On {on}–{off}{overnight}, {'every day' if days == 'daily' else label}"
 
 
 @dataclass(frozen=True)

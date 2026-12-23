@@ -17,6 +17,7 @@ from twinfi_cli.schema import (
     Detect,
     HotspotJson,
     InterfaceJson,
+    ScheduleJson,
     Settings,
     Status,
     StatusConfig,
@@ -188,6 +189,7 @@ def status(
     data_used_bytes: Optional[int] = None,
     interfaces: Sequence[InterfaceJson] = (),
     autostart: Optional[AutostartJson] = None,
+    schedule: ScheduleJson = None,
     config: Optional[StatusConfig] = None,
     stale: bool = False,
 ) -> Status:
@@ -201,6 +203,7 @@ def status(
         "data_used_bytes": data_used_bytes,
         "interfaces": list(interfaces),
         "autostart": autostart if autostart is not None else _unknown_autostart(),
+        "schedule": schedule,
         "config": config if config is not None else status_config(),
     }
 

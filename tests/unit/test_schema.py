@@ -71,6 +71,7 @@ class TestDocumentsTests(unittest.TestCase):
             interfaces=[documents.interface("wlo1", "Home")],
             autostart=documents.autostart("systemd", enabled=True, running=False),
             config=config,
+            schedule={"on": "08:00", "off": "23:00", "days": "daily"},
         )
         for value, expected in (
             (on, schema.Status),

@@ -174,7 +174,7 @@ class CapDay(TypedDict):
 
 
 class ScheduleTimes(TypedDict):
-    """``schedule --json``: when the hotspot starts and stops by itself."""
+    """``schedule --json``, also in ``status --json``: when the hotspot starts and stops by itself."""
 
     on: str  # "HH:MM", local time
     off: str
@@ -235,6 +235,7 @@ class Status(TypedDict):
     data_used_bytes: Optional[int]
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
+    schedule: ScheduleJson
     config: StatusConfig
 
 

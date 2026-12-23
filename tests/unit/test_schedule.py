@@ -227,6 +227,12 @@ class UnitTests(unittest.TestCase):
         self.assertIsNone(schedule.current())
         self.assertEqual(list(paths.SYSTEMD_UNIT_DIR.iterdir()), [])
 
+    def test_a_timer_that_is_not_text_is_none(self) -> None:
+        # `twinfi status` reads it too: it mustn't fail over a damaged file.
+        paths.SYSTEMD_UNIT_DIR.mkdir(parents=True, exist_ok=True)
+        (paths.SYSTEMD_UNIT_DIR / schedule.TIMERS[0]).write_bytes(b"# twinfi schedule: 08:00-23:00 daily \xff\n")
+        self.assertIsNone(schedule.info())
+
     def test_unreadable_is_none(self) -> None:
         paths.SYSTEMD_UNIT_DIR.mkdir(parents=True, exist_ok=True)
         (paths.SYSTEMD_UNIT_DIR / "twinfi-on.timer").write_text("[Timer]\nOnCalendar=daily\n")

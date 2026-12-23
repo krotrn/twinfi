@@ -8,7 +8,6 @@ from typing import Callable
 
 from ..core import fsutil, output, paths
 from ..core.errors import TwinfiError
-from ..schema import ScheduleJson
 from ..services import hotspot, schedule
 from ..services.autostart import detect_init
 from ..services.lifecycle import StopRequested
@@ -129,11 +128,10 @@ def _days(days: str) -> str:
 
 
 def _show(as_json: bool) -> None:
-    current = schedule.current()
     if as_json:
-        document: ScheduleJson = {"on": current.on, "off": current.off, "days": current.days} if current else None
-        print(json.dumps(document))
+        print(json.dumps(schedule.info()))
         return
+    current = schedule.current()
     if current is None:
         output.info("No schedule. Set one with: sudo twinfi schedule 08:00-23:00 [--days mon-fri]")
     else:

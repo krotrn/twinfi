@@ -63,6 +63,7 @@ Current hotspot, connected devices and configuration. Works without root.
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
   ],
   "autostart": {"init": "systemd", "enabled": true, "running": true},
+  "schedule": {"on": "08:00", "off": "23:00", "days": "mon-fri"},
   "config": {
     "active_profile": "default",
     "profiles": ["default", "travel"],
@@ -100,6 +101,7 @@ Current hotspot, connected devices and configuration. Works without root.
 | `idle_stop_at` | With `idle_stop` set and no device connected, when the watcher will stop the hotspot unless one connects (ISO 8601, UTC); else `null`. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
+| `schedule`    | When the hotspot starts and stops by itself, as in [`schedule --json`](#twinfi-schedule---json), or `null`. |
 | `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `data_cap_period` is `session` (the cap counts since the start) or `daily` (since midnight). `client_caps` maps MAC addresses to a device's own cap in MB (`0`: no cap for it), or is `null`. `guest_passes` maps MAC addresses to when their guest pass ends (ISO 8601, with its zone), or is `null`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart, and `ipv6` for IPv6 for devices. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
