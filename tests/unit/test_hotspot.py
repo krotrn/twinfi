@@ -17,7 +17,7 @@ from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import clients, ipv6
 from twinfi_cli.net.strategies import StartContext, hostapd_ap, sharing
 from twinfi_cli.net.transaction import Transaction
-from twinfi_cli.services import hotspot, lifecycle, overview
+from twinfi_cli.services import hotspot, lifecycle, live, overview
 from twinfi_cli.state import HotspotState
 
 
@@ -253,6 +253,27 @@ class LiveChangeTests(ServiceTestCase):
         clear.assert_called_once_with(st, "11:22:33:44:55:66")
         with mock.patch.object(lifecycle, "current", return_value=make_state()):
             self.assertIsNone(hotspot.apply_limits(None))  # nothing to change
+
+    def test_sync_paused(self) -> None:
+        phone, tv = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        self.assertEqual(hotspot.sync_paused(), ([], [], []))  # none runs
+        config = store.load()
+        model.set_paused(config, phone, True)
+        model.set_downtime(config, tv, "21:00-07:00")
+        store.save(config)
+        state_store.save(make_state(paused={tv: 45056}))
+        with (
+            mock.patch.object(lifecycle, "is_alive", return_value=True),
+            mock.patch.object(live, "local_now", return_value=datetime(2026, 1, 1, 12, 0)),
+            mock.patch.object(clients, "pause", side_effect=lambda st, mac: st.paused.update({mac: 1})) as pause,
+            mock.patch.object(clients, "resume", side_effect=lambda st, mac: st.paused.pop(mac)),
+        ):
+            self.assertEqual(hotspot.sync_paused(), ([phone], [tv], []))
+            pause.side_effect = SetupError("no flower")
+            live.local_now.return_value = datetime(2026, 1, 1, 22, 0)  # type: ignore[attr-defined]
+            self.assertEqual(hotspot.sync_paused(), ([], [], [tv]))
+        saved = state_store.load()
+        self.assertEqual(saved.paused if saved else None, {phone: 1})
 
     def test_apply_limits_keeps_a_capped_device_slow(self) -> None:
         st = make_state(capped=["aa:bb:cc:dd:ee:ff"], client_limits={"aa:bb:cc:dd:ee:ff": {"pref": 1, "kbps": 256}})

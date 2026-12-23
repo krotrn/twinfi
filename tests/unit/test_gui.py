@@ -25,6 +25,7 @@ from tests import documents
 from twinfi_cli import units
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import validate
+from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.schema import Status
@@ -563,7 +564,7 @@ class BackendTests(unittest.TestCase):
         ):
             with self.subTest(window):
                 self.assertEqual(helpers.schedule_window(on, off), window)
-                self.assertEqual(f"{schedule.parse(window, None)}", f"{window} daily")
+                self.assertEqual(f"{time_window.parse(window, None)}", f"{window} daily")
 
     def test_schedule_window_says_what_is_wrong(self) -> None:
         for on, off, why in (
@@ -578,13 +579,13 @@ class BackendTests(unittest.TestCase):
                     helpers.schedule_window(on, off)
                 self.assertIn(why, str(caught.exception))
                 with self.assertRaises(UsageError):
-                    schedule.parse(f"{on}-{off}", None)
+                    time_window.parse(f"{on}-{off}", None)
 
     def test_schedule_days(self) -> None:
         presets = helpers.schedule_day_options("daily")
         self.assertEqual(presets.values, ["daily", "mon-fri", "sat,sun"])
         for value in presets.values:  # as the CLI reports them, so a saved one is found
-            self.assertEqual(schedule.parse("08:00-09:00", value).days, value)
+            self.assertEqual(time_window.parse("08:00-09:00", value).days, value)
         # Days set with the CLI are kept as a choice.
         own = helpers.schedule_day_options("mon,wed-fri")
         self.assertEqual(own.values, ["daily", "mon-fri", "sat,sun", "mon,wed-fri"])
@@ -655,6 +656,61 @@ class BackendTests(unittest.TestCase):
         # Slowed by its cap: that speed isn't a limit you set.
         slowed = documents.client("aa", limit_kbps=256, capped=True)
         self.assertEqual(badges(slowed), [badge("Data cap used, slowed to 256 kbit/s", "warning")])
+
+    def test_downtime(self) -> None:
+        self.assertEqual(helpers.downtime_text(None), "Its internet is on all day")
+        self.assertEqual(helpers.downtime_text("21:00-07:00 daily"), "No internet 21:00–07:00, every day")
+        self.assertEqual(
+            helpers.downtime_text("21:00-07:00 mon-thu,sun"), "No internet 21:00–07:00, Sunday to Thursday"
+        )
+        self.assertEqual(helpers.downtime_text("13:00-14:00 tue"), "No internet 13:00–14:00, Tue")
+        for days in helpers.downtime_day_options("tue").values:  # as the CLI takes them
+            self.assertEqual(time_window.parse("08:00-09:00", days).days, days)
+        self.assertEqual(helpers.downtime_times("21:00", "7:00"), "21:00-07:00")
+        for on, off, why in (("late", "7:00", "isn't a time"), ("7:00", "07:00", "the same")):
+            with self.assertRaisesRegex(ValueError, why):
+                helpers.downtime_times(on, off)
+
+    def test_whether_a_device_has_internet(self) -> None:
+        def of(
+            paused: bool,
+            running: str = "default",
+            macs: Optional[List[str]] = None,
+            downtime: Optional[Dict[str, str]] = None,
+        ) -> Tuple[bool, str]:
+            config = documents.status_config(profiles=["default", "travel"], paused_macs=macs, client_downtime=downtime)
+            hotspot = documents.hotspot()
+            hotspot["profile"] = running
+            data = documents.status(hotspot=hotspot, config=config)
+            state = helpers.internet(data, documents.client("aa", paused=paused))
+            return state.paused, state.text
+
+        self.assertEqual(of(False), (False, "It stays connected, without internet"))
+        self.assertEqual(of(True, macs=["aa"]), (True, "No internet until you resume it"))
+        self.assertEqual(
+            of(True, downtime={"aa": "21:00-07:00 daily"}), (False, "In its downtime: no internet until 07:00")
+        )
+        self.assertEqual(of(True, running="travel"), (True, "No internet now"))  # why isn't known
+        self.assertEqual([b.text for b in helpers.client_badges(documents.client("aa", paused=True))], ["No internet"])
+
+    def test_pausing_through_the_cli(self) -> None:
+        calls: List[Tuple[Callable[[backend.TwinfiBackend], backend.Result], Tuple[str, ...], str]] = [
+            (lambda b: b.pause("aa"), ("pause", "aa"), "The device has no internet now."),
+            (lambda b: b.resume("aa"), ("resume", "aa"), "The device has internet again."),
+            (
+                lambda b: b.downtime("aa", "21:00-07:00", "daily"),
+                ("downtime", "aa", "21:00-07:00", "--days", "daily"),
+                "Downtime set.",
+            ),
+            (lambda b: b.downtime("aa", "off", ""), ("downtime", "aa", "off"), "Downtime removed."),
+        ]
+        for call, args, message in calls:
+            with self.subTest(args), mock.patch.object(backend.TwinfiBackend, "privileged") as run:
+                call(backend.TwinfiBackend())
+                run.assert_called_once_with("clients", *args, success=message)
+        still = backend.Result(True, "x", stdout="It still has downtime: no internet 21:00-07:00 daily.")
+        with mock.patch.object(backend.TwinfiBackend, "privileged", return_value=still):
+            self.assertIn("downtime", backend.TwinfiBackend().resume("aa").message)
 
     def test_guest_passes(self) -> None:
         ends = "2030-01-02T18:00:00+00:00"

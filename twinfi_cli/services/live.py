@@ -115,6 +115,63 @@ def apply_limits(limits: Optional[Dict[str, int]]) -> Optional[str]:
     return None
 
 
+def remember_paused(mac: str, paused: bool, profile: Optional[str] = None) -> bool:
+    """Pause a device or resume it in a profile, as remember_limit; sync_paused applies it."""
+    config = store.load()
+    changed = model.set_paused(config, mac, paused, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_downtime(mac: str, when: Optional[str], profile: Optional[str] = None) -> bool:
+    """Set when a device has no internet (None: it always has it), as remember_paused."""
+    config = store.load()
+    changed = model.set_downtime(config, mac, when, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def local_now() -> datetime:
+    """Local time, naive, as the devices' downtime is."""
+    return datetime.now()
+
+
+def sync_paused() -> Tuple[List[str], List[str], List[str]]:
+    """Take the internet from the devices that shouldn't have it now (paused, or in their downtime,
+    by the profile the hotspot runs), and give it back to the others.
+
+    Returns the devices paused, those resumed and those that couldn't be paused.
+    The caller holds the command lock.
+    """
+    st = lifecycle.current()
+    if st is None:
+        return [], [], []
+    wanted = model.offline(model.profile_or_active(store.load(), st.profile), local_now())
+    paused, failed = [], []
+    for mac in sorted(wanted - set(st.paused)):
+        try:
+            clients.pause(st, mac)
+            paused.append(mac)
+        except TwinfiError:
+            failed.append(mac)
+    resumed = [mac for mac in st.paused if mac not in wanted]
+    for mac in resumed:
+        clients.resume(st, mac)
+    if paused or resumed:
+        state_store.save(st)
+    return paused, resumed, failed
+
+
+def apply_paused() -> Optional[str]:
+    """sync_paused, with what happened in words for the user; None when nothing changed."""
+    paused, resumed, failed = sync_paused()
+    if failed:
+        return f"Couldn't pause {', '.join(failed)}: that needs tc flower support in the kernel."
+    return "Applied to the running hotspot." if paused or resumed else None
+
+
 def apply_data_cap(over: Set[str]) -> Tuple[List[str], List[str]]:
     """Slow the devices in ``over`` (past the data_cap) to CAPPED_KBPS, and give those no longer
     over it (the cap was raised or turned off) their own limits back.

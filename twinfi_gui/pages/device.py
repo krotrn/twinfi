@@ -26,7 +26,12 @@ from ..helpers import (
     device_icon,
     device_limit,
     device_tiles,
+    downtime_day_options,
+    downtime_text,
+    downtime_times,
+    downtimes,
     guest_passes,
+    internet,
     period_tiles,
     typed_limit,
 )
@@ -47,11 +52,13 @@ class DevicePage:
         self._has_pass = False
         self._limit_before: Optional[int] = None  # its own limit (kbit/s) and cap (MB) as saved, for Undo
         self._cap_before: Optional[int] = None
+        self._downtime_before: Optional[str] = None
         self._client: Optional[ClientJson] = None  # as last seen: it may leave while the page is open
         self.widget = Adw.PreferencesPage()
         self._build_header()
         self._build_numbers()
         self._build_settings()
+        self._build_internet()
         self._build_actions()
         back_on_keys(self.widget, closed)
 
@@ -137,6 +144,39 @@ class DevicePage:
         button.connect("clicked", lambda *_: clicked())
         return button
 
+    def _build_internet(self) -> None:
+        """Taking its internet now, or at set times."""
+        self._paused = False
+        self.pause = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.pause.connect("clicked", lambda *_: self._pause())
+        self.pause_row = Adw.ActionRow(title="Pause internet")
+        self.pause_row.add_suffix(self.pause)
+
+        self.downtime = Adw.ExpanderRow(title="Downtime")
+        self.down_from = EntryField("No internet from (HH:MM)")
+        self.down_until = EntryField("Until (HH:MM)")
+        self._down_days = downtime_day_options("daily")
+        self._down_days_model = Gtk.StringList.new(self._down_days.labels)
+        self.down_days = Adw.ComboRow(title="Days it begins")
+        self.down_days.set_model(self._down_days_model)
+        self.set_downtime = Gtk.Button(label="Set", valign=Gtk.Align.CENTER, sensitive=False)
+        self.set_downtime.connect("clicked", lambda *_: self._set_downtime())
+        self.remove_downtime = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
+        self.remove_downtime.connect("clicked", lambda *_: self._remove_downtime())
+        self.downtime_setting = Setting(self.set_downtime, self._typed_downtime, self._write_downtime)
+        for field in (self.down_from, self.down_until):
+            field.on_change(self.downtime_setting.offer)
+        self.down_days.connect("notify::selected", lambda *_: self.downtime_setting.offer())
+        save = Adw.ActionRow(title="Every week, on the days chosen")
+        save.add_suffix(self.remove_downtime)
+        save.add_suffix(self.set_downtime)
+        for row in (self.down_from.widget, self.down_until.widget, self.down_days, save):
+            self.downtime.add_row(row)
+        group = Adw.PreferencesGroup(title="Internet")
+        group.add(self.pause_row)
+        group.add(self.downtime)
+        self.widget.add(group)
+
     def _build_actions(self) -> None:
         self.disconnect = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER)
         self.disconnect.connect("clicked", lambda *_: self._act(lambda b, mac: b.disconnect(mac)))
@@ -184,9 +224,11 @@ class DevicePage:
         caps = device_caps(data)
         own_cap = caps.get(self.mac) if caps else None
         config = data["config"]
+        if start:
+            self.downtime.set_expanded(False)
         limit = device_limit(data, client, connected)
         if not connected:  # what it used and its limits were as of then; the limit may have changed since
-            client = {**client, "limit_kbps": limit, "capped": False, "cap_bytes": None}
+            client = {**client, "limit_kbps": limit, "capped": False, "cap_bytes": None, "paused": False}
         self.icon.set_from_icon_name(device_icon(client))
         given = (config["device_names"] or {}).get(self.mac, "")  # also when it isn't connected
         self.title.set_label(given or client_title({**client, "name": ""}))
@@ -217,12 +259,26 @@ class DevicePage:
         self._offer_caps(own_cap, config["data_cap"])
         self.cap_setting.show(device_cap_value(own_cap), start)
 
+        self._show_internet(client, data, start)
         self.disconnect.set_sensitive(connected)
         can_block = data["hotspot"] is not None and data["hotspot"]["method"] == "hostapd"
         self.block.set_sensitive(can_block)
         self.guest_row.set_visible(passes is not None)
         self._show_pass(ends, can_block)
         self.block_row.set_subtitle("It can't join until you unblock it" if can_block else "Needs hostapd mode")
+
+    def _show_internet(self, client: ClientJson, data: Status, start: bool) -> None:
+        state = internet(data, client)
+        self._paused = state.paused
+        self.pause.set_label("Resume" if state.paused else "Pause")
+        self.pause_row.set_subtitle(state.text)
+        times = downtimes(data)
+        self.downtime.set_visible(times is not None)
+        when = times.get(self.mac) if times else None
+        self._downtime_before = when
+        self.downtime.set_subtitle(downtime_text(when))
+        self.remove_downtime.set_visible(when is not None)
+        self.downtime_setting.show(when or "", start)
 
     # ── its settings ──────────────────────────────────────────────────────────
 
@@ -263,6 +319,38 @@ class DevicePage:
         before = device_cap_value(self._cap_before)
         removes = value in ("", "off") and self._cap_before
         self._act(lambda b, mac: b.cap(mac, value), undo=(lambda b, mac: b.cap(mac, before)) if removes else None)
+
+    def _pause(self) -> None:
+        paused = self._paused
+        self._act(lambda b, mac: b.resume(mac) if paused else b.pause(mac))
+
+    def _typed_downtime(self) -> str:
+        days = self._down_days.at(self.down_days.get_selected()).value
+        return f"{self.down_from.get_text().strip()}-{self.down_until.get_text().strip()} {days}"
+
+    def _write_downtime(self, when: str) -> None:
+        """Show ``when`` ("21:00-07:00 daily"; "": a suggestion) in the fields."""
+        times, _, days = (when or "21:00-07:00 daily").partition(" ")
+        start, _, end = times.partition("-")
+        self.down_from.set_text(start)
+        self.down_until.set_text(end)
+        if self._down_days.get(days) is None:  # set with the CLI: offer them
+            self._down_days = downtime_day_options(days)
+            self._down_days_model.splice(0, self._down_days_model.get_n_items(), self._down_days.labels)
+        self.down_days.set_selected(self._down_days.index(days))
+
+    def _set_downtime(self) -> None:
+        try:
+            times = downtime_times(self.down_from.get_text(), self.down_until.get_text())
+        except ValueError as exc:
+            self.window.toast(str(exc))
+            return
+        days = self._down_days.at(self.down_days.get_selected()).value
+        self._act(lambda b, mac: b.downtime(mac, times, days))
+
+    def _remove_downtime(self) -> None:
+        times, _, days = (self._downtime_before or "").partition(" ")
+        self._act(lambda b, mac: b.downtime(mac, "off", ""), undo=lambda b, mac: b.downtime(mac, times, days))
 
     def _show_pass(self, ends: Optional[str], can_block: bool) -> None:
         """Offer a guest pass, or to call off the one that ``ends`` then."""

@@ -180,6 +180,33 @@ class ValidateTests(unittest.TestCase):
         by_hand = model.normalize({"total_cap": [], "total_cap_action": 7})
         self.assertEqual((by_hand["total_cap"], by_hand["total_cap_action"]), (None, "slow"))
 
+    def test_client_downtime(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        value = validate.profile_value("client_downtime", f"{a.upper()}=21:00-7:00 mon-thu,sun, {b}=13:00-15:00")
+        self.assertEqual(value, {a: "21:00-07:00 mon-thu,sun", b: "13:00-15:00 daily"})
+        self.assertIsNone(validate.profile_value("client_downtime", ""))
+        for bad in ("21:00-07:00", f"{a}=", f"{a}=21:00", f"{a}=21:00-21:00", f"{a}=21:00-07:00 someday"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.profile_value("client_downtime", bad)
+        stored = model.normalize({"client_downtime": {a: "21:00-07:00 daily", b: "x", "bad": 5}})
+        self.assertEqual(stored["client_downtime"], {a: "21:00-07:00 daily"})
+        self.assertEqual(model.normalize({"client_downtime": value})["client_downtime"], value)
+        self.assertIsNone(model.normalize({"client_downtime": 5})["client_downtime"])
+
+    def test_who_has_no_internet_now(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        config = model.normalize({})
+        self.assertTrue(model.set_paused(config, a, True))
+        self.assertFalse(model.set_paused(config, a, True))
+        self.assertTrue(model.set_downtime(config, b, "21:00-07:00 daily"))
+        self.assertFalse(model.set_downtime(config, b, "21:00-07:00"))
+        profile = config["profiles"]["default"]
+        self.assertEqual(model.offline(profile, datetime(2026, 1, 1, 20, 59)), {a})
+        self.assertEqual(model.offline(profile, datetime(2026, 1, 1, 21, 0)), {a, b})
+        self.assertTrue(model.set_paused(config, a, False))
+        self.assertTrue(model.set_downtime(config, b, None))
+        self.assertEqual((config["paused_macs"], config["client_downtime"]), (None, None))
+
     def test_client_caps(self) -> None:
         value = validate.profile_value("client_caps", "AA:BB:CC:DD:EE:FF=500MB, 11:22:33:44:55:66=off")
         self.assertEqual(value, {"aa:bb:cc:dd:ee:ff": 500, "11:22:33:44:55:66": 0})

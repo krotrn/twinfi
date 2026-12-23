@@ -283,6 +283,12 @@ _SCHEDULE_DAYS = (
     Choice("mon-fri", "Monday to Friday"),
     Choice("sat,sun", "Weekends"),
 )
+_DOWNTIME_DAYS = (
+    Choice("daily", "Every day"),
+    Choice("mon-thu,sun", "Sunday to Thursday"),
+    Choice("mon-fri", "Monday to Friday"),
+    Choice("sat,sun", "Weekends"),
+)
 _CLOCK_RE = re.compile(r"([0-9]{1,2}):([0-9]{2})")
 
 
@@ -296,17 +302,79 @@ def _clock(text: str) -> str:
 
 def schedule_window(on: str, off: str) -> str:
     """The times as ``twinfi schedule`` takes them ("08:00-23:00"); ValueError says what's wrong."""
+    return _times(on, off, "The hotspot can't start and stop at the same time.")
+
+
+def _times(on: str, off: str, same: str) -> str:
     start, stop = _clock(on), _clock(off)
     if start == stop:
-        raise ValueError("The hotspot can't start and stop at the same time.")
+        raise ValueError(same)
     return f"{start}-{stop}"
 
 
 def schedule_day_options(days: str) -> Choices:
     """The schedule's days; ``days`` set with the CLI ("mon,wed-fri") are kept as a choice."""
-    known = any(choice.value == days for choice in _SCHEDULE_DAYS)
+    return _day_options(_SCHEDULE_DAYS, days)
+
+
+def _day_options(offered: Sequence[Choice], days: str) -> Choices:
+    known = any(choice.value == days for choice in offered)
     label = ", ".join("–".join(day.capitalize() for day in part.split("-")) for part in days.split(","))
-    return Choices([*_SCHEDULE_DAYS, *([] if known else [Choice(days, label)])])
+    return Choices([*offered, *([] if known else [Choice(days, label)])])
+
+
+def _days_text(options: Choices, days: str) -> str:
+    chosen = options.get(days)
+    return "every day" if days == "daily" else chosen.label if chosen else days
+
+
+def downtime_times(on: str, off: str) -> str:
+    """The times as ``twinfi clients downtime`` takes them; ValueError says what's wrong."""
+    return _times(on, off, "Downtime can't start and end at the same time.")
+
+
+def downtime_day_options(days: str) -> Choices:
+    """The days downtime begins, as :func:`schedule_day_options`."""
+    return _day_options(_DOWNTIME_DAYS, days)
+
+
+def downtime_text(when: Optional[str]) -> str:
+    """A device's downtime ("21:00-07:00 daily"; None: none) in a line."""
+    if not when:
+        return "Its internet is on all day"
+    times, _, days = when.partition(" ")
+    return f"No internet {times.replace('-', '–')}, {_days_text(downtime_day_options(days), days)}"
+
+
+def downtimes(data: Status) -> Optional[Dict[str, str]]:
+    """MAC -> when it has no internet, in the running profile; None if that isn't known."""
+    return None if _other_profile_runs(data) else data["config"]["client_downtime"] or {}
+
+
+def paused_devices(data: Status) -> Optional[List[str]]:
+    """The devices you paused, in the running profile; None if they aren't known."""
+    return None if _other_profile_runs(data) else data["config"]["paused_macs"] or []
+
+
+class Internet(NamedTuple):
+    paused: bool  # by you: it can be resumed
+    text: str
+
+
+def internet(data: Status, client: ClientJson) -> Internet:
+    """Whether the device has internet now, and why not."""
+    paused = paused_devices(data)
+    if paused is None:
+        return Internet(client["paused"], "No internet now" if client["paused"] else _PAUSE_TEXT)
+    if client["mac"] in paused:
+        return Internet(True, "No internet until you resume it")
+    when = (downtimes(data) or {}).get(client["mac"])
+    if client["paused"] and when:
+        return Internet(False, f"In its downtime: no internet until {when.split()[0].split('-')[1]}")
+    return Internet(False, _PAUSE_TEXT)
+
+
+_PAUSE_TEXT = "It stays connected, without internet"
 
 
 def schedule_text(schedule: ScheduleJson) -> str:
@@ -314,10 +382,8 @@ def schedule_text(schedule: ScheduleJson) -> str:
     if schedule is None:
         return "No schedule"
     on, off, days = schedule["on"], schedule["off"], schedule["days"]
-    chosen = schedule_day_options(days).get(days)
-    label = chosen.label if chosen else days
     overnight = " (next day)" if off < on else ""
-    return f"On {on}–{off}{overnight}, {'every day' if days == 'daily' else label}"
+    return f"On {on}–{off}{overnight}, {_days_text(schedule_day_options(days), days)}"
 
 
 @dataclass(frozen=True)
@@ -525,6 +591,8 @@ def client_badges(client: ClientJson, own_cap: Optional[int] = None, pass_ends: 
     """The device's limits (``own_cap``: its own data cap in MB; 0: none; None: the profile's) and
     guest pass (``pass_ends``: when, if it has one)."""
     limit, badges = client["limit_kbps"], []
+    if client["paused"]:
+        badges.append(Badge("No internet", "warning"))
     if client["capped"]:
         badges.append(Badge(f"Data cap used, slowed to {format_rate(limit)}", "warning"))
     elif limit:

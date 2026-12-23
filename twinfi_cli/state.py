@@ -78,6 +78,8 @@ class HotspotState:
     ipv6: Ipv6Record = field(default_factory=Ipv6Record)
     # Devices slowed for passing the profile's data_cap (see services.live.apply_data_cap).
     capped: List[str] = field(default_factory=list)
+    # Devices without internet now -> the first tc priority of their filters (see net.clients.pause).
+    paused: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> HotspotJson:
         """A copy as a document; tests/unit/test_schema.py checks every field is here."""
@@ -111,6 +113,7 @@ class HotspotState:
             "isolated": self.isolated,
             "ipv6": self.ipv6,
             "capped": self.capped,
+            "paused": self.paused,
         }
         return copy.deepcopy(document)
 

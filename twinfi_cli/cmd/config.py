@@ -20,7 +20,7 @@ from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
-LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"}
+LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes", "paused_macs", "client_downtime"}
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
@@ -64,6 +64,7 @@ _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "ipv6": lambda v: "yes" if v else "no",
     "client_limits": lambda v: _per_device(v, lambda kbps: f"{kbps} Kbps"),
     "client_caps": lambda v: _per_device(v, lambda mb: units.megabytes(mb) if isinstance(mb, int) and mb else "no cap"),
+    "client_downtime": lambda v: _per_device(v, lambda when: f"no internet {when}"),
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
     "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
     "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
@@ -98,6 +99,8 @@ def unset_text(key: str) -> str:
         "blocked_macs": "(none)",
         "client_limits": "(none)",
         "client_caps": "(none)",
+        "paused_macs": "(none)",
+        "client_downtime": "(none)",
         "guest_passes": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
@@ -154,6 +157,8 @@ def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[st
         applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
     if "client_limits" in settings:
         applied.append(hotspot.apply_limits(config["client_limits"]))
+    if "paused_macs" in settings or "client_downtime" in settings:
+        applied.append(hotspot.apply_paused())
     return [message for message in applied if message]
 
 
@@ -166,8 +171,7 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
     watched = [key for key in ("idle_stop", "data_cap", "total_cap") if config.get(key) and key in settings]
     if "client_caps" in settings and any((config["client_caps"] or {}).values()):
         watched.append("client_caps")
-    if "guest_passes" in settings and config["guest_passes"]:
-        watched.append("guest_passes")
+    watched += [key for key in ("guest_passes", "client_downtime") if key in settings and config.get(key)]
     warn_unwatched(watched)
 
 
@@ -243,7 +247,7 @@ def _change(settings: Dict[str, Optional[str]], generated: Optional[str]) -> Non
 
 
 def _needs_restart(before: Config, after: Config) -> bool:
-    """blocked_macs and client_limits apply at once (apply_settings says so), and the watcher
+    """LIVE_KEYS apply at once (apply_settings says so), and the watcher
     follows WATCHED_KEYS; other changes at the next start. Settings saved with their current
     value change nothing."""
     if model.active_name(before) != model.active_name(after):

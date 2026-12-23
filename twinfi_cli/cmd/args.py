@@ -44,7 +44,7 @@ class Args:
     kbps: Optional[int] = None
     size: Optional[str] = None  # clients cap
     length: Optional[str] = None  # clients guest
-    # schedule
+    # schedule, clients downtime
     window: Optional[str] = None  # "08:00-23:00" or "off"
     days: Optional[str] = None
     # config

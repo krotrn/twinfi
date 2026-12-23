@@ -50,7 +50,7 @@ from ..hw import interfaces
 from ..net import channels, clients, nm, usage
 from ..schema import CapDay, PendingHistory
 from ..state import HotspotState
-from . import hotspot
+from . import hotspot, live
 
 POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
@@ -59,6 +59,7 @@ RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
+PAUSE_CHECK_SECONDS = 15.0  # how often the devices' downtime is followed
 PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
 HISTORY_SAVE_SECONDS = 300.0  # how often the history is written to disk (and when the watcher ends)
 RECORD_LOCK_SECONDS = 2.0  # how long a record for `twinfi status` waits for the command lock
@@ -86,6 +87,8 @@ class Memory:
     usage: Optional[usage.Usage] = None
     passes_checked: float = float("-inf")  # when the guest passes were last checked
     unblocked: Set[str] = dataclasses.field(default_factory=set)  # pass ended, block failed: tried again
+    pauses_checked: float = float("-inf")  # when the devices' downtime was last followed
+    pause_failed: Set[str] = dataclasses.field(default_factory=set)  # couldn't be paused (said once)
     pending: Optional[PendingHistory] = None  # counted since the history was saved (None: not kept yet)
     history_lock: Optional[IO[str]] = None  # held while this watcher keeps the history
     history_elsewhere: bool = False  # another watcher keeps it (said once)
@@ -449,6 +452,7 @@ class Watcher:
             if not action and st is not None:
                 self._count_usage(st, mem)
                 self._end_passes(st, mem)
+                self._follow_downtime(st, mem)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
                 return 0
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -592,6 +596,37 @@ class Watcher:
             mem.passes_checked = float("-inf")
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("ending guest passes", exc)
+
+    def _follow_downtime(self, st: HotspotState, mem: Memory) -> None:
+        """Take the internet from devices when their downtime begins and give it back when it ends.
+        Every PAUSE_CHECK_SECONDS; what failed is tried again."""
+        now = time.monotonic()
+        if now - mem.pauses_checked < PAUSE_CHECK_SECONDS:
+            return
+        mem.pauses_checked = now
+        try:
+            wanted = model.offline(model.profile_or_active(store.load(), st.profile), live.local_now())
+            if wanted == set(st.paused):
+                mem.pause_failed.clear()
+                return
+            with lock.command_lock("downtime", wait_seconds=RECORD_LOCK_SECONDS):
+                current = state_store.load()
+                if current is None or current.started_at != st.started_at:
+                    return
+                paused, resumed, failed = hotspot.sync_paused()
+        except TwinfiError as exc:  # e.g. another action holds the lock: try again next time
+            output.warn(f"Could not follow the devices' downtime: {exc.message}")
+            return
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("following the devices' downtime", exc)
+            return
+        for mac in paused:
+            output.info(f"{mac} has no internet now (downtime).")
+        for mac in resumed:
+            output.info(f"{mac} has internet again.")
+        for mac in set(failed) - mem.pause_failed:
+            output.warn(f"Could not take the internet from {mac}; that needs tc flower support in the kernel.")
+        mem.pause_failed = set(failed)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

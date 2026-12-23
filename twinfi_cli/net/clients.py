@@ -14,6 +14,9 @@ from . import dnsmasq, hostapd
 
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 PREF_BASE = 49152  # tc filter priorities owned by twinfi start here
+# Those of paused devices come before the speed limits', whose filters end the lookup.
+PAUSE_BASE = 45056
+_PAUSE_PREFS = 3  # for one device: DHCP, IPv4, IPv6
 CAPPED_KBPS = 256  # a device past the data_cap: enough for messages, not for video
 
 
@@ -63,6 +66,7 @@ class Client:
     capped: bool = False  # slowed for passing the data_cap
     cap_bytes: Optional[int] = None  # its data cap, and what counts against it (services.overview.count_caps)
     cap_used_bytes: Optional[int] = None
+    paused: bool = False  # has no internet now
 
     def to_dict(self) -> ClientJson:
         return {
@@ -80,6 +84,7 @@ class Client:
             "capped": self.capped,
             "cap_bytes": self.cap_bytes,
             "cap_used_bytes": self.cap_used_bytes,
+            "paused": self.paused,
         }
 
 
@@ -171,6 +176,7 @@ def list_clients(
                 connected_seconds=stats.connected_seconds,
                 used_bytes=_used(stats, (used or {}).get(mac)),
                 capped=mac in state.capped,
+                paused=mac in state.paused,
             )
         )
     return clients
@@ -306,14 +312,16 @@ def _delete_filters(ap_iface: str, pref: int) -> None:
         shell.run(["tc", "filter", "del", "dev", ap_iface, direction, "pref", str(pref)])
 
 
-def clear_limits(state: HotspotState) -> None:
-    """Remove every speed limit from the hotspot's interface, on stop.
+def clear_filters(state: HotspotState) -> None:
+    """Remove every speed limit and pause from the hotspot's interface, on stop.
 
     A virtual interface takes its filters with it, but a hotspot on the WiFi
     interface itself (nmcli-single) would leave them on it after the stop.
     """
     for mac in list(state.client_limits):
         clear_limit(state, mac)
+    for mac in list(state.paused):
+        resume(state, mac)
     if state.ap_interface == state.base_interface:
         leftover = "".join(
             shell.out(["tc", "filter", "show", "dev", state.ap_interface, direction])
@@ -323,13 +331,67 @@ def clear_limits(state: HotspotState) -> None:
             shell.run(["tc", "qdisc", "del", "dev", state.ap_interface, "clsact"])
 
 
+def _attach_clsact(state: HotspotState) -> None:
+    qdisc = shell.run(["tc", "qdisc", "add", "dev", state.ap_interface, "clsact"])
+    if not qdisc.ok and "exists" not in qdisc.message().lower():
+        raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
+
+
+def _pause_filters(ap_iface: str, pref: int, mac: str) -> List[List[str]]:
+    """No IP traffic to or from ``mac`` except DHCP, so it stays connected and keeps its address.
+    What isn't IP (the WPA handshake, ARP) passes too."""
+    passed: List[List[str]] = []
+    dropped: List[List[str]] = []
+    for direction, device, dhcp in (("ingress", "src_mac", "dst_port"), ("egress", "dst_mac", "src_port")):
+        base = ["tc", "filter", "add", "dev", ap_iface, direction]
+        match = ["flower", device, mac]
+        passed.append(
+            [*base, "pref", str(pref), "protocol", "ip", *match, "ip_proto", "udp", dhcp, "67", "action", "pass"]
+        )
+        dropped += [
+            [*base, "pref", str(pref + 1), "protocol", "ip", *match, "action", "drop"],
+            [*base, "pref", str(pref + 2), "protocol", "ipv6", *match, "action", "drop"],
+        ]
+    return passed + dropped
+
+
+def pause(state: HotspotState, mac: str) -> None:
+    """Take the internet from ``mac``, which stays connected; SetupError if it can't be done."""
+    if mac in state.paused:
+        return
+    pref = PAUSE_BASE
+    while pref in state.paused.values():
+        pref += _PAUSE_PREFS
+    _attach_clsact(state)
+    _delete_pause(state.ap_interface, pref)
+    for argv in _pause_filters(state.ap_interface, pref, mac):
+        result = shell.run(argv)
+        if not result.ok:
+            _delete_pause(state.ap_interface, pref)
+            raise SetupError(
+                f"Could not pause {mac}: {result.message()}",
+                hints=["Needs tc flower support in the kernel (cls_flower, act_gact)."],
+            )
+    state.paused[mac] = pref
+
+
+def _delete_pause(ap_iface: str, pref: int) -> None:
+    for offset in range(_PAUSE_PREFS):
+        _delete_filters(ap_iface, pref + offset)
+
+
+def resume(state: HotspotState, mac: str) -> None:
+    """Give ``mac`` its internet back."""
+    pref = state.paused.pop(mac, None)
+    if pref is not None:
+        _delete_pause(state.ap_interface, pref)
+
+
 def set_limit(state: HotspotState, mac: str, kbps: int) -> None:
     if kbps <= 0:
         raise UsageError("The limit must be a positive number of Kbps.")
     pref = allocate_pref(state.client_limits, mac)
-    qdisc = shell.run(["tc", "qdisc", "add", "dev", state.ap_interface, "clsact"])
-    if not qdisc.ok and "exists" not in qdisc.message().lower():
-        raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
+    _attach_clsact(state)
     _delete_filters(state.ap_interface, pref)
     for argv in _tc_filters(state.ap_interface, pref, mac, kbps):
         result = shell.run(argv)
