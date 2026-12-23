@@ -338,6 +338,7 @@ class PauseTest(RuntimeCase):
         hotspot = self.start()
         lease = self.online(self.phone, hotspot)
         mac, url = self.phone.mac, self.lab.url(self.lab.server_v4)
+        self.twinfi("clients", "limit", mac, "4000")
         self.twinfi("clients", "limit", mac, "8000")  # a limit's filters must not let it through
         self.twinfi("clients", "pause", mac)
         self.assertTrue(self.client(mac)["paused"])

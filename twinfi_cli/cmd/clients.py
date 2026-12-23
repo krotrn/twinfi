@@ -111,14 +111,12 @@ def _pause(client: str, pause: bool) -> int:
         running = hotspot.current()
         profile = running.profile if running else None
         changed = hotspot.remember_paused(mac, pause, profile)
-        failed = mac in hotspot.sync_paused()[2]
+        failed = hotspot.sync_paused()[2].get(mac)
         if pause and failed and changed:  # don't claim, now or at the next start, what can't be done
             hotspot.remember_paused(mac, False, profile)
         when = (model.profile_or_active(store.load(), profile)["client_downtime"] or {}).get(mac)
     if pause and failed:
-        raise SetupError(
-            f"Could not pause {mac}.", hints=["That needs tc flower support in the kernel (cls_flower, act_police)."]
-        )
+        raise SetupError(failed, hints=["Needs tc flower support in the kernel (cls_flower, act_police)."])
     if pause:
         output.ok(f"Paused {mac}: it has no internet until you resume it")
     elif changed:

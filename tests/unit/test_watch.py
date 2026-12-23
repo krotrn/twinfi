@@ -794,7 +794,7 @@ class DowntimeTests(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         self.said = mock.patch.object(output, "info").start()
         self.warned = mock.patch.object(output, "warn").start()
-        self.sync = mock.patch.object(hotspot, "sync_paused", return_value=([self.TV], [], [])).start()
+        self.sync = mock.patch.object(hotspot, "sync_paused", return_value=([self.TV], [], {})).start()
         self.now = mock.patch.object(live, "local_now", return_value=datetime(2026, 1, 1, 20, 0)).start()
         self.watcher, self.mem, self.st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state()
         state_store.save(self.st)
@@ -816,12 +816,12 @@ class DowntimeTests(unittest.TestCase):
         self.st.paused = {self.TV: 45056}
         self.look()
         self.sync.assert_called_once_with()
-        self.now.return_value, self.sync.return_value = datetime(2026, 1, 2, 7, 0), ([], [self.TV], [])
+        self.now.return_value, self.sync.return_value = datetime(2026, 1, 2, 7, 0), ([], [self.TV], {})
         self.look()
         self.assertIn("internet again", self.said.call_args.args[0])
 
     def test_a_failure_is_said_once_and_tried_again(self) -> None:
-        self.now.return_value, self.sync.return_value = datetime(2026, 1, 1, 21, 0), ([], [], [self.TV])
+        self.now.return_value, self.sync.return_value = datetime(2026, 1, 1, 21, 0), ([], [], {self.TV: "no flower"})
         self.look()
         self.look()
         self.assertEqual((self.sync.call_count, self.warned.call_count), (2, 1))

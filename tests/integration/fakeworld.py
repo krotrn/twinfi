@@ -79,6 +79,7 @@ class World(_World, total=False):
     denied: List[str]  # hostapd_cli deny_acl
     accepted: List[str]
     tc: List[str]  # tc commands
+    clsact: List[str]  # the interfaces with a clsact qdisc
     metered: str  # what `nmcli -g METERED general` prints
     nm_version: str  # what `nmcli --version` reports
     ipv6_uplink: bool  # the computer's own connection has IPv6 (a default route)
@@ -398,6 +399,17 @@ def _rules(rules: List[str], a: List[str]) -> Output:
 
 def tc(w: World, a: List[str]) -> Output:
     w.setdefault("tc", []).append(" ".join(a))
+    if a[0] != "qdisc":
+        return ""
+    attached, dev = w.setdefault("clsact", []), a[a.index("dev") + 1]
+    if a[1] == "show":
+        return "qdisc clsact ffff: parent ffff:fff1" if dev in attached else ""
+    if a[1] == "del":
+        attached.remove(dev)
+    elif dev in attached:
+        fail("Error: Exclusivity flag on, cannot modify.", 2)
+    else:
+        attached.append(dev)
     return ""
 
 
