@@ -301,8 +301,14 @@ def capture_dialog(main: Adw.ApplicationWindow, path: Path, whole: bool = False)
         if whole:
             child = dialog.get_child()
             assert child is not None
-            needed = child.measure(Gtk.Orientation.VERTICAL, child.get_width())[1]
+            # The least height: libadwaita >= 1.6 reports a natural one with room to spare.
+            needed = child.measure(Gtk.Orientation.VERTICAL, child.get_width())[0]
             assert child.get_height() >= needed, f"{path.name}: {child.get_height()} px high, needs {needed}"
+            for area in descendants(child):
+                if isinstance(area, Gtk.ScrolledWindow):
+                    scroll = area.get_vadjustment()
+                    shown, whole_height = scroll.get_page_size(), scroll.get_upper()
+                    assert shown >= whole_height, f"{path.name}: shows {shown:.0f} of {whole_height:.0f} px"
         dialog.force_close()
         pump(0.3)
         return

@@ -53,7 +53,7 @@ class Guide:
         self.window = window
         config = data["config"]
         self._hidden = config["hidden"]
-        self._keep = config["ssid"] != DEFAULT_SSID or config["password_saved"]  # set up before: its password may stay
+        self._keep = config["ssid"] != DEFAULT_SSID or config["configured"]  # set up before: its password may stay
         # Its height is the highest step's: one that follows each step's grows too wide while it changes.
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT)
         self.card = guide_card(detect)
