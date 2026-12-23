@@ -147,7 +147,8 @@ def _places(parent: ast.AST, in_text: Optional[int] = None) -> Iterator[Tuple[as
 
 def _excerpt(before: str, after: str) -> Tuple[str, str]:
     """Both lines, cut to where they differ if they are long (a table is one line here)."""
-    same = len(os.path.commonprefix([before, after]))
+    shorter = min(len(before), len(after))
+    same = next((i for i in range(shorter) if before[i] != after[i]), shorter)
     start = max(0, same - SHOWN // 2) if max(len(before), len(after)) > SHOWN else 0
     more = "…" if start else ""
     return more + before[start : start + SHOWN].strip(), more + after[start : start + SHOWN].strip()
