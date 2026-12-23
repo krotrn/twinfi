@@ -117,7 +117,7 @@ def _pause(client: str, pause: bool) -> int:
         when = (model.profile_or_active(store.load(), profile)["client_downtime"] or {}).get(mac)
     if pause and failed:
         raise SetupError(
-            f"Could not pause {mac}.", hints=["That needs tc flower support in the kernel (cls_flower, act_gact)."]
+            f"Could not pause {mac}.", hints=["That needs tc flower support in the kernel (cls_flower, act_police)."]
         )
     if pause:
         output.ok(f"Paused {mac}: it has no internet until you resume it")
