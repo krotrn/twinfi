@@ -34,6 +34,7 @@ from ..protocols import Window
 from .widgets import Badges, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
+Action = Callable[[TwinfiBackend, str], Result]  # on a device, by its MAC
 
 
 class DevicePage:
@@ -44,6 +45,8 @@ class DevicePage:
         self.close = closed
         self.mac = ""
         self._has_pass = False
+        self._limit_before: Optional[int] = None  # its own limit (kbit/s) and cap (MB) as saved, for Undo
+        self._cap_before: Optional[int] = None
         self._client: Optional[ClientJson] = None  # as last seen: it may leave while the page is open
         self.widget = Adw.PreferencesPage()
         self._build_header()
@@ -221,6 +224,7 @@ class DevicePage:
             self.length.set_selected(PASS_LENGTHS.index("3h"))
         self.name_setting.show(given, start)
         self.limit_row.set_visible(limit is not None)
+        self._limit_before, self._cap_before = limit or None, own_cap
         if limit is not None:
             self.limit_setting.show(str(max(round(limit / 100), 1) * 100) if limit else NO_LIMIT, start)
         self.cap_row.set_visible(caps is not None)
@@ -260,11 +264,19 @@ class DevicePage:
     def _limit(self) -> None:
         self.rate.update()  # what is typed counts without leaving the field
         kbps = self.limit_setting.read()
-        self._act(lambda b, mac: b.unlimit(mac) if kbps == NO_LIMIT else b.limit(mac, int(kbps)))
+        if kbps != NO_LIMIT:
+            self._act(lambda b, mac: b.limit(mac, int(kbps)))
+            return
+        before = self._limit_before
+        self._act(
+            lambda b, mac: b.unlimit(mac), undo=(lambda b, mac: b.limit(mac, before)) if before is not None else None
+        )
 
     def _set_cap(self) -> None:
         value = self._chosen_cap()
-        self._act(lambda b, mac: b.cap(mac, value))
+        before = device_cap_value(self._cap_before)
+        removes = value in ("", "off") and self._cap_before
+        self._act(lambda b, mac: b.cap(mac, value), undo=(lambda b, mac: b.cap(mac, before)) if removes else None)
 
     def _show_pass(self, ends: Optional[str], can_block: bool) -> None:
         """Offer a guest pass, or to call off the one that ``ends`` then."""
@@ -292,9 +304,11 @@ class DevicePage:
             if self.mac == mac:
                 self.close()
 
-        self._act(lambda b, mac: b.disconnect(mac, block=True), done)
+        self._act(lambda b, mac: b.disconnect(mac, block=True), done, undo=lambda b, mac: b.unblock(mac))
 
-    def _act(self, call: Callable[[TwinfiBackend, str], Result], done: Optional[Callable[[], object]] = None) -> None:
-        """Run ``call`` for the device shown now, whichever is shown by the time it runs."""
+    def _act(self, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None) -> None:
+        """Run ``call``, and ``undo`` if asked to, for the device shown now, whichever is shown by then."""
         backend, mac = self.window.backend, self.mac
-        self.window.run_privileged(lambda: call(backend, mac), done)
+        self.window.run_privileged(
+            lambda: call(backend, mac), done, undo=(lambda: undo(backend, mac)) if undo is not None else None
+        )

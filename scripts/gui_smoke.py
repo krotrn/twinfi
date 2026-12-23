@@ -195,6 +195,7 @@ class FakeBackend(TwinfiBackend):
         self._status, self._detect = status, detect
         self.commands: List[Tuple[str, ...]] = []
         self.history: UsageDays = {}
+        self.restart_needed = False  # does the CLI say that what is saved waits for a restart?
 
     def available(self) -> bool:
         return True
@@ -215,6 +216,8 @@ class FakeBackend(TwinfiBackend):
         self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
     ) -> Result:
         self.commands.append(args)
+        if self.restart_needed and args[0] == "config":
+            return Result(True, success, "Restart the hotspot to apply: sudo twinfi restart")
         if args[:3] == ("config", "--json", "--show-password"):
             return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
         return Result(True, success)
@@ -620,6 +623,13 @@ def check_data_cap_rows(page: SettingsPage) -> None:
     page.cap_period.set_selected(DATA_CAP_PERIOD.index("session"))
 
 
+def press_toast(win: TwinfiWindow, label: str) -> None:
+    """Press the button of the last toast, which must say ``label``."""
+    assert win.last_toast is not None and win.last_toast.get_button_label() == label, win.last_toast
+    win.last_toast.emit("button-clicked")
+    pump(0.5)
+
+
 def badges(row: ClientRow) -> List[str]:
     return badge_texts(row.badges)
 
@@ -804,6 +814,8 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     device.apply_limit.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "unlimit", phone), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "limit", phone, "12500"), backend.commands
     check_guest_pass(win, backend, config, out)
 
     # It leaves while its name is typed: the page and the text stay.
@@ -887,6 +899,9 @@ def check_other_device(win: TwinfiWindow, backend: FakeBackend, status: Status, 
     device.block.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "disconnect", laptop, "--block"), backend.commands
+    screenshot(win, out / "undo.png")
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "unblock", laptop), backend.commands
     assert win.clients_page.widget.get_visible_child_name() == "list", "still on a blocked device's page"
     open_device(win, laptop)
     status["hotspot"], status["clients"] = None, []
@@ -904,6 +919,8 @@ def check_saved_caps(win: TwinfiWindow, backend: FakeBackend, mac: str, status: 
     page.uncap_buttons[tv].emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "uncap", tv), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "cap", tv, "off"), backend.commands
 
     # The running hotspot's profile isn't the active one: its caps aren't known, so none are shown.
     assert status["hotspot"] is not None
@@ -1085,6 +1102,20 @@ def check_other_saves(page: SettingsPage, backend: FakeBackend) -> None:
     assert not page.password.get_text(), "the password is still in its field"
 
 
+def check_restart_now(win: TwinfiWindow, backend: FakeBackend, out: Path) -> None:
+    """A saved change that waits for a restart comes with a button for it."""
+    page = win.settings_page
+    backend.restart_needed = True  # the CLI says so while the hotspot runs
+    page.band.set_selected((page.band.get_selected() + 1) % 3)
+    page._on_save("radio")
+    pump(0.5)
+    page.open("radio")
+    screenshot(win, out / "restart-now.png")
+    press_toast(win, "Restart Now")
+    assert backend.ran("restart"), backend.commands
+    backend.restart_needed = False
+
+
 def check_settings(app: Adw.Application, out: Path) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -1124,6 +1155,7 @@ def check_settings(app: Adw.Application, out: Path) -> None:
     assert not any(change.startswith(("ssid=", "security=", "ipv6=")) for change in saved), saved  # other pages'
     assert page.ssid.get_text() == "Not saved yet", page.ssid.get_text()
     check_other_saves(page, backend)
+    check_restart_now(win, backend, out)
     page._on_generate_password()
     pump(0.5)
     assert backend.ran("config", "--generate-password"), backend.commands
@@ -1221,6 +1253,8 @@ def check_saved_devices(win: TwinfiWindow, backend: FakeBackend, status: Status)
     win.clients_page.unlimit_buttons["12:34:56:78:9a:bc"].emit("clicked")
     pump(0.5)
     assert backend.ran("clients", "unlimit", "12:34:56:78:9a:bc"), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "limit", "12:34:56:78:9a:bc", "2000"), backend.commands
 
 
 def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share_shot: Path) -> None:

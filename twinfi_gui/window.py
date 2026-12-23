@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Callable, Optional, TypeVar
+from typing import Callable, NamedTuple, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -32,6 +32,13 @@ from .protocols import Tray
 from .share import ShareDialog
 
 T = TypeVar("T")
+TOAST_SECONDS = 4
+TOAST_BUTTON_SECONDS = 10  # time to read it and reach its button
+
+
+class ToastButton(NamedTuple):
+    label: str
+    clicked: Callable[[], object]
 
 
 class TwinfiWindow(Adw.ApplicationWindow):
@@ -79,6 +86,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
         self.toasts = Adw.ToastOverlay()
+        self.last_toast: Optional[Adw.Toast] = None
         self.toasts.set_child(self.stack)
         device = self.clients_page.device
         tiles = [
@@ -126,8 +134,14 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.hotspot_page.show_card(self.data, busy)
         self.update_tray()
 
-    def run_privileged(self, work: Callable[[], Result], on_success: Optional[Callable[[], object]] = None) -> None:
-        """Run a privileged backend call, show its outcome as a toast and refresh."""
+    def run_privileged(
+        self,
+        work: Callable[[], Result],
+        on_success: Optional[Callable[[], object]] = None,
+        undo: Optional[Callable[[], Result]] = None,
+    ) -> None:
+        """Run a privileged backend call, show its outcome as a toast and refresh. The toast of a
+        success offers to ``undo`` it, or to restart the hotspot if the change waits for that."""
         if self.busy:
             self.toast("Please wait for the current action to finish.")
             return
@@ -135,13 +149,19 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         def done(result: Result) -> None:
             self.set_busy(False)
+            offer = ("Restart Now", self.backend.restart) if result.restart else None
+            if result.ok and undo is not None:
+                offer = ("Undo", undo)
             if result.message:
-                self.toast(result.message)
+                self.toast(result.message, self._offer(*offer) if offer else None)
             if result.ok and on_success:
                 on_success()
             self.refresh()
 
         self.run_async(work, done, failed_result)
+
+    def _offer(self, label: str, work: Callable[[], Result]) -> ToastButton:
+        return ToastButton(label, lambda: self.run_privileged(work))
 
     # ── refresh ───────────────────────────────────────────────────────────────
 
@@ -223,13 +243,18 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     # ── helpers for pages ─────────────────────────────────────────────────────
 
-    def toast(self, message: str) -> None:
+    def toast(self, message: str, button: Optional[ToastButton] = None) -> None:
         if not self.get_visible():
             # Hidden in the tray: a desktop notification instead of a toast.
             self._notify("twinfi", message)
             return
         toast = Adw.Toast.new(esc(message))
-        toast.set_timeout(4)
+        toast.set_timeout(TOAST_SECONDS if button is None else TOAST_BUTTON_SECONDS)
+        if button is not None:
+            toast.set_button_label(button.label)
+            toast.set_priority(Adw.ToastPriority.HIGH)  # now, not after the toasts still waiting
+            toast.connect("button-clicked", lambda *_: button.clicked())
+        self.last_toast = toast
         self.toasts.add_toast(toast)
 
     def tell(self, message: str, notification_id: str) -> None:

@@ -65,7 +65,11 @@ def cmd_start(args: Args) -> int:
         output.info("No hotspot to restore after sleep.")
         return 0
     _apply_overrides(args)
-    if not args.json:
+    return _start(opts, args.json)
+
+
+def _start(opts: hotspot.StartOptions, as_json: bool) -> int:
+    if not as_json:
         output.head("twinfi — Starting hotspot")
     if hotspot.current() is None:
         guard.stop()  # a watcher still retrying an earlier hotspot would race this start
@@ -75,7 +79,7 @@ def cmd_start(args: Args) -> int:
     if not watching and not guard.service_watches():
         _warn_unwatched(st)
 
-    if args.json:
+    if as_json:
         document: StartJson = {"hotspot": st.to_dict(), "method": result.strategy.name}
         print(json.dumps(document, indent=2))
     else:
@@ -151,6 +155,16 @@ def cmd_stop(args: Args) -> int:
         output.ok(f"Hotspot '{st.ssid}' on {st.ap_interface} stopped.")
     output.blank()
     return 0
+
+
+def cmd_restart(args: Args) -> int:
+    """Stop and start with what the hotspot was started with, and the active profile as it is now."""
+    running = hotspot.current()
+    cmd_stop(args)
+    opts = _options(args)
+    if running is not None:
+        opts = hotspot.with_resume_options(opts, {**running.start_options, "profile": None})
+    return _start(opts, args.json)
 
 
 def cmd_run(args: Args) -> int:

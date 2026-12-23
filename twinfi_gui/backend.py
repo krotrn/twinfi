@@ -28,6 +28,7 @@ class Result:
     stdout: str = ""
     stderr: str = ""  # a success's warnings
     config: Optional[ConfigJson] = None  # from secrets()
+    restart: bool = False  # what was saved waits for the running hotspot's restart
 
 
 def strip_ansi(text: str) -> str:
@@ -136,9 +137,15 @@ class TwinfiBackend:
         return Result(False, first_error(proc.stderr or proc.stdout))
 
     def _changed(self, result: Result) -> Result:
-        """Say so when the change waits for a restart (the CLI tells, knowing what changed)."""
-        if result.ok and "Restart the hotspot to apply" in result.stdout:
+        """Say so when the change waits for a restart."""
+        if self._waits(result).restart:
             result.message = f"{result.message} Restart the hotspot to use them."
+        return result
+
+    @staticmethod
+    def _waits(result: Result) -> Result:
+        """Note whether the change waits for a restart (the CLI tells, knowing what changed and what runs)."""
+        result.restart = result.ok and "Restart the hotspot to apply" in result.stdout
         return result
 
     def _watched(self, result: Result) -> Result:
@@ -155,6 +162,9 @@ class TwinfiBackend:
 
     def stop(self) -> Result:
         return self.privileged("stop", success="Hotspot stopped.")
+
+    def restart(self) -> Result:
+        return self.privileged("restart", success="Hotspot restarted.", timeout=240)  # a stop and a start
 
     def secrets(self) -> Result:
         """Active profile settings including the password (asks for authentication)."""
@@ -181,16 +191,17 @@ class TwinfiBackend:
         return self._changed(self.privileged(*args, stdin=stdin, success=success))
 
     def generate_password(self) -> Result:
-        return self.privileged(
-            "config", "--generate-password", success="New password set. A running hotspot uses it after a restart."
-        )
+        result = self._waits(self.privileged("config", "--generate-password", success="New password set."))
+        if result.restart:
+            result.message = "New password set. Restart the hotspot to use it."
+        return result
 
     def delete_profile(self, name: str) -> Result:
         return self.privileged("profile", "delete", name, success=f"Deleted profile “{name}”.")
 
     def use_profile(self, name: str) -> Result:
-        result = self.privileged("profile", "use", name, success=f"Using profile “{name}”.")
-        if result.ok and "Restart the hotspot to apply" in result.stdout:
+        result = self._waits(self.privileged("profile", "use", name, success=f"Using profile “{name}”."))
+        if result.restart:
             result.message = f"Using profile “{name}” from the next start."
         return result
 
