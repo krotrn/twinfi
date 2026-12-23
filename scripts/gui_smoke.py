@@ -1038,6 +1038,14 @@ def check_widths(app: Adw.Application, out: Path) -> None:
         win.close()
 
 
+def check_method_notes(page: SettingsPage) -> None:
+    """With Wi-Fi Direct chosen, the rows say there is no WPA3, but IPv6."""
+    page.security.set_selected(0)
+    page.method.set_selected(3)
+    assert "if this computer has it" in (page.ipv6_row.get_subtitle() or ""), page.ipv6_row.get_subtitle()
+    assert "WPA2 only" in (page.security.get_subtitle() or ""), page.security.get_subtitle()
+
+
 def check_settings(app: Adw.Application) -> None:
     """Security, the allowlist, a new password and profile deletion reach the CLI."""
     from twinfi_gui.helpers import METERED, SECURITY
@@ -1065,6 +1073,7 @@ def check_settings(app: Adw.Application) -> None:
     page.metered.set_selected(METERED.index("yes"))
     page.idle_stop.set_selected(page._idle_choices.index("off"))
     page.isolate.set_active(False)
+    page.ipv6.set_active(True)
     check_data_cap_rows(page)
     page._on_save()
     pump(0.5)
@@ -1072,7 +1081,7 @@ def check_settings(app: Adw.Application) -> None:
     assert saved and "security=auto" in saved, saved
     assert "metered=yes" in saved, saved
     assert "idle_stop=off" in saved, saved
-    assert "isolate=no" in saved, saved
+    assert "isolate=no" in saved and "ipv6=yes" in saved, saved
     assert "data_cap=2000" in saved, saved
     assert "data_cap_period=session" in saved, saved
     assert "allowed_macs=aa:bb:cc:dd:ee:ff,11:22:33:44:55:66" in saved, saved
@@ -1080,10 +1089,7 @@ def check_settings(app: Adw.Application) -> None:
     page._on_generate_password()
     pump(0.5)
     assert backend.ran("config", "--generate-password"), backend.commands
-    # Wi-Fi Direct can't offer WPA3: the Security row says so.
-    page.security.set_selected(0)
-    page.method.set_selected(3)
-    assert "WPA2 only" in (page.security.get_subtitle() or ""), page.security.get_subtitle()
+    check_method_notes(page)
     check_profile_delete(page, backend)
 
     # A background task that crashes must not leave the window busy.
