@@ -33,6 +33,11 @@ All notable changes to this project are documented here. The format follows
 - `status --json` and `clients --json` report each device's data cap and what
   counts against it (`cap_bytes`, `cap_used_bytes`).
 
+### Changed
+
+- CI requires 97 % test coverage, up from 94 %. `make mutate` shows which
+  small changes to a module its tests don't notice (see `CONTRIBUTING.md`).
+
 ### Fixed
 
 - `twinfi stop` after a start that was killed before it saved its state now

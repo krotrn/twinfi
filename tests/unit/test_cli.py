@@ -1,5 +1,6 @@
 import argparse
 import io
+import tempfile
 import unittest
 import unittest.mock as mock
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -400,6 +401,35 @@ class UsbCommandTests(unittest.TestCase):
             [(d.vid, d.interface) for d in devices], [("0e8d", "wlx00"), ("1234", None), ("abcd", "wlx01")]
         )
         self.assertEqual(devices[0].driver, "driver_t")
+
+    def scan(self, root: Path, lsusb: str = "") -> List[UsbWifiDevice]:
+        FakeShell().on("lsusb", stdout=lsusb).install(self)
+        with mock.patch.object(hw_usb, "Path", side_effect=lambda _: root):
+            return hw_usb.scan_usb_wifi()
+
+    def plug_in(self, root: Path, port: str, vid: str, pid: str, **attributes: str) -> Path:
+        """A device directory as in sysfs, with no interfaces yet."""
+        (root / port).mkdir(parents=True)
+        for name, value in {"idVendor": vid, "idProduct": pid, **attributes}.items():
+            (root / port / name).write_text(value + "\n")
+        return root / port
+
+    def test_scan_sysfs_without_what_is_usually_there(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "devices"
+            self.assertEqual(self.scan(root), [])  # no USB at all
+            (root / "1-0:1.0").mkdir(parents=True)  # a hub's interface: no idVendor
+            self.plug_in(root, "1-1", "0E8D", "7961")  # no busnum: known by its chipset, without a name
+            named = self.plug_in(root, "1-2", "1234", "5678", busnum="1", devnum="7")  # no interfaces: go by the name
+            (self.plug_in(root, "1-3", "0e8d", "7612") / "1-3:1.0" / "net").mkdir(parents=True)  # no driver has it yet
+            lsusb = "junk\nBus 001 Device 007: ID 1234:5678 Acme WLAN Adapter\n"
+            devices = self.scan(root, lsusb)
+            self.assertEqual(
+                [(d.vid, d.name) for d in devices], [("0e8d", ""), ("1234", "Acme WLAN Adapter"), ("0e8d", "")]
+            )
+            self.assertEqual({(d.interface, d.driver) for d in devices}, {(None, None)})
+            (named / "1-2:1.0" / "net" / "wlx9").mkdir(parents=True)  # an interface, but no driver link
+            self.assertEqual([(d.interface, d.driver) for d in self.scan(root, lsusb)][1], ("wlx9", None))
 
 
 class ServiceCommandTests(unittest.TestCase):

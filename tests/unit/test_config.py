@@ -14,6 +14,41 @@ from twinfi_cli.core.errors import UsageError
 
 
 class ValidateTests(unittest.TestCase):
+    def test_the_first_and_last_values_allowed(self) -> None:
+        for check, inside, outside in (
+            (validate.ssid, ("x", "é" * 16), ("", "é" * 16 + "x")),  # 32 bytes, not characters
+            (
+                validate.password,
+                ("a" * 8, "a" * 63, " passw~rd"),
+                ("a" * 7, "a" * 64 + "g", "passw\x7frd", "pass\x1fword"),
+            ),
+            (validate.channel, ("1", "196"), ("0", "197")),
+            (validate.device_name, ("x", "x" * 40), ("", "x" * 41)),
+        ):
+            for value in inside:
+                self.assertEqual(check(value), value)
+            for value in outside:
+                with self.subTest(value), self.assertRaises(UsageError):
+                    check(value)
+        for number, first, last in (
+            (validate.kbps, "1", "10000000"),
+            (validate.idle_stop, "1", "1440"),
+            (validate.data_cap, "1", "1000000"),
+            (validate.pass_length, "1", "43200"),  # 30 days
+        ):
+            self.assertEqual((number(first), number(last)), (int(first), int(last)))
+            with self.subTest(last), self.assertRaises(UsageError):
+                number(str(int(last) + 1))
+
+    def test_a_cleared_setting_goes_back_to_its_default(self) -> None:
+        for key in ("hidden", "isolate", "ipv6"):
+            self.assertIs(validate.profile_value(key, "none"), False)
+        self.assertEqual(validate.profile_value("channel", " AUTO "), "auto")
+        self.assertEqual(validate.profile_value("data_cap_period", None), "session")
+
+    def test_band_names(self) -> None:
+        self.assertEqual((validate.band_name("a"), validate.band_name("bg")), ("5 GHz", "2.4 GHz"))
+
     def test_ssid(self) -> None:
         self.assertEqual(validate.ssid("Home"), "Home")
         for bad in ("", "x" * 33, "a\nb", "é" * 17):

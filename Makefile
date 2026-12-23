@@ -2,12 +2,13 @@
 #
 #   make dev        install the package (editable) + dev tools into the active env
 #   make check      lint + type check + tests with coverage (what CI runs)
+#   make mutate     which changes to MODULE do its TESTS miss? (see CONTRIBUTING.md)
 #
 # Tools run as `$(PYTHON) -m <tool>`, so they come from the same environment
 # as the code under test (e.g. an activated .venv).
 PYTHON ?= python3
 
-.PHONY: dev test coverage lint typecheck lint-ci fmt check gui gui-smoke site clean
+.PHONY: dev test coverage mutate lint typecheck lint-ci fmt check gui gui-smoke site clean
 
 # GTK 4 type stubs for checking the GUI (see the "typing" group in pyproject.toml).
 GI_STUBS = pygobject-stubs==2.20.0
@@ -27,6 +28,11 @@ test:
 coverage: _require-dev
 	$(PYTHON) -m coverage run -m unittest discover -s tests -t .
 	$(PYTHON) -m coverage report
+
+# e.g. make mutate MODULE=twinfi_cli/net/usage.py TESTS=tests.unit.test_usage ARGS="--limit 60"
+mutate:
+	@test -n "$(MODULE)" && test -n "$(TESTS)" || { echo "Usage: make mutate MODULE=path.py TESTS=tests.unit.test_x [ARGS=...]" >&2; exit 2; }
+	$(PYTHON) scripts/mutate.py $(MODULE) $(TESTS) $(ARGS)
 
 lint: _require-dev
 	$(PYTHON) -m ruff check .

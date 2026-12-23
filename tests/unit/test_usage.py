@@ -159,6 +159,9 @@ class HistoryTests(unittest.TestCase):
         noted = pending(3, {"2026-01-01": {PHONE: 1}})
         usage.settle(history, noted)
         self.assertEqual((noted["saves"], noted["days"]), (4, {}))
+        noted = pending(4, {"2026-01-01": {PHONE: 1}})  # counted since that save: not in the history yet
+        usage.settle(history, noted)
+        self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 1}})
         noted = pending(9, {"2026-01-01": {PHONE: 1}})  # the history went (removed by hand): keep the days
         usage.settle(history, noted)
         self.assertEqual(noted["days"], {"2026-01-01": {PHONE: 1}})

@@ -53,13 +53,28 @@ The test suite needs **no root and no WiFi hardware**:
 
 ```bash
 make test       # python -m unittest discover -s tests -t .
-make coverage   # same, with a coverage report (CI requires ≥ 94 %)
+make coverage   # same, with a coverage report (CI requires ≥ 97 %)
 make lint       # ruff check + ruff format --check
 make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts); pyright
 make fmt        # apply formatting
 make gui        # run the desktop app from this checkout
 make gui-smoke  # build every GUI view headlessly (see below)
 ```
+
+Coverage says which code the tests run, not whether they would notice it
+being wrong. `make mutate` finds out for one module: it changes the code a
+little at a time (`<` to `<=`, `and` to `or`, a number, a returned value),
+runs the module's tests on each change, and lists the changes they missed.
+
+```bash
+make mutate MODULE=twinfi_cli/net/usage.py TESTS=tests.unit.test_usage
+make mutate MODULE=twinfi_cli/services/watch.py TESTS=tests.unit.test_watch ARGS="--limit 40"  # a sample: quicker
+```
+
+It works on temporary copies, never your checkout, and isn't part of CI. Some
+of what it lists makes no difference to the program; add a test where it does.
+Use it with unit tests and without root. `python scripts/mutate.py --help` has
+the options.
 
 ### GUI changes
 

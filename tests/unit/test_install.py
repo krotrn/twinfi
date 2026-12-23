@@ -5,11 +5,13 @@ import tempfile
 import threading
 import unittest
 import unittest.mock as mock
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import List, Tuple
 
-from tests.support import FakeShell, as_root, isolate_paths
+from tests.support import FakeShell, as_root, isolate_paths, make_state
 from twinfi_cli import __version__, cli
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError
@@ -92,6 +94,44 @@ class ReleaseTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")), self.assertRaises(SetupError):
             installation.latest_release()
 
+    def test_a_release_without_a_source_archive_has_no_version(self) -> None:
+        sums = f"{'a' * 64}  apsta-1.0.tar.gz\n<html>an error page of three words</html>\n"
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(sums.encode())):
+            with self.assertRaisesRegex(SetupError, "Could not tell the latest release's version"):
+                installation.latest_release()
+
+    def fetch(self, *members: tarfile.TarInfo) -> List[str]:
+        """What ``fetch_source`` leaves in its directory, given an archive of (empty) ``members``."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for member in members:
+                tar.addfile(member, io.BytesIO())
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "dest"
+            dest.mkdir()
+            try:
+                with mock.patch.object(installation, "_download", return_value=buf.getvalue()):
+                    installation.fetch_source("1.0", dest)
+            finally:
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["dest"])  # nothing got out of it
+            return sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
+
+    def test_a_source_without_install_sh_is_refused(self) -> None:
+        with self.assertRaisesRegex(SetupError, "has no install.sh"):
+            self.fetch(tarfile.TarInfo("twinfi-1.0/README.md"))
+
+    def test_unsafe_entries_are_refused_without_the_extraction_filters(self) -> None:
+        script = tarfile.TarInfo("twinfi-1.0/install.sh")
+        link = tarfile.TarInfo("twinfi-1.0/link")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc"
+        old_tarfile = SimpleNamespace(open=tarfile.open)  # Python before 3.10.12: no data_filter
+        with mock.patch.object(installation, "tarfile", old_tarfile), warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # newer ones ask for the filter
+            self.assertEqual(self.fetch(script), ["twinfi-1.0/install.sh"])
+            for unsafe in (tarfile.TarInfo("../out"), tarfile.TarInfo("/tmp/twinfi-out"), link):
+                with self.subTest(unsafe.name), self.assertRaisesRegex(SetupError, "unsafe entry"):
+                    self.fetch(script, unsafe)
+
 
 class PacmanConfTests(unittest.TestCase):
     CONF = "[options]\nHoldPkg = pacman\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n"
@@ -114,6 +154,16 @@ class PacmanConfTests(unittest.TestCase):
 
     def test_unchanged_without_the_section(self) -> None:
         self.assertEqual(installation.without_pacman_repo(self.CONF), self.CONF)
+
+    def test_says_whether_it_removed_anything(self) -> None:
+        isolate_paths(self)
+        self.assertFalse(installation.remove_pacman_repo())  # not a pacman system
+        paths.PACMAN_CONF.parent.mkdir(parents=True)
+        paths.PACMAN_CONF.write_text(self.CONF)
+        self.assertFalse(installation.remove_pacman_repo())
+        paths.PACMAN_CONF.write_text(self.CONF + self.REPO)
+        self.assertTrue(installation.remove_pacman_repo())
+        self.assertEqual(paths.PACMAN_CONF.read_text(), self.CONF)
 
 
 class UpdateTests(unittest.TestCase):
@@ -187,6 +237,28 @@ class UpdateTests(unittest.TestCase):
         self.installed("pacman")
         with mock.patch("os.geteuid", return_value=1000):
             self.assertEqual(run_cli("update")[0], 4)
+
+    def test_a_checkout_is_updated_with_git(self) -> None:
+        self.installed("checkout", Path("/home/u/twinfi"))
+        code, _, err = run_cli("update")
+        self.assertEqual(code, 1)
+        self.assertIn("git -C /home/u/twinfi pull", err)
+        self.visible.assert_not_called()
+
+    def test_a_release_without_a_deb(self) -> None:
+        self.installed("deb")
+        sums = f"{'b' * 64}  twinfi-{NEWER}.tar.gz".encode()
+        with mock.patch.object(installation, "_download", return_value=sums):
+            code, _, err = run_cli("update")
+        self.assertEqual(code, 1)
+        self.assertIn("has no .deb package", err)
+        self.visible.assert_not_called()
+
+    def test_a_running_hotspot_keeps_the_old_version_until_restarted(self) -> None:
+        self.installed("pacman")
+        self.assertNotIn("after a restart", run_cli("update")[1])
+        with mock.patch("twinfi_cli.cmd.install.hotspot.current", return_value=make_state()):
+            self.assertIn("after a restart", run_cli("update")[1])
 
 
 class UninstallTests(unittest.TestCase):
@@ -289,6 +361,33 @@ class UninstallTests(unittest.TestCase):
         self.assertNotEqual(argv[1], str(lib / "install.sh"))  # it deletes the installed one
         self.assertEqual(argv[2:], ["--uninstall"])
         self.assertEqual(self.visible.call_args.kwargs["env"], {"PREFIX": tmp})
+
+    def test_a_source_install_without_install_sh_downloads_it(self) -> None:
+        self.installed("source", Path("/opt/x/lib/twinfi"))  # installed before install.sh kept a copy of itself
+        ran: List[bytes] = []
+
+        def run_visible(argv: List[str], env: object = None) -> shell.Result:
+            ran.append(Path(argv[1]).read_bytes())
+            return shell.Result(argv, 0, "", "")
+
+        self.visible.side_effect = run_visible
+        with mock.patch.object(installation, "_download", return_value=b"#!/bin/bash\n") as download:
+            self.assertEqual(run_cli("uninstall", "-y")[0], 0)
+        self.assertEqual(ran, [b"#!/bin/bash\n"])
+        self.assertTrue(download.call_args.args[0].endswith(f"/v{__version__}/install.sh"))
+
+    def test_a_checkout_is_left_to_the_user(self) -> None:
+        self.installed("checkout", Path("/home/u/twinfi"))
+        code, out, _ = run_cli("uninstall", "-y")
+        self.assertEqual(code, 0)
+        self.visible.assert_not_called()
+        self.assertIn("git checkout in /home/u/twinfi", out)
+        self.assertFalse(paths.CONFIG_DIR.exists())
+
+    def test_stops_the_hotspot_first(self) -> None:
+        self.installed("pip")
+        with mock.patch("twinfi_cli.cmd.install.hotspot.stop", return_value=make_state(ssid="Mine")):
+            self.assertIn("Hotspot 'Mine' stopped", run_cli("uninstall", "-y")[1])
 
     def test_pip_cleans_up_and_says_how_to_remove_the_package(self) -> None:
         self.installed("pip")
