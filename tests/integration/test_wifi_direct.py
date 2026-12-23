@@ -71,7 +71,7 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertFalse(st.same_channel_required)  # the watcher must not chase the WiFi's channel
         self.assertIn("P2P_GROUP_ADD persistent=0 freq=2437", self.wpa.commands)
         self.assertIn("SET_NETWORK 0 mode 3", self.wpa.commands)
-        self.assertEqual(len(self.world["iptables"]), 6)
+        self.assertEqual(len(self.world["iptables"]), 7)
         password = self.config_json("--show-password").get("password")
         assert password is not None
         self.assertIn(f'SET_NETWORK 0 psk "{password}"', self.wpa.commands)
@@ -245,7 +245,7 @@ class AutoBandTests(WifiDirectWorld):
         self.assertEqual((self.running().channel, self.running().band), (6, "bg"))
         self.assertIn("didn't start on 5 GHz", " ".join(self.running().notes))
         self.assertNotIn("Devices without 5 GHz", out)
-        self.assertEqual(len(self.world["iptables"]), 6)  # the failed attempt left nothing behind
+        self.assertEqual(len(self.world["iptables"]), 7)  # the failed attempt left nothing behind
         self.twinfi("stop")
 
     def test_a_chosen_band_or_channel_is_not_swapped_for_another(self) -> None:

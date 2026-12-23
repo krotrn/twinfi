@@ -36,9 +36,12 @@ Only the latest release receives security fixes.
   `accept_ra`, interfaces) are recorded and reverted on stop. What a start
   changes is written down in `/run/twinfi` before it changes it, so a start
   that was killed is undone by the next start or stop.
-- With `ipv6=yes`, this computer forwards IPv6 only for the hotspot: if
-  forwarding was off, nothing else is routed, and nothing from outside is
-  routed to the devices.
+- In hostapd and Wi-Fi Direct modes, this computer forwards only for the
+  hotspot, IPv4 and (with `ipv6=yes`) IPv6: if forwarding was off, nothing
+  between its other networks is routed. If it was on (Docker, a VPN router),
+  other forwarding stays as it was. In the `nmcli` modes NetworkManager turns
+  forwarding on, and twinfi adds no such rule.
+- With `ipv6=yes`, nothing from outside is routed to the devices over IPv6.
 - Privacy: the watcher keeps each device's MAC address and the data it used,
   per day, for 90 days in `/var/lib/twinfi/history.json` (readable by everyone
   on the computer, like `twinfi usage`). Device names you set are in

@@ -288,6 +288,21 @@ written to `/run/twinfi/firewall-shared.json` before it is changed, so if
 twinfi is killed before the state is saved, the next start or stop removes
 it instead of the next start adding a second copy, as with IPv6 below.
 
+If `net.ipv4.ip_forward` was off, the rules also drop anything forwarded that
+isn't the hotspot's (neither in from nor out to its interface), so turning it
+on doesn't make this computer a router between its other networks. If it was
+on, this computer routes already (Docker, virtual machines, a VPN) and other
+forwarding is left alone. The backend's undo data says so (`fenced`), so stop
+removes the rule only if the start added it. Forwarding that a killed start
+left on is turned off first, so the next start still sees it was off and adds
+the rule. Another router started meanwhile (Docker, libvirt) is held back
+until the hotspot stops, unless it puts accept rules of its own before
+twinfi's in iptables, and stop turns forwarding off as it found it: restart
+such a service after. firewalld needs iptables for this rule; if it can't add
+it, the hotspot starts without and a note says so. In the `nmcli` modes
+NetworkManager turns forwarding on and does the NAT itself, so twinfi adds no
+rules there.
+
 With the profile's `isolate` set, the radio stops passing frames between
 devices (hostapd's `ap_isolate`, NetworkManager's `wifi.ap-isolation`), and
 twinfi's firewall rules also drop traffic routed from the hotspot interface
@@ -304,9 +319,8 @@ forwarding on, they also drop anything else routed to the devices and, if
 forwarding was off (Linux then forwards no IPv6 at all, whatever an
 interface's own setting), anything forwarded that isn't the hotspot's, so
 this computer doesn't become a router between its other networks. Another
-IPv6 router started meanwhile (Docker, libvirt) is held back until the
-hotspot stops, and stop turns forwarding off as it found it, as with IPv4:
-restart such a service after. The
+IPv6 router started meanwhile is held back until the hotspot stops, and stop
+turns forwarding off as it found it, as with IPv4 above. The
 rules come before dnsmasq starts, so devices never get a route that leads
 nowhere. Turning on IPv6 forwarding makes the kernel ignore router
 advertisements on interfaces with `accept_ra=1`, so those (and `default`, for
