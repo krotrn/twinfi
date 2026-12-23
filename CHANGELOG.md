@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
 - A page for each connected device in the app: its connection in numbers, how
   much of its data cap it used, its name, speed limit and data cap, and
   disconnecting or blocking it. Choose a device to open it.
+- Guest passes in the app: let a device stay for an hour up to a week on its
+  page, after which it is blocked, or call the pass off, as `twinfi clients
+  guest` does.
 - The app sets or removes a device's own data cap, as `twinfi clients cap` and
   `uncap` do.
 - `status --json` and `clients --json` report each device's data cap and what

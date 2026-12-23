@@ -705,6 +705,7 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     device.apply_limit.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "unlimit", phone), backend.commands
+    check_guest_pass(win, backend, config, out)
 
     # It leaves while its name is typed: the page and the text stay.
     device.name.set_text(" Mia's phone ")
@@ -728,11 +729,47 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_guest_pass(win: TwinfiWindow, backend: FakeBackend, config: StatusConfig, out: Path) -> None:
+    """On the open device page: give a guest pass, then call it off; and one of a device not connected."""
+    page, device, tv = win.clients_page, win.clients_page.device, "12:34:56:78:9a:bc"
+    assert device.guest.get_label() == "Give Pass", device.guest.get_label()
+    device.length.set_selected(3)
+    device.guest.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "guest", device.mac, "1d"), backend.commands
+    ends = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    blocked = "de:ad:be:ef:00:01"  # since its pass was given: no guest any more
+    assert win.data is not None and win.data["hotspot"] is not None
+    hotspot = win.data["hotspot"]
+    hotspot["blocked"] = [blocked]
+    config["guest_passes"] = {device.mac: ends, tv: ends, blocked: ends}
+    win.refresh()
+    pump(0.3)
+    assert badge_texts(device.badges)[-1].startswith("Guest until "), badge_texts(device.badges)
+    assert (device.guest_row.get_subtitle() or "").startswith("Blocked after "), device.guest_row.get_subtitle()
+    screenshot(device.guest_row.get_parent() or device.widget, out / "device-guest.png")
+    hotspot["method"] = "p2p"  # which can't block devices, so can't end a pass
+    win.refresh()
+    pump(0.3)
+    assert "only hostapd mode" in (device.guest_row.get_subtitle() or ""), device.guest_row.get_subtitle()
+    hotspot["method"] = "hostapd"
+    device.guest.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "guest", device.mac, "off"), backend.commands
+    assert set(page.pass_rows) == {tv}, page.pass_rows  # the connected device's is in its row
+    hotspot["blocked"] = []
+    config["guest_passes"] = None
+    page.unpass_buttons[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "guest", tv, "off"), backend.commands
+
+
 def check_other_device(win: TwinfiWindow, backend: FakeBackend, status: Status, laptop: str, out: Path) -> None:
     """After one device's page, another's; then it's blocked, and the hotspot stopped."""
     # It shows its own values, not what was typed for the last one. This one used up its cap.
     device = open_device(win, laptop)
     assert device.name.get_text() == "" and device.rate.get_value() == 0, device.name.get_text()
+    assert device.length.get_selected() == 1, "the last device's guest pass length"
     assert device.bar.get_fraction() == 1 and device.bar.has_css_class("full"), device.bar.get_fraction()
     screenshot(win, out / "device-capped.png")
     # Blocked while another device's page is open by then: that page stays.

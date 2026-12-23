@@ -19,6 +19,7 @@ from ..helpers import (
     device_caps,
     device_icon,
     format_rate,
+    guest_passes,
     saved_device,
     signal_icon,
 )
@@ -52,8 +53,9 @@ class ClientRow:
             row.append(w)
         self.widget.set_child(row)
 
-    def update(self, client: ClientJson, own_cap: Optional[int]) -> None:
-        """``own_cap``: its own data cap in MB, if it has one (0: no cap for it)."""
+    def update(self, client: ClientJson, own_cap: Optional[int], pass_ends: Optional[str]) -> None:
+        """``own_cap``: its own data cap in MB, if it has one (0: no cap for it); ``pass_ends``: when its
+        guest pass does, if it has one."""
         self.icon.set_from_icon_name(device_icon(client))
         self.title.set_label(client_title(client))
         # Without a name, its address tells it from the others.
@@ -64,7 +66,7 @@ class ClientRow:
         self.signal.set_from_icon_name(signal or None)
         self.signal.set_visible(bool(signal))
         self.signal.set_tooltip_text(f"{units.signal_quality(client['signal_dbm']).capitalize()} signal")
-        self.badges.show(client_badges(client, own_cap))
+        self.badges.show(client_badges(client, own_cap, pass_ends))
 
 
 class ClientsPage:
@@ -77,6 +79,8 @@ class ClientsPage:
         self.unlimit_buttons: Dict[str, Gtk.Button] = {}
         self.cap_rows: Dict[str, Adw.ActionRow] = {}
         self.uncap_buttons: Dict[str, Gtk.Button] = {}
+        self.pass_rows: Dict[str, Adw.ActionRow] = {}
+        self.unpass_buttons: Dict[str, Gtk.Button] = {}
         self._listening = False
         self._names: Mapping[str, str] = {}  # MAC -> the name you gave the device
 
@@ -95,10 +99,14 @@ class ClientsPage:
         self.caps = Adw.PreferencesGroup(
             title="Data caps", description="Devices with a cap of their own that aren't connected."
         )
+        self.passes = Adw.PreferencesGroup(
+            title="Guest passes", description="Devices that aren't connected; they may join until the time given."
+        )
         self.page.add(self.group)
         self.page.add(self.blocked)
         self.page.add(self.limits)
         self.page.add(self.caps)
+        self.page.add(self.passes)
         self.widget.add_named(self.page, "list")
         self.device = DevicePage(window, self.show_list)
         self.widget.add_named(self.device.widget, "device")
@@ -151,7 +159,10 @@ class ClientsPage:
         limits = {mac: kbps for mac, kbps in saved.items() if mac not in connected}
         own_caps = device_caps(data) if data else None
         caps = {mac: mb for mac, mb in (own_caps or {}).items() if mac not in connected}
-        if not hotspot and not blocked and not limits and not caps:
+        all_passes = (guest_passes(data) if data else None) or {}
+        passes = {mac: ends for mac, ends in all_passes.items() if mac not in connected and mac not in blocked}
+        saved_any = bool(blocked or limits or caps or passes)
+        if not hotspot and not saved_any:
             self.empty.set_title("Hotspot is off")
             self.empty.set_description("Devices that join your hotspot appear here.")
             self._show("empty")
@@ -160,12 +171,13 @@ class ClientsPage:
         if not hotspot:
             self.empty.set_icon_name("network-wireless-offline-symbolic")
             self._show("list")
-            self._sync_rows([], {})
+            self._sync_rows([], {}, {})
             self._sync_blocked(blocked)
             self._sync_limits(limits)
             self._sync_caps(caps)
+            self._sync_passes(passes)
             return
-        if not clients and not blocked and not limits and not caps:
+        if not clients and not saved_any:
             self.empty.set_icon_name("network-wireless-hotspot-symbolic")
             self.empty.set_title("No devices yet")
             self.empty.set_description(
@@ -176,12 +188,13 @@ class ClientsPage:
         self.empty.set_icon_name("network-wireless-offline-symbolic")
         self._show("list")
 
-        self._sync_rows(clients, own_caps or {})
+        self._sync_rows(clients, own_caps or {}, all_passes)
         self._sync_blocked(blocked)
         self._sync_limits(limits)
         self._sync_caps(caps)
+        self._sync_passes(passes)
 
-    def _sync_rows(self, clients: List[ClientJson], caps: Mapping[str, int]) -> None:
+    def _sync_rows(self, clients: List[ClientJson], caps: Mapping[str, int], passes: Mapping[str, str]) -> None:
         seen = set()
         for client in clients:
             mac = client["mac"]
@@ -190,7 +203,7 @@ class ClientsPage:
                 self.rows[mac] = ClientRow()
                 self.group.add(self.rows[mac].widget)
                 self._listen()
-            self.rows[mac].update(client, caps.get(mac))
+            self.rows[mac].update(client, caps.get(mac), passes.get(mac))
         for mac in list(self.rows):
             if mac not in seen:
                 self.group.remove(self.rows.pop(mac).widget)
@@ -238,6 +251,13 @@ class ClientsPage:
         backend = self.window.backend
         self._sync_saved(
             self.caps, self.cap_rows, self.uncap_buttons, texts, "Remove cap", lambda mac: backend.cap(mac, "")
+        )
+
+    def _sync_passes(self, passes: Mapping[str, str]) -> None:
+        texts = {mac: f"Until {units.moment(ends)}" for mac, ends in passes.items()}
+        backend = self.window.backend
+        self._sync_saved(
+            self.passes, self.pass_rows, self.unpass_buttons, texts, "Call off", lambda mac: backend.guest(mac, "off")
         )
 
     def _sync_saved(

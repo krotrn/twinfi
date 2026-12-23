@@ -207,14 +207,34 @@ def device_cap_options(own: Optional[int], profile: Optional[int]) -> Choices:
     return Choices([Choice("", f"Profile's ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
 
 
-def device_caps(data: Status) -> Optional[Dict[str, int]]:
-    """MAC -> own cap in MB (0: none) in the profile the CLI saves them in: the running hotspot's.
-    None if that isn't the active profile, whose settings are all the status has."""
+def _other_profile_runs(data: Status) -> bool:
+    """Does the hotspot run another profile than the active one, whose settings are all the status has?
+    The CLI saves what you set for a device in the running one."""
     hotspot, config = data["hotspot"], data["config"]
     running = hotspot["profile"] if hotspot else None
-    if running in config["profiles"] and running != config["active_profile"]:
-        return None
-    return config["client_caps"] or {}
+    return running in config["profiles"] and running != config["active_profile"]
+
+
+def device_caps(data: Status) -> Optional[Dict[str, int]]:
+    """MAC -> own cap in MB (0: none) in the running profile; None if they aren't known."""
+    return None if _other_profile_runs(data) else data["config"]["client_caps"] or {}
+
+
+def guest_passes(data: Status) -> Optional[Dict[str, str]]:
+    """MAC -> when its guest pass ends (ISO 8601) in the running profile; None if they aren't known."""
+    return None if _other_profile_runs(data) else data["config"]["guest_passes"] or {}
+
+
+# How long a guest pass can last, as the CLI takes it (validate.pass_length).
+PASS_LENGTHS = Choices(
+    [
+        Choice("1h", "1 hour"),
+        Choice("3h", "3 hours"),
+        Choice("8h", "8 hours"),
+        Choice("1d", "1 day"),
+        Choice("7d", "1 week"),
+    ]
+)
 
 
 _SCHEDULE_DAYS = (
@@ -451,8 +471,9 @@ class Badge(NamedTuple):
     style: str = ""
 
 
-def client_badges(client: ClientJson, own_cap: Optional[int] = None) -> List[Badge]:
-    """The device's limits (``own_cap``: its own data cap in MB; 0: none; None: the profile's)."""
+def client_badges(client: ClientJson, own_cap: Optional[int] = None, pass_ends: Optional[str] = None) -> List[Badge]:
+    """The device's limits (``own_cap``: its own data cap in MB; 0: none; None: the profile's) and
+    guest pass (``pass_ends``: when, if it has one)."""
     limit, badges = client["limit_kbps"], []
     if client["capped"]:
         badges.append(Badge(f"Data cap used, slowed to {format_rate(limit)}", "warning"))
@@ -460,6 +481,8 @@ def client_badges(client: ClientJson, own_cap: Optional[int] = None) -> List[Bad
         badges.append(Badge(f"{format_rate(limit)} limit"))
     if own_cap is not None:
         badges.append(Badge(f"{units.megabytes(own_cap)} cap" if own_cap else "No data cap"))
+    if pass_ends:
+        badges.append(Badge(f"Guest until {units.moment(pass_ends)}"))
     return badges
 
 
@@ -484,7 +507,7 @@ def cap_usage(client: ClientJson, period: Optional[str]) -> Optional[CapUsage]:
 def device_limit(data: Status, client: ClientJson, connected: bool = True) -> Optional[int]:
     """The speed limit you gave the device, in kbit/s; 0: none; None: not known (another profile than
     the active one runs, and the device is slowed for its data cap or no longer ``connected``)."""
-    if device_caps(data) is not None:  # the settings in the status are the running hotspot's
+    if not _other_profile_runs(data):  # the settings in the status are the running hotspot's
         return (data["config"]["client_limits"] or {}).get(client["mac"], 0)
     return None if client["capped"] or not connected else client["limit_kbps"] or 0
 

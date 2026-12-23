@@ -213,6 +213,16 @@ class TwinfiBackend:
         success = "The device has no data cap." if value == "off" else "Data cap set."
         return self._watched(self.privileged("clients", "cap", client, value, success=success))
 
+    def guest(self, client: str, length: str) -> Result:
+        """Let a device stay for ``length`` ("3h"), then have it blocked; "off" calls that off."""
+        success = "Guest pass called off. The device can stay." if length == "off" else "Guest pass given."
+        result = self._watched(self.privileged("clients", "guest", client, length, success=success))
+        if result.ok and "only hostapd mode can end the pass" in result.stderr:
+            result.message = "Saved, but this hotspot can't end it: blocking devices needs hostapd mode."
+        elif result.ok and "had no guest pass" in result.stdout:  # it ended meanwhile
+            result.message = "The guest pass has already ended. If the device is blocked, unblock it."
+        return result
+
     def rename(self, mac: str, name: str) -> Result:
         """Name a device; an empty ``name`` forgets its name."""
         # "--": a name may start with "-" and must not be read as an option.
