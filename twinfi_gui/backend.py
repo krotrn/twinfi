@@ -164,9 +164,17 @@ class TwinfiBackend:
             result.message = "Saved, but on this system only a hotspot started by Start at boot follows it."
         return result
 
-    def start(self, allow_disconnect: bool = False) -> Result:
+    def start(self, allow_disconnect: bool = False, ssid: str = "", password: str = "") -> Result:
+        """Start the hotspot, first saving a new ``ssid`` or ``password`` (over stdin, never on the
+        command line) in the active profile."""
         args = ["start"] + (["--allow-disconnect"] if allow_disconnect else [])
-        return self.privileged(*args, success="Hotspot started.", timeout=180)  # it may try several methods
+        if ssid:
+            args.append(f"--ssid={ssid}")  # in one: it may start with "-"
+        if password:
+            args.append("--password-stdin")
+        stdin = password + "\n" if password else None
+        # It may try several methods.
+        return self.privileged(*args, stdin=stdin, success="Hotspot started.", timeout=180)
 
     def stop(self) -> Result:
         return self.privileged("stop", success="Hotspot stopped.")

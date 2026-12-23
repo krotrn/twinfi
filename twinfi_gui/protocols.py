@@ -61,8 +61,10 @@ class Window(Protocol):
         work: Callable[[], Result],
         on_success: Optional[Callable[[], object]] = None,
         undo: Optional[Callable[[], Result]] = None,
+        on_failure: Optional[Callable[[Result], object]] = None,
     ) -> None:
-        """Run a pkexec ``work`` while busy; report its outcome, offering to ``undo`` it, and refresh."""
+        """Run a pkexec ``work`` while busy; report its outcome, offering to ``undo`` it, and refresh.
+        ``on_failure`` tells a failure in place of the usual message."""
 
     def refresh(self) -> None:
         """Read the status again now."""

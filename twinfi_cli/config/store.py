@@ -13,8 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import secrets as _secrets
-import string
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Mapping, Optional, Union
@@ -112,9 +110,3 @@ def save(config: Config) -> None:
         for name, profile in config["profiles"].items()
     }
     fsutil.atomic_write(paths.CONFIG_PATH, json.dumps(public, indent=2) + "\n", mode=0o644)
-
-
-def generate_password(length: int = 16) -> str:
-    """Random WPA2 passphrase without look-alike characters, easy to type on a phone."""
-    alphabet = "".join(c for c in string.ascii_letters + string.digits if c not in "Il1O0o")
-    return "".join(_secrets.choice(alphabet) for _ in range(length))

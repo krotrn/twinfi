@@ -207,6 +207,7 @@ class FakeBackend(TwinfiBackend):
         self.commands: List[Tuple[str, ...]] = []
         self.history: UsageDays = {}
         self.csv: Optional[str] = "date,device,mac,bytes\n"
+        self.fail_start = ""  # what a start says when it fails
         self.restart_needed = False  # does the CLI say that what is saved waits for a restart?
 
     def available(self) -> bool:
@@ -233,6 +234,8 @@ class FakeBackend(TwinfiBackend):
         self.commands.append(args)
         if self.restart_needed and args[0] == "config":
             return Result(True, success, "Restart the hotspot to apply: sudo twinfi restart")
+        if self.fail_start and args[0] == "start":
+            return Result(False, self.fail_start)
         if args[:3] == ("config", "--json", "--show-password"):
             return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
         return Result(True, success)
@@ -285,8 +288,8 @@ def screenshot(widget: Gtk.Widget, path: Path) -> None:
     raise RuntimeError(f"nothing rendered for {path.name}")
 
 
-def capture_dialog(main: Adw.ApplicationWindow, path: Path) -> None:
-    """Screenshot and close the dialog the main window just opened.
+def capture_dialog(main: Adw.ApplicationWindow, path: Path, whole: bool = False) -> None:
+    """Screenshot and close the dialog the main window just opened; ``whole``: all of it must be in view.
 
     libadwaita >= 1.5 shows Adw.Dialog inside its parent window; older versions
     open a separate window.
@@ -295,6 +298,11 @@ def capture_dialog(main: Adw.ApplicationWindow, path: Path) -> None:
     dialog = main.get_visible_dialog() if hasattr(main, "get_visible_dialog") else None
     if dialog is not None:
         screenshot(dialog, path)  # a window snapshot doesn't include the dialog layer
+        if whole:
+            child = dialog.get_child()
+            assert child is not None
+            needed = child.measure(Gtk.Orientation.VERTICAL, child.get_width())[1]
+            assert child.get_height() >= needed, f"{path.name}: {child.get_height()} px high, needs {needed}"
         dialog.force_close()
         pump(0.3)
         return
@@ -1338,6 +1346,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
+        ("setup guide", lambda: check_guide(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("keyboard shortcuts", lambda: check_shortcuts(app, out)),
         ("about window", lambda: check_about(app, out)),
@@ -1406,7 +1415,7 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     win.show_page("hotspot")
     print("  share dialog", flush=True)
     win.share()
-    capture_dialog(win, share_shot)
+    capture_dialog(win, share_shot, whole=True)
     # A connected device's limit is in its row, not again under Speed limits.
     connected = {c["mac"] for c in status["clients"]}
     assert not connected & set(win.clients_page.limits.rows), win.clients_page.limits.rows
@@ -1414,6 +1423,69 @@ def check_running(win: TwinfiWindow, backend: FakeBackend, status: Status, share
     tv = win.clients_page.limits.rows["12:34:56:78:9a:bc"]
     assert tv.get_title() == "Living room TV", tv.get_title()  # a saved device shows its name
     assert (tv.get_subtitle() or "").startswith("12:34:56:78:9a:bc · Limited to"), tv.get_subtitle()
+
+
+def check_guide(app: Adw.Application, out: Path) -> None:
+    """The setup guide opens by itself once, starts the hotspot with what was chosen and shows how to join."""
+    new = smoke_status(None, config=documents.status_config(ssid="twinfi-hotspot"))
+    backend = FakeBackend(new, DETECT_SINGLE)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(1.0)
+    guide = win.guide
+    assert guide is not None and load_gui_prefs().get("guide_shown") is True, load_gui_prefs()
+    screenshot(guide.dialog.widget, out / "guide-card.png")
+    guide.next.emit("clicked")
+    pump(0.3)
+    assert guide.stack.get_visible_child_name() == "network" and guide.allow_row.get_visible()
+    suggested = guide.password.get_text()
+    assert len(suggested) == 16, suggested
+    guide.password.set_text("short")
+    guide.start.emit("clicked")
+    assert guide.problem.get_visible() and not backend.commands, backend.commands
+    guide.ssid.set_text("Café")
+    guide.password.set_text(suggested)
+    guide.allow.set_active(True)
+    screenshot(guide.dialog.widget, out / "guide-network.png")
+    backend.fail_start = "No WiFi interface found."
+    guide.start.emit("clicked")
+    assert guide.stack.get_visible_child_name() == "starting"
+    pump(0.5)
+    assert guide.stack.get_visible_child_name() == "network" and "No WiFi" in guide.problem.get_label()
+    backend.fail_start = ""
+    guide.start.emit("clicked")
+    pump(0.5)
+    assert backend.ran("start") == ("start", "--allow-disconnect", "--ssid=Café", "--password-stdin"), backend.commands
+    assert guide.stack.get_visible_child_name() == "joined"
+    assert guide.stack.get_width() <= 420, guide.stack.get_width()  # no step makes the dialog wider
+    capture_dialog(win, out / "guide-joined.png", whole=True)
+    win.close()
+
+    check_guide_again(app, backend, out)
+
+
+def check_guide_again(app: Adw.Application, backend: FakeBackend, out: Path) -> None:
+    again = TwinfiWindow(app, backend)  # not a second time, unless asked for
+    again.present()
+    pump(0.8)
+    assert again.guide is None
+    again.activate_action("win.guide", None)
+    pump(0.3)
+    assert again.guide is not None
+    again.guide._close()
+    again.close()
+
+    backend = FakeBackend(*SCENARIOS["off"])  # set up before: its password may stay
+    known = TwinfiWindow(app, backend)
+    known.present()
+    pump(0.8)
+    known.show_guide()
+    assert known.guide is not None and not known.guide.password.get_text() and not known.guide.allow_row.get_visible()
+    known.guide.start.emit("clicked")
+    pump(0.5)
+    assert backend.ran("start") == ("start", f"--ssid={SSID}"), backend.commands
+    capture_dialog(known, out / "guide-share.png", whole=True)
+    known.close()
 
 
 def check_joins(app: Adw.Application) -> None:
