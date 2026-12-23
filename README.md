@@ -51,7 +51,7 @@ Verdict
 </details>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/hotspot.png" alt="twinfi desktop app: hotspot running while Wi-Fi stays connected" width="300">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/app.gif" alt="A tour of the twinfi desktop app: the hotspot running while Wi-Fi stays connected, the connected devices, one device's page, the data used each day, and the settings" width="760">
 </p>
 
 ## Features
@@ -86,8 +86,9 @@ Verdict
 - **Safe by default**: a random password on first start (never a shared
   default), passwords never on a command line, a scoped polkit action for the
   GUI.
-- **Desktop app** (GTK 4/libadwaita) with device management, QR-code sharing
-  and a system tray icon.
+- **Desktop app** (GTK 4/libadwaita) with the speed now, a page for each
+  device, guest passes, data use by day, QR-code sharing and a system tray
+  icon.
 
 ## Install
 
@@ -243,7 +244,7 @@ clients` also shows what it used in all since the hotspot started (USED),
 counted across reconnects while a watcher runs.
 
 Devices often call themselves things like `android-3f2a…`. Give one a name
-with `twinfi clients name` (or *Name* in its menu in the app): it shows in
+with `twinfi clients name` (or *Name* on its page in the app): it shows in
 every list and notification and works wherever twinfi asks for a device, in
 every profile. A device that isn't connected is named by its MAC address;
 `twinfi clients name MAC` with no name forgets the name, and `twinfi clients
@@ -365,19 +366,24 @@ twinfi status --json | jq -r '.clients[].ip'
 ## Desktop app
 
 <p>
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/hotspot.png" alt="Hotspot tab" width="300">
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/devices.png" alt="Devices tab" width="300">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/hotspot.png" alt="Hotspot tab, with the speed over the last 5 minutes" width="400">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/device.png" alt="A device's page: its connection, data cap and data used" width="400">
 </p>
 <p>
-  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/share.png" alt="Share dialog with QR code" width="300">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/usage.png" alt="Usage tab: the data used each day and by device" width="400">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/settings.png" alt="Settings, as a list of pages" width="400">
+</p>
+<p>
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/share.png" alt="Share dialog with QR code" width="400">
   <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/narrow.png" alt="Narrow window with tabs at the bottom" width="170">
 </p>
 
 Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
 
 - **Hotspot**: one button to start/stop, whether you're still connected to
-  your WiFi, devices, data, running time and speed at a glance, a profile switcher, and **Share**: a QR code
-  phones can scan, plus the password.
+  your WiFi, devices, data and running time at a glance, a graph of the speed
+  over the last 5 minutes, a profile switcher, and **Share**: a QR code phones
+  can scan, plus the password.
 - **Devices**: everything connected. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
   limit, data cap, guest pass, disconnecting and blocking. Blocked devices
@@ -385,7 +391,7 @@ Open **Hotspot (twinfi)** from your app menu, or run `twinfi-gtk`.
   aren't connected removed. When a
   device joins, or is slowed for using its data cap, the app says which one,
   with a desktop notification while it's in the tray (turn it off under
-  *Settings*, *Notifications*, *Device news*).
+  *Settings*, *Startup and notifications*).
 - **Usage**: the data used today, in the last 7 and 30 days, each day as a
   graph, and by device, as `twinfi usage` counts it.
 - **Settings**, in short pages: network name, password (or a new random one), band,
