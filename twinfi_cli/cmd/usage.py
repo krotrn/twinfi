@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import csv
 import json
+import sys
 from datetime import date
-from typing import Dict, List, Tuple
+from typing import Dict, List, Mapping, Tuple
 
 from .. import state as state_store
 from .. import units
@@ -34,18 +36,29 @@ def cmd_usage(args: Args) -> int:
     if args.json:
         print(json.dumps(history, indent=2, sort_keys=True))
         return 0
+    names = store.load()["device_names"]
+    if args.csv:
+        _write_csv(history, names)
+        return 0
     day = today()
     totals = [usage.history_totals(history, day, days) for _, days in PERIODS]
     macs = sorted(set().union(*totals), key=lambda mac: (-totals[-1].get(mac, 0), mac))
     if not macs:
         print("No data yet: the hotspot's watcher counts what devices use while the hotspot runs.")
         return 0
-    names = store.load()["device_names"]
     print(f"{'DEVICE':<20} {'MAC':<18} " + " ".join(f"{label:>9}" for label, _ in PERIODS))
     for mac in macs:
         print(f"{names.get(mac, '-')[:20]:<20} {mac:<18} " + _sizes(totals, mac))
     print(f"{'All devices':<20} {'':<18} " + " ".join(f"{_size(sum(t.values())) or '-':>9}" for t in totals))
     return 0
+
+
+def _write_csv(history: usage.History, names: Mapping[str, str]) -> None:
+    """A row per day and device, the oldest day first."""
+    rows = csv.writer(sys.stdout, lineterminator="\n")
+    rows.writerow(("date", "device", "mac", "bytes"))
+    for day, record in sorted(history.items()):
+        rows.writerows((day, names.get(mac, ""), mac, count) for mac, count in sorted(record.items()))
 
 
 def _sizes(totals: List[Dict[str, int]], mac: str) -> str:

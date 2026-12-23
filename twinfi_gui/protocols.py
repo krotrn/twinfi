@@ -70,6 +70,9 @@ class Window(Protocol):
     def toast(self, message: str) -> None:
         """Show a short message (a notification while the window is hidden)."""
 
+    def save_file(self, name: str, text: str) -> None:
+        """Ask where to save ``text``, suggesting ``name``, and save it there."""
+
     def show_page(self, name: str) -> None:
         """Switch to the tab called ``name``."""
 

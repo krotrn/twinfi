@@ -10,7 +10,7 @@ from gi.repository import Adw, Gtk
 from twinfi_cli import units
 from twinfi_cli.schema import Detect, Status, UsageDays
 
-from ..compat import esc
+from ..compat import button_row, esc
 from ..helpers import USAGE_DAYS, DayUse, DeviceUse, daily_usage, day_text, usage_by_device, usage_summary, usage_tiles
 from ..protocols import Window
 from .charts import ChartCard
@@ -53,6 +53,10 @@ class UsagePage:
         self.page.add(self.devices)
         table = Adw.PreferencesGroup()
         table.add(self.days)
+        self.export_row, self.export = button_row(
+            "Export…", self._on_export, subtitle="Save every day kept as a CSV file, for a spreadsheet"
+        )
+        table.add(self.export_row)
         self.page.add(table)
         self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.widget.add_named(self.empty, "empty")
@@ -98,6 +102,15 @@ class UsagePage:
             title, text = "Reading the usage history…", ""
         self.empty.set_title(title)
         self.empty.set_description(text)
+
+    def _on_export(self) -> None:
+        def read(text: Optional[str]) -> None:
+            if text is None:
+                self.window.toast("The usage history could not be read.")
+            else:
+                self.window.save_file(f"twinfi-usage-{date.today().isoformat()}.csv", text)
+
+        self.window.run_async(self.window.backend.usage_csv, read, lambda _exc: None)
 
     @staticmethod
     def _show_rows(

@@ -12,7 +12,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from twinfi_cli.schema import Detect, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
-from .compat import Spinner, app_layout, describe, esc, show_shortcuts_in, toolbar
+from .compat import Spinner, app_layout, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
     POLL_INTERVAL,
@@ -292,6 +292,18 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     def show_page(self, name: str) -> None:
         self.stack.set_visible_child_name(name)
+
+    def save_file(self, name: str, text: str) -> None:
+        """Ask where to save ``text``, suggesting ``name``, and save it there."""
+        ask_where_to_save(self, name, lambda file: self.write_file(file, text))
+
+    def write_file(self, file: Gio.File, text: str) -> None:
+        try:
+            file.replace_contents(text.encode(), None, False, Gio.FileCreateFlags.REPLACE_DESTINATION, None)
+        except GLib.Error as exc:
+            self.toast(f"Could not save the file: {exc.message}")
+            return
+        self.toast(f"Saved {file.get_basename() or 'the file'}.")
 
     def share(self) -> None:
         """Show the share dialog; reading the saved password needs authentication."""

@@ -50,8 +50,14 @@ class Command:
     aliases: Tuple[str, ...] = ()
 
 
-def _json_option(p: argparse.ArgumentParser) -> None:
+def _json_option(p: argparse._ActionsContainer) -> None:
     p.add_argument("--json", action="store_true", help="Machine-readable output")
+
+
+def _usage_arguments(p: argparse.ArgumentParser) -> None:
+    formats = p.add_mutually_exclusive_group()
+    _json_option(formats)
+    formats.add_argument("--csv", action="store_true", help="Every day kept, for a spreadsheet")
 
 
 def _start_options(p: argparse.ArgumentParser) -> None:
@@ -189,7 +195,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command(
         "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
     ),
-    Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _json_option),
+    Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
     Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
     Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),
