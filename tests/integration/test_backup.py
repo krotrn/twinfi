@@ -169,7 +169,7 @@ class BackupTests(FakeWorldTestCase):
     def test_a_usb_stick_without_owners(self) -> None:
         with (
             mock.patch.dict(os.environ, {"SUDO_UID": "1000", "SUDO_GID": "1000"}),
-            mock.patch("twinfi_cli.cmd.backup.os.fchown", side_effect=PermissionError(1, "Operation not permitted")),
+            mock.patch("twinfi_cli.cmd.files.os.fchown", side_effect=PermissionError(1, "Operation not permitted")),
         ):
             self.assertIn("belongs to root", self.ok("backup", str(self.root / "stick.json")))
         self.assertTrue((self.root / "stick.json").read_text())
@@ -183,7 +183,7 @@ class BackupTests(FakeWorldTestCase):
         binary = self.root / "binary"
         binary.write_bytes(b"\xff\xfe")
         self.assertIn("not text", self.twinfi("restore", str(binary))[2])
-        with mock.patch("twinfi_cli.cmd.backup.os.fdopen", side_effect=OSError(28, "No space left on device")):
+        with mock.patch("twinfi_cli.cmd.files.os.fdopen", side_effect=OSError(28, "No space left on device")):
             self.assertIn("No space left", self.twinfi("backup", str(self.root / "full"))[2])
         self.assertFalse((self.root / "full").exists())
 

@@ -85,6 +85,7 @@ def run(
             input=input,
             capture_output=True,
             text=True,
+            errors="replace",  # a log may hold anything
             timeout=timeout,
             env=env,
         )

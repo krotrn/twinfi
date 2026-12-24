@@ -378,6 +378,8 @@ def _nm_connection(w: World, a: List[str]) -> Output:
 
 
 def hostapd(w: World, a: List[str]) -> Output:
+    if a == ["-v"]:
+        fail("hostapd v2.11", 1)  # as it does
     if w["hostapd_fails"]:
         fail("nl80211: Could not configure driver mode", 1)
     conf = Path(a[-1]).read_text()
@@ -394,6 +396,8 @@ def hostapd(w: World, a: List[str]) -> Output:
 
 
 def dnsmasq(w: World, a: List[str]) -> Output:
+    if a == ["--version"]:
+        return "Dnsmasq version 2.91  Copyright (c) 2000-2025 Simon Kelley"
     pidfile = next(x.split("=", 1)[1] for x in a if x.startswith("--pid-file="))
     conf = Path(next(x.split("=", 1)[1] for x in a if x.startswith("--conf-file="))).read_text()
     listening = root() / "proc-net" / "udp"
@@ -448,6 +452,8 @@ def _station_dump(station: Station, iface: str) -> str:
 
 
 def iptables(w: World, a: List[str]) -> Output:
+    if a == ["--version"]:
+        return "iptables v1.8.11 (nf_tables)"
     return _rules(w["iptables"], a)
 
 

@@ -92,6 +92,7 @@ Verdict
 - **Is it slow?** says why, and measures whether the internet or the hotspot is the
   slow part.
 - **Backup** of every setting to a file, and back.
+- **Problem report**: one file for an issue, without your passwords and names.
 - **Fixed addresses and port forwarding**, to reach a game or a server on a
   device from outside the hotspot.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
@@ -730,8 +731,18 @@ language, with the common problems and fixes. For the design, see
 - The service's own log: `journalctl -u twinfi`.
 - In hostapd mode, `journalctl -u twinfi-hostapd -u twinfi-dnsmasq` shows the
   daemons' own logs.
-- Wrong verdict from `twinfi detect`? Please open an issue with
-  `twinfi detect --json` and `iw phy phy0 info`.
+- Still stuck, or a wrong verdict from `twinfi detect`? Make a report soon after it
+  happens, and attach it to a
+  [new issue](https://github.com/krotrn/twinfi/issues/new?template=bug_report.yml):
+
+  ```bash
+  sudo twinfi report        # twinfi-report-DATE.txt; in the app: Report a Problem in the menu
+  ```
+
+  It has versions, what the card can do, the settings, the network's state and the
+  logs. Passwords, and the names and addresses of networks, devices and people, are
+  replaced by words such as `<network 1>`. Read it before you share it: a name
+  twinfi doesn't know could still be in a log.
 
 **Desktop app:**
 

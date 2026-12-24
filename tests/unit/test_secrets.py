@@ -24,6 +24,7 @@ PASSWORD_READERS = {
     "services/live.py",  # hands it to hostapd again with people's own
     "services/lifecycle.py",  # a profile without one cannot start
     "services/overview.py",  # what phones join
+    "services/report.py",  # to take them out of a problem report
     "services/starting.py",  # hands it to hostapd or NetworkManager
     "state.py",  # the running network's join details
 }

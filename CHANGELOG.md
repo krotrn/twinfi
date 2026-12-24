@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `twinfi report`, and *Report a Problem* in the app's menu: one file with what an
+  issue needs (versions, what the card can do, settings, logs), without your
+  passwords and the names and addresses of networks, devices and people.
 - A package for Fedora: `twinfi-*.noarch.rpm` in every release, used by `get.sh`,
   `sudo twinfi update` and `sudo twinfi uninstall`.
 - `twinfi why-slow --speed`, *Measure* in the app under *Is it slow?*, measures the

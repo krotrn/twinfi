@@ -264,6 +264,10 @@ class TwinfiBackend:
         """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""
         return self.privileged("backup", "-", success="")
 
+    def make_report(self) -> Result:
+        """What an issue about a problem needs, names and passwords left out, in the result's ``stdout``."""
+        return self.privileged("report", "-", success="", timeout=300)  # commands may hang
+
     def restore_backup(self, text: str) -> Result:
         return self._restored(self.privileged("restore", "-", stdin=text, timeout=SCHEDULE_TIMEOUT))
 

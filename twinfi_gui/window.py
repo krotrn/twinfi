@@ -5,14 +5,26 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime
 from typing import Callable, List, NamedTuple, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from twinfi_cli import __version__
 from twinfi_cli.schema import ClientJson, Detect, Join, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
-from .compat import Spinner, app_layout, ask_what_to_open, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
+from .compat import (
+    Spinner,
+    app_layout,
+    ask_what_to_open,
+    ask_where_to_save,
+    describe,
+    esc,
+    open_address,
+    show_shortcuts_in,
+    toolbar,
+)
 from .guide import Guide
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
@@ -27,6 +39,7 @@ from .helpers import (
     capped_message,
     joined_message,
     load_gui_prefs,
+    new_issue_url,
     new_message,
     news_choice,
     save_gui_prefs,
@@ -115,6 +128,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         menu.append("Refresh", "win.refresh")
         menu.append("Setup Guide…", "win.guide")
         menu.append("Keyboard Shortcuts", "win.show-help-overlay")
+        menu.append("Report a Problem…", "win.report")
         menu.append("About twinfi", "app.about")
         menu.append("Quit", "app.quit")
         button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu")
@@ -140,7 +154,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
         page.connect("activate", show)
         guide = Gio.SimpleAction.new("guide", None)
         guide.connect("activate", lambda *_: self.show_guide())
-        for action in (refresh, page, guide):
+        report = Gio.SimpleAction.new("report", None)
+        report.connect("activate", lambda *_: self.report_problem())
+        for action in (refresh, page, guide, report):
             self.add_action(action)
         show_shortcuts_in(self)
 
@@ -381,12 +397,35 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.show_page("clients")
         self.clients_page.open_device(mac)
 
-    def save_file(self, name: str, text: str, private: bool = False) -> None:
-        """Ask where to save ``text``, suggesting ``name``, and save it there."""
-        ask_where_to_save(self, name, lambda file: self.write_file(file, text, private))
+    def report_problem(self) -> None:
+        """Save what an issue about a problem needs, and offer to write one."""
+        made: List[Result] = []
 
-    def write_file(self, file: Gio.File, text: str, private: bool = False) -> None:
-        """Save ``text`` in ``file``; ``private``: only this user may read it."""
+        def work() -> Result:
+            made.append(self.backend.make_report())
+            return made[-1]
+
+        def saved(name: str) -> None:
+            button = ToastButton("New Issue", lambda: open_address(self, new_issue_url(__version__)))
+            self.toast(f"Saved {name}. Read it, then attach it to an issue.", button)
+
+        def keep() -> None:
+            name = f"twinfi-report-{datetime.now():%Y-%m-%d-%H%M%S}.txt"
+            self.save_file(name, made[-1].stdout, private=True, saved=saved)
+
+        self.run_privileged(work, keep)
+
+    def save_file(
+        self, name: str, text: str, private: bool = False, saved: Optional[Callable[[str], object]] = None
+    ) -> None:
+        """Ask where to save ``text``, suggesting ``name``, and save it there."""
+        ask_where_to_save(self, name, lambda file: self.write_file(file, text, private, saved))
+
+    def write_file(
+        self, file: Gio.File, text: str, private: bool = False, saved: Optional[Callable[[str], object]] = None
+    ) -> None:
+        """Save ``text`` in ``file``; ``private``: only this user may read it. ``saved`` gets the file's
+        name instead of the usual toast."""
         flags = Gio.FileCreateFlags.REPLACE_DESTINATION
         if private:
             flags |= Gio.FileCreateFlags.PRIVATE
@@ -395,7 +434,11 @@ class TwinfiWindow(Adw.ApplicationWindow):
         except GLib.Error as exc:
             self.toast(f"Could not save the file: {exc.message}")
             return
-        self.toast(f"Saved {file.get_basename() or 'the file'}.")
+        name = file.get_basename() or "the file"
+        if saved is not None:
+            saved(name)
+        else:
+            self.toast(f"Saved {name}.")
 
     def open_file(self, chosen: Callable[[str], object]) -> None:
         """Ask for a file, and call ``chosen`` with the text in it."""

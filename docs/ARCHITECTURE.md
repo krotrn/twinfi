@@ -10,7 +10,7 @@ flowchart TD
     CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>report.py: a problem report, redact.py: with no one in it<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
@@ -158,6 +158,17 @@ Configuration (`/etc/twinfi/config.json`, world-readable) and secrets
 
 `services/backup.py` puts all of them, and the schedule, in one document and back.
 `store.replace()` writes the files all or none.
+
+### A problem report gives no one away
+
+`services/report.py` collects what an issue needs, each part on its own: one that
+fails says so in its place, and no lock is taken, as a stuck command may hold it.
+All of it goes through one `Redactor` (`services/redact.py`) as text, so a new part
+can't be forgotten. It takes out the passwords and names twinfi knows, however they
+are written (in JSON, as `iw` escapes them), those that logs name (`SSID='…'`), and
+whatever looks like a MAC, a public or IPv6 address, a key or a UUID. The same thing
+gets the same number everywhere. Private IPv4 addresses stay: they are needed to
+follow the routes, and are the same in every home.
 
 ### Processes are supervised
 
