@@ -32,7 +32,9 @@ uninstall() {
     fi
     "$BIN/twinfi" schedule off >/dev/null 2>&1 || true
     "$BIN/twinfi" stop >/dev/null 2>&1 || true
-    rm -rf "$LIB"
+    rm -rf "$LIB" \
+           /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io \
+           /usr/share/plasma/plasmoids/com.github.twinfi.plasma
     rm -f "$BIN/twinfi" "$BIN/twinfi-gtk" "$BIN/apsta" \
           /etc/systemd/system/twinfi.service \
           /usr/lib/systemd/system-sleep/twinfi-sleep \
@@ -138,6 +140,9 @@ if command -v gtk-update-icon-cache >/dev/null; then
     gtk-update-icon-cache -q /usr/share/icons/hicolor || true
 fi
 say "✔" "desktop entry and icon"
+
+"$SRC/panel/install.sh" /usr/share "$BIN/twinfi"
+say "✔" "GNOME and Plasma panel toggles (off until you turn them on, see README)"
 
 completion() {  # completion <shell> <file>: install it when that shell is installed
     if command -v "$1" >/dev/null 2>&1 && "$BIN/twinfi" completion "$1" | install -Dm644 /dev/stdin "$2"; then

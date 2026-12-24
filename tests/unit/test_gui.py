@@ -1420,6 +1420,7 @@ class BackendTests(unittest.TestCase):
             (completed(127, err="Error executing command as another user: Not authorized"), "Not authorized."),
             (completed(127, err="==== AUTHENTICATION FAILED ===\nNo authentication agent found."), "No polkit"),
             (completed(1, err="  ✘  Could not start the hotspot.\n     hint"), "Could not start the hotspot."),
+            (completed(1, err="  ⚠  Cleaned up.\n     hint\n  ✘  No Wi-Fi card.\n"), "No Wi-Fi card."),
             (completed(3, out="", err=""), "Unknown error"),
         ]
         for proc, message in cases:

@@ -55,7 +55,7 @@ jobs:
       - name: Shell scripts (POSIX sh)
         uses: docker://koalaman/shellcheck:v0.11.0
         with:
-          args: -s sh get.sh twinfi_cli/data/twinfi-sleep twinfi_cli/data/twinfi.runit tests/runtime/udhcpc.sh
+          args: -s sh get.sh twinfi_cli/data/twinfi-sleep twinfi_cli/data/twinfi.runit panel/install.sh tests/runtime/udhcpc.sh
 
       - name: Shell scripts (bash)
         uses: docker://koalaman/shellcheck:v0.11.0

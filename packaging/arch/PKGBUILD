@@ -58,6 +58,7 @@ package() {
   install -Dm644 twinfi_gui/data/icons/hicolor/symbolic/apps/com.github.twinfi.Gtk-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/symbolic/apps/"
   install -Dm644 twinfi_gui/data/icons/hicolor/symbolic/apps/com.github.twinfi.Gtk-off-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/symbolic/apps/"
   install -Dm644 twinfi_gui/data/icons/hicolor/symbolic/apps/com.github.twinfi.Gtk-error-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/symbolic/apps/"
+  panel/install.sh "$pkgdir/usr/share"
   python -m twinfi_cli completion bash | install -Dm644 /dev/stdin "$pkgdir/usr/share/bash-completion/completions/twinfi"
   python -m twinfi_cli completion zsh | install -Dm644 /dev/stdin "$pkgdir/usr/share/zsh/site-functions/_twinfi"
   install -Dm644 packaging/zsh/_apsta -t "$pkgdir/usr/share/zsh/site-functions/"
