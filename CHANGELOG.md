@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Passwords for people: `twinfi people add Ana` gives someone a password (and QR
+  code) of their own. `twinfi people remove Ana` makes it stop working and
+  disconnects only their devices. In the app: *Settings → People*. With these the
+  hotspot uses WPA2, because WPA3 can't tell several passwords apart.
 - Ad and site blocking: `twinfi sites block example.com` for everyone, `twinfi
   sites block tiktok --device tablet` for one device, `twinfi sites ads on` for
   ads and trackers. In the app: *Settings → Blocked sites*, and each device's page.

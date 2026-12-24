@@ -10,7 +10,7 @@ from twinfi_cli.config import sites
 from twinfi_cli.schema import Status
 
 from ..compat import EntryField, describe, esc, switch_row
-from ..helpers import ad_list_text, blocked_sites, site_options, sites_locked, sites_problem, typed_site
+from ..helpers import ad_list_text, blocked_sites, other_profile_runs, site_options, sites_problem, typed_site
 from ..protocols import Window
 
 ACTIVE = "notify::active"
@@ -138,7 +138,7 @@ class SitesPage:
         problem = sites_problem(data)
         self.note.set_visible(problem is not None)
         for part in (self.ads_row, self.update_row, self.everyone.group):
-            part.set_sensitive(not sites_locked(data))
+            part.set_sensitive(not other_profile_runs(data))
         self.note.set_subtitle(problem or "")
         self.everyone.show(blocked_sites(data, None))
 

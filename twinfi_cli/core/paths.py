@@ -28,6 +28,7 @@ SCREEN_TIME = DATA_DIR / "screen-time.json"  # the watcher: how long devices wit
 AD_LIST = DATA_DIR / "ads.txt"  # the names twinfi sites ads downloaded
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
+PEOPLE_PATH = CONFIG_DIR / "people.json"  # people's own passwords, root only
 
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")
@@ -51,6 +52,8 @@ SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
 HOSTAPD_ACCEPT = RUN_DIR / "hostapd.accept"  # MAC allowlist
 HOSTAPD_DENY = RUN_DIR / "hostapd.deny"  # devices blocked before a restart
+HOSTAPD_PSKS = RUN_DIR / "hostapd.psks"  # people's own keys, root only
+PEOPLE_SEEN = RUN_DIR / "people-seen.json"  # MAC -> whose password it joined with
 HOSTAPD_CTRL_DIR = RUN_DIR / "hostapd"
 HOSTAPD_PID = RUN_DIR / "hostapd.pid"
 DNSMASQ_CONF = RUN_DIR / "dnsmasq.conf"

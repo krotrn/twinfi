@@ -153,7 +153,8 @@ and the notes explaining the choices made at start (below).
 `/run` is a tmpfs, so a crash or reboot can't leave a stale "running" record.
 On start, a recorded hotspot that is no longer alive is cleaned up first.
 Configuration (`/etc/twinfi/config.json`, world-readable) and secrets
-(`/etc/twinfi/secrets.json`, 0600) are separate and written atomically.
+(`/etc/twinfi/secrets.json` and, for people with one of their own, `people.json`,
+0600) are separate and written atomically.
 
 ### Processes are supervised
 

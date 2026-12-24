@@ -16,7 +16,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import List, Mapping, Optional, Sequence
 
-from twinfi_cli.schema import ConfigJson, Detect, Status, UsageDays, conforms
+from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, Status, UsageDays, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -28,6 +28,8 @@ class Result:
     stdout: str = ""
     stderr: str = ""  # a success's warnings
     config: Optional[ConfigJson] = None  # from secrets()
+    join: Optional[Join] = None  # from add_person() and show_person()
+    problem: str = ""  # why that password doesn't work now
     restart: bool = False  # what was saved waits for the running hotspot's restart
 
 
@@ -195,6 +197,36 @@ class TwinfiBackend:
                 return Result(False, "Could not read the configuration.")
             result.config = data
         return result
+
+    def add_person(self, name: str) -> Result:
+        """Give ``name`` a password of their own; the result's ``join`` has it."""
+        result = self._joined(self.privileged("people", "add", "--json", "--", name, success=f"{name} can join now."))
+        if result.problem:
+            result.message = result.problem
+        return result
+
+    def show_person(self, name: str) -> Result:
+        return self._joined(self.privileged("people", "show", "--json", "--", name, success=""))
+
+    def _joined(self, result: Result) -> Result:
+        if not result.ok:
+            return result
+        try:
+            data: object = json.loads(result.stdout)
+        except ValueError:
+            data = None
+        if not conforms(data, PersonJson):
+            return Result(False, "Could not read the password.")
+        result.join = data["join"]
+        self._waits(result)
+        result.problem = (
+            "This password works once the hotspot is restarted." if result.restart else data["problem"] or ""
+        )
+        return result
+
+    def remove_person(self, name: str) -> Result:
+        """Make the password of ``name`` stop working; their devices are disconnected."""
+        return self.privileged("people", "remove", "--", name, success=f"The password of {name} doesn't work any more.")
 
     def set_config(self, changes: Mapping[str, str], password: str = "", success: str = "Settings saved.") -> Result:
         """Save settings of the active profile, e.g. {"band": "a"}, as ``twinfi config --set`` takes

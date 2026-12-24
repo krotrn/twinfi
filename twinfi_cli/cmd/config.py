@@ -18,7 +18,7 @@ from ..schema import Config, ConfigJson
 from ..services import guard, hotspot
 from .args import Args
 
-SETTABLE = model.PROFILE_KEYS + ("active_profile",)
+SETTABLE = tuple(key for key in model.PROFILE_KEYS if key != "people") + ("active_profile",)  # people: twinfi people
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 ADDRESS_KEYS = {"client_addresses", "port_forwards"}
 RULE_KEYS = ADDRESS_KEYS | {"block_ads", "blocked_sites", "client_blocked_sites"}  # DHCP, DNS and ports
@@ -124,6 +124,7 @@ def unset_text(key: str) -> str:
         "blocked_sites": "(none)",
         "client_blocked_sites": "(none)",
         "guest_passes": "(none)",
+        "people": "(everyone uses the password)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
         "total_cap": "(off: no cap)",
@@ -149,6 +150,8 @@ def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
         if not name:
             raise UsageError("active_profile needs a profile name.", hints=["List profiles: twinfi profile list"])
         model.use_profile(config, name)
+    if settings.get("password") in store.load_people(model.active_name(config)).values():
+        raise UsageError("Someone has that password as their own (twinfi people): choose another.")
     passes = dict(config["guest_passes"] or {})
     for key, value in settings.items():
         model.set_field(config, key, value)

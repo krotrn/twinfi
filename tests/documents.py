@@ -65,6 +65,7 @@ def client(
     ip: str = "",
     hostname: str = "",
     name: str = "",
+    person: Optional[str] = None,
     limit_kbps: Optional[int] = None,
     blocked: bool = False,
     download_bytes: Optional[int] = None,
@@ -83,6 +84,7 @@ def client(
         "ip": ip,
         "hostname": hostname,
         "name": name,
+        "person": person,
         "limit_kbps": limit_kbps,
         "blocked": blocked,
         "download_bytes": download_bytes,
@@ -144,6 +146,7 @@ def status_config(
     blocked_sites: Optional[List[str]] = None,
     client_blocked_sites: Optional[Dict[str, List[str]]] = None,
     guest_passes: Optional[Dict[str, str]] = None,
+    people: Optional[List[str]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
     """``status.config``: the active profile's settings, defaults unless given."""
@@ -180,6 +183,7 @@ def status_config(
         "blocked_sites": blocked_sites,
         "client_blocked_sites": client_blocked_sites,
         "guest_passes": guest_passes,
+        "people": people,
         "device_names": dict(device_names or {}),
     }
 
@@ -216,6 +220,7 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "blocked_sites": config["blocked_sites"],
         "client_blocked_sites": config["client_blocked_sites"],
         "guest_passes": config["guest_passes"],
+        "people": config["people"],
     }
     return {
         "active_profile": config["active_profile"],

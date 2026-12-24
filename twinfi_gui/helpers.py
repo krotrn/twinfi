@@ -249,7 +249,7 @@ def device_cap_options(own: Optional[int], profile: Optional[int]) -> Choices:
     return Choices([Choice("", f"Profile's ({inherited})"), Choice("off", "No cap"), *_cap_sizes(own)])
 
 
-def _other_profile_runs(data: Status) -> bool:
+def other_profile_runs(data: Status) -> bool:
     """Does the hotspot run another profile than the active one, whose settings are all the status has?
     The CLI saves what you set for a device in the running one."""
     hotspot, config = data["hotspot"], data["config"]
@@ -259,12 +259,12 @@ def _other_profile_runs(data: Status) -> bool:
 
 def device_caps(data: Status) -> Optional[Dict[str, int]]:
     """MAC -> own cap in MB (0: none) in the running profile; None if they aren't known."""
-    return None if _other_profile_runs(data) else data["config"]["client_caps"] or {}
+    return None if other_profile_runs(data) else data["config"]["client_caps"] or {}
 
 
 def guest_passes(data: Status) -> Optional[Dict[str, str]]:
     """MAC -> when its guest pass ends (ISO 8601) in the running profile; None if they aren't known."""
-    return None if _other_profile_runs(data) else data["config"]["guest_passes"] or {}
+    return None if other_profile_runs(data) else data["config"]["guest_passes"] or {}
 
 
 # How long a guest pass can last, as the CLI takes it (validate.pass_length).
@@ -349,7 +349,7 @@ def downtime_text(when: Optional[str]) -> str:
 
 def downtimes(data: Status) -> Optional[Dict[str, str]]:
     """MAC -> when it has no internet, in the running profile; None if that isn't known."""
-    return None if _other_profile_runs(data) else data["config"]["client_downtime"] or {}
+    return None if other_profile_runs(data) else data["config"]["client_downtime"] or {}
 
 
 SCREEN_TIME_PRESETS = (30, 60, 90, 120, 180, 240, 360)  # minutes
@@ -370,7 +370,7 @@ def screen_time_options(minutes: Optional[int]) -> Choices:
 
 def screen_times(data: Status) -> Optional[Dict[str, int]]:
     """MAC -> its minutes of internet a day, in the running profile; None if they aren't known."""
-    return None if _other_profile_runs(data) else data["config"]["client_screen_time"] or {}
+    return None if other_profile_runs(data) else data["config"]["client_screen_time"] or {}
 
 
 def screen_time_used(minutes: Optional[int], used: Optional[int]) -> str:
@@ -409,16 +409,40 @@ def sites_problem(data: Status) -> Optional[str]:
     hotspot = data["hotspot"]
     if hotspot is None:
         return None
-    if _other_profile_runs(data):
+    if other_profile_runs(data):
         return f"It runs another profile ({hotspot['profile']}). Switch to that one on the Hotspot tab to change this."
     if not hotspot["subnet"]:
         return "Blocking sites needs the hostapd or Wi-Fi Direct method."
     return None
 
 
-def sites_locked(data: Status) -> bool:
-    """Would a change here go to the running profile, which isn't the one shown?"""
-    return _other_profile_runs(data)
+class Problem(NamedTuple):
+    title: str
+    about: str
+
+
+def people_problem(data: Status) -> Optional[Problem]:
+    """Why people's own passwords don't work on the hotspot on the air, if they don't."""
+    hotspot = data["hotspot"]
+    if hotspot is None:
+        return None
+    if other_profile_runs(data):
+        about = f"It runs another profile ({hotspot['profile']}). Switch to that one on the Hotspot tab to change this."
+        return Problem("Not on this hotspot", about)
+    if hotspot["method"] != "hostapd":
+        return Problem("Not on this hotspot", "Passwords for people need the hostapd method.")
+    if data["config"]["people"] and hotspot["security"] == "wpa2/wpa3":
+        return Problem("Not in use yet", "Restart the hotspot to use these passwords.")
+    return None
+
+
+def people_devices(data: Status) -> Dict[str, str]:
+    """Name -> the connected devices that joined with their password, as far as known: only a watcher sees it."""
+    names = data["config"]["device_names"]
+    return {
+        name: ", ".join(names.get(c["mac"]) or client_title(c) for c in data["clients"] if c.get("person") == name)
+        for name in data["config"]["people"] or []
+    }
 
 
 def site_titles(chosen: Sequence[str]) -> str:
@@ -427,7 +451,7 @@ def site_titles(chosen: Sequence[str]) -> str:
 
 def sites_saved(data: Status) -> Dict[str, List[str]]:
     """MAC -> the sites blocked for it alone, in the running profile."""
-    return {} if _other_profile_runs(data) else data["config"]["client_blocked_sites"] or {}
+    return {} if other_profile_runs(data) else data["config"]["client_blocked_sites"] or {}
 
 
 def ad_list_text(ad_list: Optional[AdListJson]) -> str:
@@ -448,7 +472,7 @@ class Ports(NamedTuple):
 def device_ports(data: Status, mac: str) -> Optional[Ports]:
     """None if they aren't known, or this hotspot can't do either."""
     hotspot = data["hotspot"]
-    if _other_profile_runs(data) or hotspot is None or not hotspot["subnet"]:
+    if other_profile_runs(data) or hotspot is None or not hotspot["subnet"]:
         return None
     number = (data["config"]["client_addresses"] or {}).get(mac)
     network = hotspot["subnet"].rpartition(".")[0]
@@ -470,7 +494,7 @@ def port_text(outside: str, inside: str) -> str:
 def addresses_saved(data: Status) -> Dict[str, str]:
     """MAC -> its saved address and ports in a line, in the running profile."""
     config = data["config"]
-    if _other_profile_runs(data):
+    if other_profile_runs(data):
         return {}
     ports: Dict[str, List[str]] = {}
     for outside, inside in (config["port_forwards"] or {}).items():
@@ -491,7 +515,7 @@ def typed_port(text: str) -> str:
 
 def paused_devices(data: Status) -> Optional[List[str]]:
     """The devices you paused, in the running profile; None if they aren't known."""
-    return None if _other_profile_runs(data) else data["config"]["paused_macs"] or []
+    return None if other_profile_runs(data) else data["config"]["paused_macs"] or []
 
 
 class Internet(NamedTuple):
@@ -779,7 +803,7 @@ def total_cap_usage(data: Optional[Status]) -> Optional[CapUsage]:
     used = data["total_cap_used_bytes"] if data else None
     if not data or not cap or used is None:
         return None
-    if _other_profile_runs(data):  # its settings aren't in the status
+    if other_profile_runs(data):  # its settings aren't in the status
         return _cap_use(cap, used, None)
     config = data["config"]
     use = _cap_use(cap, used, config["data_cap_period"])
@@ -807,7 +831,7 @@ class TotalCapTracker:
         before, self._share = self._share, share
         if before is None:
             return None
-        ends = "" if _other_profile_runs(data) else _TOTAL_CAP_ENDS.get(data["config"]["total_cap_action"], "")
+        ends = "" if other_profile_runs(data) else _TOTAL_CAP_ENDS.get(data["config"]["total_cap_action"], "")
         if before < 1 <= share:
             return "The hotspot's data cap is used up." + (f" {ends[:1].upper()}{ends[1:]}." if ends else "")
         if before < validate.TOTAL_CAP_WARN <= share < 1:
@@ -818,7 +842,7 @@ class TotalCapTracker:
 def device_limit(data: Status, client: ClientJson, connected: bool = True) -> Optional[int]:
     """The speed limit you gave the device, in kbit/s; 0: none; None: not known (another profile than
     the active one runs, and the device is slowed for its data cap or no longer ``connected``)."""
-    if not _other_profile_runs(data):  # the settings in the status are the running hotspot's
+    if not other_profile_runs(data):  # the settings in the status are the running hotspot's
         return (data["config"]["client_limits"] or {}).get(client["mac"], 0)
     return None if client["capped"] or not connected else client["limit_kbps"] or 0
 

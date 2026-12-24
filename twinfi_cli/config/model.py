@@ -63,6 +63,7 @@ PROFILE_KEYS = (
     "blocked_sites",
     "client_blocked_sites",
     "guest_passes",
+    "people",
 )
 
 DEFAULT_PROFILE: Profile = {
@@ -98,6 +99,7 @@ DEFAULT_PROFILE: Profile = {
     "client_blocked_sites": None,  # {mac: [...]}: the same for one device
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
+    "people": None,  # ["Ana"]: who has a password of their own (hostapd); the passwords: store.load_people
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -289,6 +291,18 @@ def _passes(val: object) -> Optional[Dict[str, str]]:
     return passes or None
 
 
+def _people(val: object) -> Optional[List[str]]:
+    people: Dict[str, str] = {}
+    names: List[object] = val if isinstance(val, list) else []
+    for name in names:
+        try:
+            person = validate.person(str(name))
+        except UsageError:
+            continue
+        people.setdefault(person.casefold(), person)
+    return sorted(people.values(), key=str.casefold) or None
+
+
 def _normalize_profile(values: Mapping[str, object]) -> Profile:
     defaults: Mapping[str, object] = DEFAULT_PROFILE
 
@@ -337,6 +351,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "blocked_sites": _sites(raw("blocked_sites")),
         "client_blocked_sites": _client_sites(raw("client_blocked_sites")),
         "guest_passes": _passes(raw("guest_passes")),
+        "people": _people(raw("people")),
     }
 
 
@@ -429,6 +444,7 @@ def settings_of(profile: Settings) -> Settings:
         "blocked_sites": profile["blocked_sites"],
         "client_blocked_sites": profile["client_blocked_sites"],
         "guest_passes": profile["guest_passes"],
+        "people": profile["people"],
     }
 
 
@@ -479,6 +495,7 @@ def create_profile(config: Config, name: str, from_profile: Optional[str] = None
     if source not in config["profiles"]:
         raise UsageError(f"Source profile not found: {source}")
     config["profiles"][name] = deepcopy(config["profiles"][source])
+    config["profiles"][name]["people"] = None  # their passwords are the other profile's
     _resync(config)
 
 
@@ -667,6 +684,26 @@ def set_block_ads(config: Config, on: bool, profile_name: Optional[str] = None) 
     profile["block_ads"] = on
     _resync(config)
     return True
+
+
+def person_named(config: Config, name: str, profile_name: Optional[str] = None) -> str:
+    """The person ``name`` (any case) of a profile, as saved; UsageError without one."""
+    people = _profile_named(config, profile_name)["people"] or []
+    found = next((person for person in people if person.casefold() == name.strip().casefold()), None)
+    if found is None:
+        raise UsageError(f"Nobody called '{name}' has a password of their own.", hints=["List them: twinfi people"])
+    return found
+
+
+def set_person(config: Config, name: str, has_password: bool, profile_name: Optional[str] = None) -> None:
+    """Note that ``name`` has a password of their own, or hasn't any more, in ``profile_name`` if it
+    exists, else the active profile."""
+    profile = _profile_named(config, profile_name)
+    others = [person for person in profile["people"] or [] if person.casefold() != name.casefold()]
+    if has_password and len(others) != len(profile["people"] or []):
+        raise UsageError(f"{name} has a password already.", hints=[f"Show it: sudo twinfi people show '{name}'"])
+    profile["people"] = [*others, name] if has_password else others or None
+    _resync(config)
 
 
 def use_addresses(config: Config) -> None:

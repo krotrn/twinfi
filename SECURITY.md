@@ -28,6 +28,11 @@ Only the latest release receives security fixes.
 - In hostapd mode the network is WPA2/WPA3 transition mode with protected
   management frames (`ieee80211w=1`), so WPA3 devices use SAE; `security=wpa2`
   turns WPA3 off for devices that can't join a mixed network.
+- People's own passwords (`twinfi people`) are in `/etc/twinfi/people.json`
+  (0600); hostapd reads the keys made from them in `/run/twinfi/hostapd.psks`
+  (0600, removed on stop). Who has one, and which device used it, is readable by
+  everyone on the computer. With people in the profile the hotspot offers WPA2
+  only, not WPA3.
 - Runtime files live in `/run/twinfi` (root-owned, readable by everyone, with no
   secrets), not in world-writable `/tmp`. The running network's name and
   password, for `twinfi qr` and the app's *Share*, are in

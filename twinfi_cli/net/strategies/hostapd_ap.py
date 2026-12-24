@@ -17,7 +17,7 @@ from .sharing import hostapd_daemon, share_connection, unshare_connection
 
 
 def _remove_acl_files() -> None:
-    for path in (paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY):
+    for path in (paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY, paths.HOSTAPD_PSKS):
         fsutil.remove(path)
 
 
@@ -29,6 +29,8 @@ def _security_note(ctx: StartContext, offered_wpa3: bool, wpa3: bool) -> Optiona
             "Security: WPA2 only. hostapd didn't start with WPA3 offered on this card; "
             "set security to wpa2 to skip that attempt."
         )
+    if ctx.people:
+        return "Security: WPA2 only, so that people can have passwords of their own."
     if ctx.security == "auto":
         return "Security: WPA2 only. WPA3 needs a password; a 64-digit hex key works with WPA2 only."
     return None
@@ -97,9 +99,12 @@ class HostapdStrategy(Strategy):
         # The deny file exists even when empty, so devices blocked while the hotspot
         # runs stay blocked if systemd restarts a crashed hostapd.
         hostapd.write_acl_files(ctx.allowed_macs, ctx.blocked)
+        hostapd.write_psks(ctx.ssid, ctx.password, ctx.people)
         tx.on_rollback("remove the MAC lists", _remove_acl_files)
         accept_file = str(paths.HOSTAPD_ACCEPT) if ctx.allowed_macs else None
         deny_file = str(paths.HOSTAPD_DENY)
+        # WPA3 can't find out whose password a device uses, so with several it's WPA2 for all.
+        wpa3 = ctx.security == "auto" and hostapd.can_offer_wpa3(ctx.password) and not ctx.people
         cfg = hostapd.HostapdConfig(
             ap,
             ctx.ssid,
@@ -110,8 +115,9 @@ class HostapdStrategy(Strategy):
             ctx.hidden,
             accept_file,
             deny_file,
-            wpa3=ctx.security == "auto" and hostapd.can_offer_wpa3(ctx.password),
+            wpa3=wpa3,
             isolate=ctx.isolate,
+            psk_file=None if wpa3 else str(paths.HOSTAPD_PSKS),
         )
         hostapd_d = hostapd_daemon()
         tx.on_rollback("remove hostapd.conf", lambda: fsutil.remove(paths.HOSTAPD_CONF))
@@ -152,7 +158,7 @@ class HostapdStrategy(Strategy):
             # Some cards, drivers or hostapd builds can't do WPA3 (SAE) as an access
             # point. Rather than no hotspot, one with WPA2 only, the most compatible way.
             output.dbg("hostapd failed with WPA3 offered; trying WPA2 only", reason=exc.message)
-            cfg = replace(cfg, wpa3=False)
+            cfg = replace(cfg, wpa3=False, psk_file=str(paths.HOSTAPD_PSKS))
             mode = modes[-1]
             run_hostapd(mode)
         state = self._base_state(ctx, ap, mode, wifi6=mode.ax)
@@ -178,8 +184,8 @@ class HostapdStrategy(Strategy):
         supervisor.get(state.supervisor).stop(hostapd_daemon())
         if iface.exists(state.ap_interface):
             iface.delete(state.ap_interface)
-        for path in (paths.HOSTAPD_CONF, paths.HOSTAPD_ACCEPT, paths.HOSTAPD_DENY):
-            fsutil.remove(path)
+        fsutil.remove(paths.HOSTAPD_CONF)
+        _remove_acl_files()
         nm.release()
 
     def daemons_running(self, state: HotspotState) -> bool:

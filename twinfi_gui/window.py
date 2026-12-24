@@ -9,7 +9,7 @@ from typing import Callable, List, NamedTuple, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from twinfi_cli.schema import Detect, Status, UsageDays
+from twinfi_cli.schema import Detect, Join, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, app_layout, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
@@ -356,6 +356,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
             return
         self.toast(f"Saved {file.get_basename() or 'the file'}.")
 
+    def show_join(self, join: Join, title: str, note: str = "") -> None:
+        ShareDialog(self, join, title, note).present()
+
     def share(self) -> None:
         """Show the share dialog; reading the saved password needs authentication."""
         if self.busy:
@@ -382,7 +385,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
             if not password:
                 self.toast("No password is set yet; start the hotspot once to generate one.")
                 return
-            ShareDialog(self, ssid, password, hidden, bool(join and join.get("restart_needed"))).present()
+            note = "This is the running network. Your saved changes apply when you next start the hotspot."
+            details: Join = {"ssid": ssid, "password": password, "hidden": hidden}
+            self.show_join(details, "Share hotspot", note if join and join.get("restart_needed") else "")
 
         self.run_async(self.backend.secrets, done, failed_result)
 

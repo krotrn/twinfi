@@ -2,6 +2,7 @@
 
 * config.json — world-readable, no secrets.
 * secrets.json — 0600, profile name -> password.
+* people.json — 0600, profile name -> person -> password of their own.
 
 Both are written atomically, secrets first, so a crash can lose at most the
 change being made. A corrupt config.json is backed up rather than silently
@@ -88,6 +89,32 @@ def load() -> Config:
     if needs_migration and not isinstance(stored, _Unreadable) and os.geteuid() == 0:
         save(config)
     return config
+
+
+def _all_people() -> Dict[str, Dict[str, str]]:
+    try:
+        data = _read_json(paths.PEOPLE_PATH) or {}
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    return {
+        profile: {str(name): secret for name, secret in people.items() if isinstance(secret, str)}
+        for profile, people in data.items()
+        if isinstance(people, dict)
+    }
+
+
+def load_people(profile: str) -> Dict[str, str]:
+    """Name -> password, of the people with one of their own in ``profile``; {} if not readable (root only)."""
+    return _all_people().get(profile, {})
+
+
+def save_person(config: Config, profile: str, name: str, password: Optional[str]) -> None:
+    """Save the password of ``name`` (None: forget it), and forget those of profiles that are gone."""
+    people = {each: known for each, known in _all_people().items() if each in config["profiles"]}
+    own = {person: known for person, known in people.get(profile, {}).items() if person != name}
+    people[profile] = {**own, name: password} if password is not None else own
+    paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fsutil.atomic_write(paths.PEOPLE_PATH, json.dumps(people, indent=2) + "\n", mode=0o600)
 
 
 def configured(config: Config) -> bool:

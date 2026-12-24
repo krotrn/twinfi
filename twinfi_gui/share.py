@@ -6,6 +6,7 @@ from typing import Optional
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from twinfi_cli.schema import Join
 from twinfi_cli.share import wifi_share_string
 
 from .compat import Dialog, copy_to_clipboard, describe
@@ -67,12 +68,8 @@ def join_box(ssid: str, password: str, hidden: bool = False, note: str = "") -> 
 
 
 class ShareDialog:
-    def __init__(
-        self, parent: Gtk.Window, ssid: str, password: str, hidden: bool = False, restart_needed: bool = False
-    ):
-        note = "This is the running network. Your saved changes apply when you next start the hotspot."
-        body = join_box(ssid, password, hidden, note if restart_needed else "")
-        self.dialog = Dialog(parent, "Share hotspot", body)
+    def __init__(self, parent: Gtk.Window, join: Join, title: str, note: str):
+        self.dialog = Dialog(parent, title, join_box(join["ssid"], join["password"], join["hidden"], note))
 
     def present(self) -> None:
         self.dialog.present()
