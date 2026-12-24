@@ -272,6 +272,19 @@ class ScheduleTimes(TypedDict):
 ScheduleJson = Optional[ScheduleTimes]  # null: no schedule
 
 
+class BackupJson(TypedDict):
+    """``twinfi backup``. Root only: every password is in it."""
+
+    twinfi_backup: int  # the format's number
+    version: str  # of the twinfi that made it
+    created_at: str  # ISO 8601, UTC
+    config: Dict[str, object]  # config.json, as model.normalize reads it
+    passwords: Dict[str, str]  # by profile
+    people: Dict[str, Dict[str, str]]  # by profile: name -> password
+    guests: Dict[str, Dict[str, str]]  # by profile: the guest network's "ssid" and "password"
+    schedule: ScheduleJson
+
+
 class ClientJson(TypedDict):
     mac: str
     ip: str
@@ -499,6 +512,8 @@ def _object_problems(value: object, expected: type, *, strict: bool, extra: bool
 def _scalar_problems(value: object, expected: object, where: str) -> List[str]:
     if expected is bool:
         return [] if isinstance(value, bool) else [f"{where}: {value!r} is not a bool"]
+    if expected is object:
+        return []  # whoever reads it checks it
     if expected is int or expected is str:
         ok = isinstance(value, expected) and not isinstance(value, bool)
         return [] if ok else [f"{where}: {value!r} is not {expected.__name__}"]

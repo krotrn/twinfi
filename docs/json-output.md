@@ -209,6 +209,12 @@ take the password now, or is `null`.
 
 The same for the guest network: what guests join with, and why they can't now.
 
+## `twinfi backup -`
+
+Root only: every password is in it. It is for `twinfi restore`; `twinfi_backup` is
+the format's number, and what is in it may change with that. To read settings, use
+`twinfi config --json`.
+
 ## `twinfi schedule --json`
 
 ```json

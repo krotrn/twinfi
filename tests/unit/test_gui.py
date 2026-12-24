@@ -1390,6 +1390,27 @@ class BackendTests(unittest.TestCase):
             self.assertTrue(self.b.remove_person("Ana").ok)
         self.assertEqual(run.call_args[0][0][2:], ["people", "remove", "--", "Ana"])
 
+    def test_backup_commands(self) -> None:
+        with mock.patch.object(subprocess, "run", return_value=completed(out="{}")) as run:
+            self.assertEqual(self.b.make_backup().stdout, "{}")
+            self.assertEqual(run.call_args[0][0][2:], ["backup", "-"])
+            self.assertEqual(self.b.restore_backup("{}").message, "Settings restored.")
+            self.assertEqual((run.call_args[0][0][2:], run.call_args[1]["input"]), (["restore", "-"], "{}"))
+            self.b.undo_restore()
+            self.assertEqual(run.call_args[0][0][2:], ["restore", "--undo"])
+        waits = completed(
+            out="Restart the hotspot to apply: sudo twinfi restart",
+            err="  ⚠  Profile 'a' was for w.\nother\n  ⚠  No schedule.\n",
+        )
+        with mock.patch.object(subprocess, "run", return_value=waits):
+            result = self.b.restore_backup("{}")
+        self.assertTrue(result.restart)
+        self.assertEqual(
+            result.message, "Settings restored. Restart the hotspot to use them. Profile 'a' was for w. No schedule."
+        )
+        with mock.patch.object(subprocess, "run", return_value=completed(2, err="✘ That isn't a twinfi backup.")):
+            self.assertEqual(self.b.restore_backup("x").message, "That isn't a twinfi backup.")
+
     def test_guest_network_commands(self) -> None:
         join = {"ssid": "S", "password": "p4ssword", "hidden": False}
         out = json.dumps({"join": join, "problem": None})

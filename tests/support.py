@@ -51,6 +51,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "SECRETS_PATH": etc / "secrets.json",
         "PEOPLE_PATH": etc / "people.json",
         "GUESTS_PATH": etc / "guests.json",
+        "BEFORE_RESTORE": etc / "before-restore.json",
         "RUN_DIR": run,
         "STATE_PATH": run / "state.json",
         "JOIN_PATH": run / "join.json",

@@ -482,6 +482,18 @@ The stop works like `twinfi stop`, so nothing restarts the hotspot until the
 next start. Removing twinfi (`twinfi uninstall`, or the package) removes the
 timers.
 
+### Backup
+
+```bash
+sudo twinfi backup                 # every setting, in twinfi-backup-DATE.json
+sudo twinfi restore FILE           # put them back, here or on another computer
+sudo twinfi restore --undo         # have the settings from before that again
+```
+
+The file has every profile, device name and limit, the schedule and **all
+passwords**, so keep it private. Not in it: the usage history, the ad list, and
+whether the hotspot starts at boot (`sudo twinfi enable`).
+
 ### Usage history
 
 While the hotspot runs, its watcher (`twinfi enable` or `twinfi start`) also

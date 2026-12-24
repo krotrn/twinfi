@@ -40,6 +40,7 @@ from ..helpers import (
     total_cap_options,
 )
 from ..protocols import Window
+from .backup import BackupPage
 from .guest import GuestPage
 from .people import PeoplePage
 from .sites import SitesPage
@@ -93,6 +94,7 @@ PARTS = (
     Part("guest", "Guest network", "A second network, apart from your devices", "security-high-symbolic"),
     Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
+    Part("backup", "Backup", "Save every setting to a file, or put one back", "document-save-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
     Part("startup", "Startup and notifications", "Start at boot, the tray and device news", "system-run-symbolic"),
     Part("hardware", "Hardware", "What your Wi-Fi card can do", "computer-symbolic"),
@@ -127,6 +129,9 @@ class SettingsPage:
         self.guest = GuestPage(window)
         for group in self.guest.groups:
             self.pages["guest"].add(group)
+        self.backup = BackupPage(window)
+        for group in self.backup.groups:
+            self.pages["backup"].add(group)
         self._build_profiles()
         self._build_schedule()
         self._build_startup()

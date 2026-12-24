@@ -17,7 +17,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Union
+from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 from ..core import fsutil, paths
 from ..schema import Config
@@ -153,15 +153,68 @@ def _has_plaintext_password(raw: Mapping[str, object]) -> bool:
 
 
 def save(config: Config) -> None:
-    config = model.normalize(config)
     paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    for path, text, mode in _files(model.normalize(config)):
+        fsutil.atomic_write(path, text, mode=mode)
 
+
+def _files(config: Config) -> List[Tuple[Path, str, int]]:
+    """The files ``config`` is kept in, with their text and permissions; the secrets first."""
     stored = {name: p["password"] for name, p in config["profiles"].items() if p["password"]}
-    fsutil.atomic_write(paths.SECRETS_PATH, json.dumps(stored, indent=2) + "\n", mode=0o600)
+    return [
+        (paths.SECRETS_PATH, json.dumps(stored, indent=2) + "\n", 0o600),
+        (paths.CONFIG_PATH, json.dumps(public(config), indent=2) + "\n", 0o644),
+    ]
 
-    public: Dict[str, object] = {key: value for key, value in config.items() if key != "password"}
-    public["profiles"] = {
+
+def public(config: Config) -> Dict[str, object]:
+    """``config`` as config.json has it: without the passwords."""
+    document: Dict[str, object] = {key: value for key, value in config.items() if key != "password"}
+    document["profiles"] = {
         name: {key: value for key, value in profile.items() if key != "password"}
         for name, profile in config["profiles"].items()
     }
-    fsutil.atomic_write(paths.CONFIG_PATH, json.dumps(public, indent=2) + "\n", mode=0o644)
+    return document
+
+
+def replace(
+    config: Config,
+    people: Mapping[str, Dict[str, str]],
+    guests: Mapping[str, Dict[str, str]],
+    undo: Optional[str] = None,
+) -> None:
+    """Save everything anew: the configuration, and by profile what load_people and load_guest have;
+    and ``undo`` in ``paths.BEFORE_RESTORE``. OSError, with nothing changed, if there is no room for all of it."""
+    files = [
+        *([(paths.BEFORE_RESTORE, undo, 0o600)] if undo is not None else []),
+        (paths.PEOPLE_PATH, json.dumps(people, indent=2) + "\n", 0o600),
+        (paths.GUESTS_PATH, json.dumps(guests, indent=2) + "\n", 0o600),
+        *_files(model.normalize(config)),
+    ]
+    paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    try:
+        for path, text, mode in files:
+            fsutil.atomic_write(_new(path), text, mode=mode)
+        for path, _text, _mode in files:
+            os.replace(_new(path), path)
+    finally:
+        for path, _text, _mode in files:
+            fsutil.remove(_new(path))
+
+
+def _new(path: Path) -> Path:
+    return path.with_name(f"{path.name}.new")
+
+
+def damaged() -> List[Path]:
+    """The settings' files that are there but can't be read; the loaders go on without them."""
+    found = []
+    for path in (paths.CONFIG_PATH, paths.SECRETS_PATH, paths.PEOPLE_PATH, paths.GUESTS_PATH):
+        try:
+            if _read_json(path) is None:
+                found.append(path)
+        except FileNotFoundError:
+            pass  # nothing saved in it yet
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            found.append(path)
+    return found

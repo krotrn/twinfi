@@ -32,7 +32,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.print_help()
         return 0
     output.show_library_messages()
-    with output.machine_output(args.json):
+    with output.machine_output(args.json or (args.command == "backup" and args.file == "-")):
         try:
             if os.geteuid() == 0:
                 from . import legacy

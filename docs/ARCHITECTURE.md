@@ -156,6 +156,9 @@ Configuration (`/etc/twinfi/config.json`, world-readable) and secrets
 (`/etc/twinfi/secrets.json` with `people.json` and `guests.json`,
 0600) are separate and written atomically.
 
+`services/backup.py` puts all of them, and the schedule, in one document and back.
+`store.replace()` writes the files all or none.
+
 ### Processes are supervised
 
 `net/supervisor.py` runs hostapd and dnsmasq as transient systemd units

@@ -40,6 +40,9 @@ Only the latest release receives security fixes.
   there before the network is; if they can't be added, there is no guest network.
   Guests get no IPv6. What a guest may reach is decided by address, so a private
   service your router publishes under a public address stays reachable.
+- `twinfi backup` needs root, because every password is in the file. It makes a new
+  file only you can read (0600). `twinfi restore` checks a file like settings typed
+  in, and keeps the settings it replaces in `/etc/twinfi/before-restore.json` (0600).
 - Runtime files live in `/run/twinfi` (root-owned, readable by everyone, with no
   secrets), not in world-writable `/tmp`. The running network's name and
   password, for `twinfi qr` and the app's *Share*, are in

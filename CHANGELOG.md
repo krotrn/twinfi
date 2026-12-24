@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `twinfi backup` saves every setting to one file, with the passwords, and `twinfi
+  restore` puts it back, here or on another computer. `twinfi restore --undo` takes
+  that back. In the app: *Settings → Backup*.
 - A guest network: `twinfi guest on Visitors` opens a second network with a name
   and password of its own. Guests reach the internet, but not your devices, this
   computer or each other. In the app: *Settings → Guest network*. For cards that

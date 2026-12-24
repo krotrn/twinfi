@@ -12,7 +12,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from twinfi_cli.schema import Detect, Join, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
-from .compat import Spinner, app_layout, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
+from .compat import Spinner, app_layout, ask_what_to_open, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
 from .guide import Guide
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
@@ -348,17 +348,36 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.show_page("clients")
         self.clients_page.open_device(mac)
 
-    def save_file(self, name: str, text: str) -> None:
+    def save_file(self, name: str, text: str, private: bool = False) -> None:
         """Ask where to save ``text``, suggesting ``name``, and save it there."""
-        ask_where_to_save(self, name, lambda file: self.write_file(file, text))
+        ask_where_to_save(self, name, lambda file: self.write_file(file, text, private))
 
-    def write_file(self, file: Gio.File, text: str) -> None:
+    def write_file(self, file: Gio.File, text: str, private: bool = False) -> None:
+        """Save ``text`` in ``file``; ``private``: only this user may read it."""
+        flags = Gio.FileCreateFlags.REPLACE_DESTINATION
+        if private:
+            flags |= Gio.FileCreateFlags.PRIVATE
         try:
-            file.replace_contents(text.encode(), None, False, Gio.FileCreateFlags.REPLACE_DESTINATION, None)
+            file.replace_contents(text.encode(), None, False, flags, None)
         except GLib.Error as exc:
             self.toast(f"Could not save the file: {exc.message}")
             return
         self.toast(f"Saved {file.get_basename() or 'the file'}.")
+
+    def open_file(self, chosen: Callable[[str], object]) -> None:
+        """Ask for a file, and call ``chosen`` with the text in it."""
+        ask_what_to_open(self, lambda file: self.read_file(file, chosen))
+
+    def read_file(self, file: Gio.File, chosen: Callable[[str], object]) -> None:
+        try:
+            text = file.load_contents(None)[1].decode()
+        except GLib.Error as exc:
+            self.toast(f"Could not read the file: {exc.message}")
+            return
+        except UnicodeDecodeError:
+            self.toast("That isn't a text file.")
+            return
+        chosen(text)
 
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         ShareDialog(self, join, title, note).present()
