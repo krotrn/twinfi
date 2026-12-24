@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """USB scan and recommendation command implementations."""
 
 import platform

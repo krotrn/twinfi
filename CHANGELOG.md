@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A package for Fedora: `twinfi-*.noarch.rpm` in every release, used by `get.sh`,
+  `sudo twinfi update` and `sudo twinfi uninstall`.
 - `twinfi why-slow --speed`, *Measure* in the app under *Is it slow?*, measures the
   internet connection and the hotspot's Wi-Fi to each device, and says which one is
   the slow part.

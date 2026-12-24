@@ -1,6 +1,6 @@
 name: Packages
 
-# Builds the Arch and Debian/Ubuntu packages and checks that they install.
+# Builds the Arch, Debian/Ubuntu and Fedora packages and checks that they install.
 # Runs on pull requests and main, and is called by release.yml, which
 # publishes the artifacts built here.
 
@@ -129,3 +129,66 @@ jobs:
           test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
           test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
           python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
+
+  rpm:
+    name: Build Fedora package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: fedora:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False git rpm-build rpmlint systemd-rpm-macros \
+            python3 python3-jeepney desktop-file-utils
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/rpm/ci-build.sh
+
+      - name: rpmlint
+        run: rpmlint --config packaging/rpm/rpmlint.toml packaging/rpm/out/*.rpm
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-package
+          if-no-files-found: error
+          path: packaging/rpm/out/*.rpm
+
+  rpm-install:
+    name: Install .rpm on ${{ matrix.image }}
+    needs: rpm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Their Python versions differ; the package is the same.
+        image: ["fedora:43", "fedora:44", "fedora:latest"]
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-package
+          path: rpm
+
+      - name: Install and smoke test
+        run: |
+          dnf install -y ./rpm/*.rpm
+          twinfi --version
+          twinfi completion bash > /dev/null
+          twinfi config --json > /dev/null
+          test -f /usr/lib/systemd/system/twinfi.service
+          test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
+          test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
+          PYTHONPATH=/usr/share/twinfi python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
+          twinfi uninstall --yes
+          test ! -e /usr/share/twinfi

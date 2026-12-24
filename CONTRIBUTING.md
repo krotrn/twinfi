@@ -182,7 +182,7 @@ passes:
 ```mermaid
 flowchart LR
     V["verify<br/>versions + changelog"] --> CI["CI<br/>lint, tests,<br/>GUI on 7 distros,<br/>Python build"]
-    V --> PK["packages<br/>Arch + .deb,<br/>install tests, lintian"]
+    V --> PK["packages<br/>Arch, .deb, .rpm,<br/>install tests, lintian"]
     CI --> AT["attest<br/>build provenance"]
     PK --> AT
     AT --> PYPI["PyPI"]
@@ -205,7 +205,8 @@ file carries a build-provenance attestation:
 `gh attestation verify twinfi_X.Y.Z-1_all.deb --repo krotrn/twinfi`.
 
 Build packages locally with `packaging/arch/ci-build.sh local` (Arch) or
-`packaging/deb/ci-build.sh binary` (on Ubuntu).
+`packaging/deb/ci-build.sh binary` (on Ubuntu) or `packaging/rpm/ci-build.sh`
+(on Fedora).
 
 ### Automation
 

@@ -22,6 +22,7 @@ from .service import boot_service_present, disable_boot_service, twinfi_binary
 HOW = {
     "pacman": "from the twinfi pacman repository",
     "deb": "from the .deb package",
+    "rpm": "from the .rpm package",
     "source": "with install.sh",
     "checkout": "from a git checkout",
     "pip": "with pip",
@@ -56,6 +57,15 @@ def _update_deb(inst: Installation, release: Release, tmp: Path) -> None:
     _run(["apt-get", "install", "-y", str(deb)], "Installing the package")
 
 
+def _update_rpm(inst: Installation, release: Release, tmp: Path) -> None:
+    name = release.asset(".noarch.rpm")
+    if name is None:
+        raise TwinfiError(f"twinfi {release.version} has no .rpm package.")
+    output.info(f"Downloading {name}")
+    rpm = installation.download_asset(release, name, tmp)
+    _run(["dnf", "install", "-y", str(rpm)], "Updating the package")
+
+
 def _update_source(inst: Installation, release: Release, tmp: Path) -> None:
     output.info(f"Downloading the twinfi {release.version} source")
     tree = installation.fetch_source(release.version, tmp)
@@ -65,6 +75,7 @@ def _update_source(inst: Installation, release: Release, tmp: Path) -> None:
 UPDATE: Dict[str, Callable[[Installation, Release, Path], None]] = {
     "pacman": _update_pacman,
     "deb": _update_deb,
+    "rpm": _update_rpm,
     "source": _update_source,
 }
 
@@ -89,6 +100,7 @@ def cmd_update(args: Args) -> int:
         return 0
     output.info(f"Updating twinfi {__version__} → {release.version} (installed {HOW[inst.method]})")
     output.blank()
+    running = hotspot.current() is not None
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp).chmod(0o755)  # apt reads a downloaded .deb as its own user
         UPDATE[inst.method](inst, release, Path(tmp))
@@ -100,6 +112,10 @@ def cmd_update(args: Args) -> int:
         output.ok(f"twinfi {release.version} installed.")
     if hotspot.current():
         output.info("The running hotspot uses the new version after a restart: sudo twinfi restart")
+    elif running and inst.method == "rpm":
+        output.info("The hotspot was stopped for the update; it starts again by itself.")
+    elif running:
+        output.info("The hotspot was stopped for the update. Start it again: sudo twinfi start")
     output.blank()
     return 0
 
@@ -121,6 +137,11 @@ def _remove_deb(inst: Installation, tmp: Path) -> None:
         output.ok(f"Removed {installation.PPA}")
 
 
+def _remove_rpm(inst: Installation, tmp: Path) -> None:
+    # Only twinfi: dnf would take what it needed along too, such as systemd-udev.
+    _run(["dnf", "remove", "-y", "--setopt=clean_requirements_on_remove=False", "twinfi"], "Removing the package")
+
+
 def _remove_source(inst: Installation, tmp: Path) -> None:
     script = installation.install_script(inst, __version__, tmp)
     _run(["bash", str(script), "--uninstall"], "Running install.sh --uninstall", env={"PREFIX": str(inst.prefix)})
@@ -139,6 +160,7 @@ def _remove_checkout(inst: Installation, tmp: Path) -> None:
 REMOVE: Dict[str, Callable[[Installation, Path], None]] = {
     "pacman": _remove_pacman,
     "deb": _remove_deb,
+    "rpm": _remove_rpm,
     "source": _remove_source,
     "checkout": _remove_checkout,
     "pip": _remove_pip,

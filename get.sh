@@ -149,23 +149,46 @@ install_ubuntu() {
     install_deb
 }
 
-install_deb() {  # the latest release's .deb, verified against SHA256SUMS
-    deb=$(release_asset '^twinfi_.*_all\.deb$' twinfi_VERSION-1_all.deb) || return 1
-    if [ -z "$deb" ]; then
-        say "!" "The latest release has no .deb"
+release_package() {  # release_package <awk regex> <example>: download the latest release's, verified; sets $package
+    asset=$(release_asset "$1" "$2") || return 1
+    if [ -z "$asset" ]; then
+        say "!" "The latest release has no package for this distribution"
         return 1
     fi
+    package="$TMP/$asset"
     if [ "$DRY_RUN" = 1 ]; then
-        echo "+ download and verify $deb"
-    else
-        fetch "$LATEST/$deb" "$TMP/$deb" || return 1
-        if ! (cd "$TMP" && grep " $deb\$" SHA256SUMS | sha256sum -c - >/dev/null); then
-            say "!" "$deb failed its checksum"
-            return 1
-        fi
+        echo "+ download and verify $asset"
+        return
     fi
+    fetch "$LATEST/$asset" "$package" || return 1
+    if ! (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c - >/dev/null); then
+        say "!" "$asset failed its checksum"
+        return 1
+    fi
+}
+
+install_deb() {
+    release_package '^twinfi_.*_all\.deb$' twinfi_VERSION-1_all.deb || return 1
     as_root apt-get update
-    as_root apt-get install -y "$TMP/$deb"
+    as_root apt-get install -y "$package"
+}
+
+install_rpm() {
+    # An earlier install from source would hide the package's commands and service.
+    if [ -d /usr/local/lib/twinfi ] || [ -d /usr/local/lib/apsta ]; then
+        say "→" "twinfi is installed from source here; updating that"
+        return 1
+    fi
+    release_package '^twinfi-.*\.noarch\.rpm$' twinfi-VERSION-1.noarch.rpm || return 1
+    if ! as_root dnf install -y --setopt=install_weak_deps=False "$package"; then
+        # The source install would hide the package that is there.
+        rpm -q twinfi >/dev/null 2>&1 && die "dnf could not update twinfi."
+        return 1
+    fi
+    optional="hostapd dnsmasq python3-jeepney nftables"
+    want_gui && optional="$optional python3-gobject gtk4 libadwaita python3-qrcode polkit"
+    # shellcheck disable=SC2086
+    as_root dnf install -y $optional || say "!" "Could not install some of: $optional"
 }
 
 source_deps() {  # source_deps <family>: install.sh's dependencies from the distribution
@@ -180,7 +203,7 @@ source_deps() {  # source_deps <family>: install.sh's dependencies from the dist
                 "python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-qrcode" apt-get install -y
             ;;
         fedora)
-            set -- "python3 NetworkManager iw iproute" "hostapd dnsmasq python3-jeepney" \
+            set -- "python3 NetworkManager NetworkManager-wifi iw iproute iproute-tc" "hostapd dnsmasq python3-jeepney" \
                 "python3-gobject gtk4 libadwaita python3-qrcode" dnf install -y
             ;;
         suse)
@@ -272,10 +295,11 @@ main() {
         0/arch) install_arch ;;
         0/ubuntu) install_ubuntu ;;
         0/debian) install_deb ;;
+        0/fedora) install_rpm ;;
         *) false ;;
     esac || {
         case $SOURCE/$distro in
-            0/arch | 0/ubuntu | 0/debian) say "→" "No package available; installing from source instead" ;;
+            0/arch | 0/ubuntu | 0/debian | 0/fedora) say "→" "No package used; installing from source instead" ;;
         esac
         source_deps "$distro"
         source_install
