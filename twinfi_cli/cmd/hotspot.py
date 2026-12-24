@@ -11,7 +11,7 @@ from ..core import fsutil, output, paths
 from ..core.output import C
 from ..hw import interfaces
 from ..schema import StartJson
-from ..services import guard, hotspot, watch
+from ..services import guard, hotspot, phone, watch
 from ..state import HotspotState
 from .args import Args
 from .service import twinfi_binary
@@ -172,6 +172,6 @@ def cmd_restart(args: Args) -> int:
 
 def cmd_run(args: Args) -> int:
     hotspot.require_root("Running the hotspot service")
-    watcher = watch.Watcher(_options(args))
+    watcher = watch.Watcher(_options(args), phones=phone.Keeper(lambda: phone.Child(twinfi_binary())))
     watcher.install_signal_handlers()
     return watcher.run()

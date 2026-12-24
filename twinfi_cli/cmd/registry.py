@@ -50,8 +50,10 @@ class Command:
     aliases: Tuple[str, ...] = ()
 
 
-def _json_option(p: argparse._ActionsContainer) -> None:
-    p.add_argument("--json", action="store_true", help="Machine-readable output")
+def _json_option(p: argparse._ActionsContainer, within: bool = False) -> None:
+    """``within``: an action of a command that has the option too, whose value it would else reset."""
+    default = argparse.SUPPRESS if within else False
+    p.add_argument("--json", action="store_true", default=default, help="Machine-readable output")
 
 
 def _sites_arguments(p: argparse.ArgumentParser) -> None:
@@ -119,6 +121,23 @@ def _guest_arguments(p: argparse.ArgumentParser) -> None:
     _json_option(on)
     _json_option(actions.add_parser("show", help="Show its password, with a QR code"))
     actions.add_parser("off", help="Turn it off")
+
+
+def _phone_arguments(p: argparse.ArgumentParser) -> None:
+    _json_option(p)
+    actions = p.add_subparsers(dest="action")
+    _json_option(actions.add_parser("show", help="Its address, and which phones may open it (default)"), within=True)
+    on = actions.add_parser("on", help="Turn it on, for these phones")
+    on.add_argument("devices", nargs="*", metavar="PHONE", help="MAC address, IP address or name")
+    on.add_argument("--password-stdin", action="store_true", help="Read its password from stdin")
+    _json_option(on, within=True)
+    actions.add_parser("off", help="Turn it off")
+    for name, does in (("add", "Let another phone open it"), ("remove", "Don't let a phone open it any more")):
+        actions.add_parser(name, help=does).add_argument("client", metavar="PHONE")
+    password = actions.add_parser("password", help="Give it a new password")
+    password.add_argument("--password-stdin", action="store_true", help="Read it from stdin")
+    _json_option(password, within=True)
+    actions.add_parser("serve")  # what the watcher runs
 
 
 def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
@@ -308,6 +327,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("groups", "Limits for several devices at once", "groups:cmd_groups", _groups_arguments),
     Command("people", "Give people passwords of their own", "people:cmd_people", _people_arguments),
     Command("guest", "A second network for guests, apart from your devices", "guest:cmd_guest", _guest_arguments),
+    Command("phone", "Control the hotspot from your phone", "phone:cmd_phone", _phone_arguments),
     Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),
     Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr"),
     Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),

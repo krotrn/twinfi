@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Protocol, TypeVar
 
-from twinfi_cli.schema import Join, Status, UsageDays
+from twinfi_cli.schema import Join, PhoneJson, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .helpers import SpeedTracker
@@ -86,6 +86,9 @@ class Window(Protocol):
 
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         """A dialog with the QR code and password of a network."""
+
+    def show_phone_page(self, phones: PhoneJson) -> None:
+        """A dialog with the address of the page phones control the hotspot with, and its password if new."""
 
     def share(self) -> None:
         """Open the Share dialog."""

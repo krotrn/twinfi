@@ -218,6 +218,28 @@ take the password now, or is `null`.
 
 The same for the guest network: what guests join with, and why they can't now.
 
+## `twinfi phone --json`
+
+```json
+{
+  "on": true,
+  "devices": ["aa:bb:cc:dd:ee:ff"],
+  "address": "https://192.168.42.1:8443",
+  "fingerprint": null,
+  "problem": null,
+  "password": null
+}
+```
+
+| Key           | Meaning |
+| ------------- | ------- |
+| `on`          | Whether phones can control the hotspot |
+| `devices`     | The MAC addresses of the phones that may |
+| `address`     | The page's address, or `null` while the hotspot is off |
+| `fingerprint` | Its certificate's SHA-256 fingerprint; `null` without root, or before there is one |
+| `problem`     | Why it can't be opened now, or `null` |
+| `password`    | The new password, from `twinfi phone on --json` and `twinfi phone password --json` if they made or set one; else `null` |
+
 ## `twinfi backup -`
 
 Root only: every password is in it. It is for `twinfi restore`; `twinfi_backup` is
