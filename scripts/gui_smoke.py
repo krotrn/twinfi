@@ -74,6 +74,7 @@ from twinfi_cli.schema import (  # noqa: E402
     Detect,
     DeviceGroup,
     HotspotJson,
+    PhoneJson,
     SlowJson,
     Status,
     StatusConfig,
@@ -97,6 +98,7 @@ from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
 from twinfi_gui.pages.slow import NOTHING  # noqa: E402
 from twinfi_gui.pages.usage import UsagePage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
+from twinfi_gui.share import PhoneDialog  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
 from twinfi_gui.window import MissingTwinfiWindow, TwinfiWindow  # noqa: E402
 
@@ -225,6 +227,14 @@ class FakeBackend(TwinfiBackend):
         self.csv: Optional[str] = "date,device,mac,bytes\n"
         self.slow: Optional[SlowJson] = None
         self.fail_start = ""  # what a start says when it fails
+        self.phone: PhoneJson = {
+            "on": False,
+            "devices": [],
+            "address": "https://192.168.42.1:8443",
+            "fingerprint": ":".join(["A1", "B2", "C3", "D4"] * 8),
+            "problem": None,
+            "password": None,
+        }
         self.restart_needed = False  # does the CLI say that what is saved waits for a restart?
 
     def available(self) -> bool:
@@ -243,11 +253,20 @@ class FakeBackend(TwinfiBackend):
     def usage(self) -> Optional[UsageDays]:
         return self.history
 
+    def phones(self) -> Optional[PhoneJson]:
+        return self.phone
+
     def usage_csv(self) -> Optional[str]:
         return self.csv
 
     def text(self, *args: str) -> str:
         return "No USB WiFi adapters detected."
+
+    def _phone(self, action: str, *more: str) -> PhoneJson:
+        devices = [mac for mac in self.phone["devices"] if action != "remove" or mac not in more]
+        added = [mac for mac in more if ":" in mac and action == "on"]
+        self.phone = {**self.phone, "on": action != "off" and bool(devices + added), "devices": devices + added}
+        return {**self.phone, "password": "Rk4mPz8wXc2nVb7T" if action == "password" or added else None}
 
     def privileged(
         self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
@@ -259,6 +278,8 @@ class FakeBackend(TwinfiBackend):
             return Result(False, self.fail_start)
         if args == ("report", "-"):
             return Result(True, success, "the report")
+        if args[0] == "phone":
+            return Result(True, success, json.dumps(self._phone(*args[1:])))
         if args == ("backup", "-"):
             return Result(True, success, "the backup")
         if args[:3] == ("config", "--json", "--show-password"):
@@ -1347,6 +1368,7 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     check_sites(win, page, out)
     check_people(win, page, out)
     check_guest_network(win, page, out)
+    check_phones(win, page, out)
     check_backup(win, page, out)
     check_groups(win, page, out)
 
@@ -1512,6 +1534,58 @@ def check_backup(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
 def press(button: Gtk.Widget) -> None:
     """Choose what compat.button_row gave: a button, or since libadwaita 1.6 a whole row."""
     button.emit("clicked" if isinstance(button, Gtk.Button) else "activated")
+
+
+def check_phones(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Letting a phone control the hotspot, showing it the address, and taking that back."""
+    backend, phones = win.backend, page.phones
+    assert isinstance(backend, FakeBackend)
+    page.open("phone")
+    pump(0.3)
+    assert not phones.row.get_visible() and not phones.code_row.get_visible(), "nothing to turn on yet"
+    shown: List[PhoneJson] = []
+    with mock.patch.object(win, "show_phone_page", side_effect=shown.append):
+        assert not phones.add.get_sensitive(), "allows a device no one chose"
+        phones.choice.set_selected(1)
+        chosen = phones.options.at(1).value if phones.options else ""
+        joined = documents.client("00:00:00:00:00:09", hostname="aaa")
+        assert win.data is not None
+        win.data["clients"].insert(0, joined)
+        win.refresh()
+        pump(0.3)
+        press(phones.add)
+        pump(0.5)
+        ran = list(backend.ran("phone") or ())
+        assert ran[:4] == ["phone", "on", "--json", "--"], backend.commands
+        mac = ran[4]
+        assert mac == chosen, "another device joined, and that one was allowed"
+        win.data["clients"].remove(joined)
+        assert phones.switch.get_active() and list(phones.rows) == [mac], phones.rows
+        screenshot(win, out / "phone.png")
+        press(phones.code)
+        pump(0.3)
+        press(phones.password)
+        pump(0.5)
+    assert [bool(each["password"]) for each in shown] == [True, False, True], shown
+    dialog = PhoneDialog(win, shown[0])
+    dialog.present()
+    pump(0.6)
+    screenshot(win, out / "phone-code.png")
+    dialog.dialog.close()
+    pump(0.3)
+    phones.switch.set_active(False)
+    pump(0.5)
+    assert backend.ran("phone") == ("phone", "off") and not phones.switch.get_active(), backend.commands
+    phones.switch.set_active(True)
+    pump(0.5)
+    press(phones.rows[mac][1])
+    pump(0.5)
+    assert backend.ran("phone") == ("phone", "remove", mac) and not phones.rows, backend.commands
+    backend.phone = {**backend.phone, "on": True, "devices": [mac], "problem": "Another program uses port 8443."}
+    win.refresh()  # while the page is open, it follows by itself
+    pump(0.3)
+    assert phones.note.get_visible() and "8443" in (phones.note.get_subtitle() or "")
+    page.show_list()
 
 
 def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:

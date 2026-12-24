@@ -53,7 +53,7 @@ from ..hw import interfaces
 from ..net import channels, clients, nm, usage
 from ..schema import CapDay, PendingHistory
 from ..state import HotspotState
-from . import hotspot, live
+from . import hotspot, live, phone
 
 POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
@@ -408,12 +408,13 @@ def supervised() -> bool:
 
 
 class Watcher:
-    def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS):
+    def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS, phones: Optional[phone.Keeper] = None):
         self.opts = opts
         self.poll = poll
         self.stop_event = threading.Event()
         self.started: Optional[str] = None  # started_at of the last hotspot this watcher started
         self.refused = False  # a start gave way to `twinfi stop`
+        self.phones = phones  # None: no page for phones
 
     def install_signal_handlers(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -486,6 +487,7 @@ class Watcher:
                 try:
                     self._watch(mem)
                 finally:
+                    self._stop_phones()
                     self._save_history(mem)  # what the last minutes added
                     release_history(mem)
             if self.stop_event.is_set() or not supervised() or not self._wait_while_stopped():
@@ -525,6 +527,7 @@ class Watcher:
                 self._keep_out(st)
                 self._note_people(st)
                 self._keep_guest_network(st, mem)
+                self._keep_phones(st)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
                 return
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -746,6 +749,19 @@ class Watcher:
                 hotspot.mend_guest()
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("keeping the guest network going", exc)
+
+    def _keep_phones(self, st: HotspotState) -> None:
+        """Keep the page that phones control the hotspot with."""
+        if self.phones is None:
+            return
+        try:
+            self.phones.follow(st.started_at)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("keeping the page for phones", exc)
+
+    def _stop_phones(self) -> None:
+        if self.phones is not None:
+            self.phones.stop()
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

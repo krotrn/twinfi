@@ -15,7 +15,7 @@ from .. import state as state_store
 from ..config import model, store
 from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, PermissionDenied, TwinfiError
-from ..net import clients, firewall, iface, ipv6, strategies
+from ..net import clients, firewall, iface, ipv6, phoneport, strategies
 from ..net.strategies import Strategy, hostapd_ap, sharing
 from ..schema import Config
 from ..state import HotspotState
@@ -111,6 +111,7 @@ def reap_stale() -> None:
     output.warn("Cleaning up a hotspot that stopped unexpectedly.")
     _clear_filters(st)
     strategies.for_state(st).stop(st)
+    phoneport.close_port()
     ipv6.clean_up()  # should its state not have said it all
     firewall.clean_up()
     state_store.clear()
@@ -122,6 +123,7 @@ def _clean_up_killed_start() -> None:
     Without a state there is no record of what ran: each part removes only what
     twinfi's own files (pidfiles, journals, configs) say it started.
     """
+    phoneport.close_port()
     ipv6.clean_up()
     firewall.clean_up()
     sharing.clean_up()
@@ -149,6 +151,7 @@ def stop(started_at: Optional[str] = None) -> Optional[HotspotState]:
             return None
         _clear_filters(st)
         strategies.for_state(st).stop(st)
+        phoneport.close_port()
         state_store.clear()
         return st
 

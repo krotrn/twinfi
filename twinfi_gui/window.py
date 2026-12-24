@@ -11,7 +11,7 @@ from typing import Callable, List, NamedTuple, Optional, TypeVar
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from twinfi_cli import __version__
-from twinfi_cli.schema import ClientJson, Detect, Join, Status, UsageDays
+from twinfi_cli.schema import ClientJson, Detect, Join, PhoneJson, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .compat import (
@@ -50,7 +50,7 @@ from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
 from .pages.usage import UsagePage
 from .protocols import Tray
-from .share import ShareDialog
+from .share import PhoneDialog, ShareDialog
 
 T = TypeVar("T")
 TOAST_SECONDS = 4
@@ -457,6 +457,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         ShareDialog(self, join, title, note).present()
+
+    def show_phone_page(self, phones: PhoneJson) -> None:
+        PhoneDialog(self, phones).present()
 
     def share(self) -> None:
         """Show the share dialog; reading the saved password needs authentication."""

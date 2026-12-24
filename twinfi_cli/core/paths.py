@@ -30,6 +30,9 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 PEOPLE_PATH = CONFIG_DIR / "people.json"  # people's own passwords, root only
 GUESTS_PATH = CONFIG_DIR / "guests.json"  # the guest networks' names and passwords, root only
+PHONE_PATH = CONFIG_DIR / "phone.json"  # which phones may open the page that controls the hotspot
+PHONE_PASSWORD = CONFIG_DIR / "phone-password.json"  # what its password is checked with, root only
+PHONE_CERTIFICATE = CONFIG_DIR / "phone.pem"  # its certificate and key, root only
 BEFORE_RESTORE = CONFIG_DIR / "before-restore.json"  # a backup of the settings `twinfi restore` replaced, root only
 
 # Volatile runtime state (tmpfs).
@@ -49,6 +52,8 @@ FIREWALL_SHARED = RUN_DIR / "firewall-shared.json"  # the same for the IPv4 NAT 
 SITES_SHARED = RUN_DIR / "sites-shared.json"  # DNS rules and resolvers of net/sitefilter.py
 FORWARDS_SHARED = RUN_DIR / "forwards-shared.json"  # the same for the ports forwarded to devices
 GUEST_SHARED = RUN_DIR / "guest-shared.json"  # the guest network's interface and rules
+PHONE_RUNNING = RUN_DIR / "phone.json"  # the page for phones: whose hotspot it is for, or why it isn't there
+PHONE_PORT_SHARED = RUN_DIR / "phone-port.json"  # the rule that lets phones reach it
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers

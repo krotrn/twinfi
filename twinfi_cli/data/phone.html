@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>twinfi</title>
+<link rel="stylesheet" href="/phone.css">
+<script src="/phone.js" defer></script>
+</head>
+<body>
+<header>
+<div><h1 id="ssid">twinfi</h1><p id="summary">Your hotspot</p></div>
+<button id="logout" class="plain" type="button" hidden>Log out</button>
+</header>
+<main>
+<form id="login" class="card" hidden>
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" maxlength="64" required>
+<button type="submit">Log in</button>
+<p class="dim">It was shown when the page was turned on. Forgot it? On the computer: <code>sudo twinfi phone password</code></p>
+</form>
+<div id="control" hidden>
+<section aria-labelledby="devices-title"><h2 id="devices-title">Devices</h2><ul id="devices" class="card"></ul></section>
+<section aria-labelledby="blocked-title" id="blocked-part" hidden><h2 id="blocked-title">Blocked</h2><ul id="blocked" class="card"></ul></section>
+<section aria-labelledby="guest-title"><h2 id="guest-title">Guests</h2>
+<div class="card"><p id="guest-text"></p><button id="guest" type="button"></button>
+<div id="guest-join" hidden><div id="code"></div><dl><dt>Network</dt><dd id="guest-ssid"></dd><dt>Password</dt><dd id="guest-password"></dd></dl></div></div>
+</section>
+</div>
+<noscript><p class="card">This page needs JavaScript.</p></noscript>
+</main>
+<p id="message" role="status" aria-live="polite"></p>
+</body>
+</html>

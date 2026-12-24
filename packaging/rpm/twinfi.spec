@@ -8,6 +8,7 @@ Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.
 BuildArch:      noarch
 
 BuildRequires:  desktop-file-utils
+BuildRequires:  openssl
 BuildRequires:  python3 >= 3.10
 BuildRequires:  python3-jeepney
 BuildRequires:  systemd-rpm-macros
@@ -32,6 +33,7 @@ Recommends:     python3-jeepney
 Recommends:     python3-gobject
 Recommends:     gtk4
 Recommends:     libadwaita
+Recommends:     openssl
 Recommends:     python3-qrcode
 Recommends:     polkit
 # The same on openSUSE.

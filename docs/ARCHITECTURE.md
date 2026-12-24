@@ -11,7 +11,7 @@ flowchart TD
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     PANEL["<b>panel/</b> (GNOME Shell, Plasma 6)<br/>a client of the CLI too"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>report.py: a problem report, redact.py: with no one in it<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>phone.py: control from a phone<br/>report.py: a problem report, redact.py: with no one in it<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
@@ -170,6 +170,30 @@ are written (in JSON, as `iw` escapes them), those that logs name (`SSID='…'`)
 whatever looks like a MAC, a public or IPv6 address, a key or a UUID. The same thing
 gets the same number everywhere. Private IPv4 addresses stay: they are needed to
 follow the routes, and are the same in every home.
+
+### Phones talk to a process with no rights
+
+`twinfi phone` lets phones control the hotspot, so everyone on the hotspot can send
+something to a program that runs for it. What each could try, and what stops it:
+
+| Who | Tries | Stopped by |
+| --- | ----- | ---------- |
+| someone on this computer's other networks, or a guest | to open the page | the socket is bound to the hotspot's interface; guests can't reach this computer |
+| another device on the hotspot | to open the page | only allowed MAC addresses, as the kernel knows them, get an answer, even a TLS one |
+| one that pretends to be an allowed phone | to guess the password | after 5 wrong ones each waits, up to an hour; only a salted scrypt hash is kept |
+| one that listens in | to read the password or the cookie | TLS; the certificate stays the same, so another one warns again |
+| a web site open on the phone | to send requests, or to reach the page by a name of its own (DNS rebinding) | `Origin`, `Host` and content type are checked; the cookie is `__Host-`, `SameSite=Strict`, `HttpOnly` |
+| a device with a hostile name | to run a script in the page | names are set as text; the content security policy allows this computer's files alone |
+| whoever finds a hole in the web server | to use root's rights | see below |
+
+The watcher keeps `twinfi phone serve` running (`Keeper`). It forks: the web side
+(`net/phoneweb.py`) becomes `nobody` for good and passes on what a phone asks, with
+the phone's MAC address, over a socket pair. The root side (`Desk` in
+`services/phone.py`) checks each request again, the phone and its login, and
+knows a fixed list of actions: it runs `twinfi clients pause MAC` and the like, with a
+MAC address it knows itself. Stopping the hotspot isn't one of them, nor is seeing the
+hotspot's password. What the root side and the watcher have open ends with them, so no
+page stays behind.
 
 ### Processes are supervised
 

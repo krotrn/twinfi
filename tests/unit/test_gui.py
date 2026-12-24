@@ -1566,6 +1566,38 @@ class BackendTests(unittest.TestCase):
     def test_the_issue_form_has_the_field_the_address_fills_in(self) -> None:
         self.assertIn("id: version", ISSUE_FORM.read_text())
 
+    def test_phone_commands(self) -> None:
+        mac = "aa:bb:cc:dd:ee:ff"
+        now = {"on": True, "devices": [mac], "address": None, "fingerprint": None, "problem": None, "password": "pw"}
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(now))) as run:
+            self.assertEqual(self.b.phones(), now)
+            self.assertEqual(run.call_args[0][0][1:], ["phone", "show", "--json"])
+            changes: List[Tuple[Callable[[], backend.Result], List[str]]] = [
+                (lambda: self.b.allow_phone(mac), ["phone", "on", "--json", "--", mac]),
+                (self.b.turn_on_phones, ["phone", "on", "--json"]),
+                (self.b.new_phone_password, ["phone", "password", "--json"]),
+            ]
+            for work, args in changes:
+                result = work()
+                self.assertEqual((result.ok, result.phones), (True, now))
+                self.assertEqual(run.call_args[0][0][2:], args)
+            self.assertTrue(self.b.turn_off_phones().ok)
+            self.assertEqual(run.call_args[0][0][2:], ["phone", "off"])
+            self.assertTrue(self.b.forbid_phone(mac).ok)
+            self.assertEqual(run.call_args[0][0][2:], ["phone", "remove", mac])
+        with mock.patch.object(subprocess, "run", return_value=completed(out="{}")):
+            self.assertIsNone(self.b.phones())
+            self.assertFalse(self.b.turn_on_phones().ok)
+
+    def test_which_phones_can_be_allowed(self) -> None:
+        phone, tv = "aa:00:00:00:00:01", "aa:00:00:00:00:02"
+        config = documents.status_config(device_names={tv: "TV"})
+        data = documents.status(config=config, clients=[documents.client(mac=phone, hostname="Pixel")])
+        for allowed, offered in (([], ["Choose one", "Pixel", "TV"]), ([phone], ["Choose one", "TV"])):
+            options = helpers.phone_options(data, allowed)
+            self.assertEqual(options.labels if options else None, offered)
+        self.assertIsNone(helpers.phone_options(data, [phone, tv]))
+
     def test_guest_network_commands(self) -> None:
         join = {"ssid": "S", "password": "p4ssword", "hidden": False}
         out = json.dumps({"join": join, "problem": None})

@@ -464,7 +464,7 @@ def _attach_clsact(name: str) -> None:
         raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
 
 
-def _own_address(state: HotspotState, name: str) -> Optional[str]:
+def own_address(state: HotspotState, name: str) -> Optional[str]:
     """This computer's address in the hotspot, or on the guest network; NetworkManager chooses it in its modes."""
     if state.guest is not None and name == state.guest["interface"]:
         return state.guest["gateway"]
@@ -513,7 +513,7 @@ def pause(state: HotspotState, mac: str) -> None:
 
 
 def _pause_on(state: HotspotState, name: str, mac: str, pref: int) -> None:
-    filters = _pause_filters(name, pref, mac, _own_address(state, name))
+    filters = _pause_filters(name, pref, mac, own_address(state, name))
     _add_filters(name, filters, f"Could not pause {mac}", _PAUSE_PREFS)
 
 

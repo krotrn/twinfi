@@ -146,18 +146,21 @@ def _pause(client: str, pause: bool) -> int:
         spent = hotspot.screen_time_today().get(mac, 0)
     if pause and failed:
         raise SetupError(failed, hints=["Needs tc flower support in the kernel (cls_flower, act_police)."])
+    still: List[str] = []  # what keeps it offline all the same
+    if group is not None and (settings["device_groups"] or {})[group]["paused"]:
+        still.append(f"Its group {group} is paused, so it has no internet: sudo twinfi groups resume '{group}'")
+    if when:
+        still.append(f"It still has downtime: no internet {when}.")
+    if minutes is not None and spent >= minutes * 60:
+        still.append("Its screen time for today is used up: no internet until midnight.")
     if pause:
         output.ok(f"Paused {mac}: it has no internet until you resume it")
     elif changed:
-        output.ok(f"{mac} has internet again")
+        output.ok(f"{mac} isn't paused any more" if still else f"{mac} has internet again")
     else:
         output.info(f"{mac} wasn't paused.")
-    if not pause and group is not None and (settings["device_groups"] or {})[group]["paused"]:
-        output.info(f"Its group {group} is paused, so it has no internet: sudo twinfi groups resume '{group}'")
-    if not pause and when:
-        output.info(f"It still has downtime: no internet {when}.")
-    if not pause and minutes is not None and spent >= minutes * 60:
-        output.info("Its screen time for today is used up: no internet until midnight.")
+    for reason in still if not pause else []:
+        output.info(reason)
     return 0
 
 

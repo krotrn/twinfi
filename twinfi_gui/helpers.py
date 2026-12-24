@@ -427,6 +427,14 @@ def group_newcomers(data: Status, name: str) -> Dict[str, str]:
     return titles
 
 
+def phone_options(data: Status, allowed: Sequence[str]) -> Optional[Choices]:
+    """The devices that could be let control the hotspot: connected, or with a name; None if there are none.
+    The first option is none of them: who controls the hotspot is chosen, never the first in a list."""
+    macs = dict.fromkeys([*(client["mac"] for client in data["clients"] or []), *data["config"]["device_names"]])
+    found = [Choice(mac, device_title(mac, data)) for mac in macs if mac not in allowed]
+    return Choices([Choice("", "Choose one"), *found]) if found else None
+
+
 def group_internet(group: DeviceGroup) -> Tuple[bool, str, Optional[int], str, Optional[str], str]:
     """What the group's rows about the internet show (pages.internet.Shown)."""
     minutes, when = group["screen_time"], group["downtime"]

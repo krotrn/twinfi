@@ -31,7 +31,7 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed git pacman-contrib \
-            python python-build python-installer python-setuptools python-wheel python-jeepney \
+            python python-build python-installer python-setuptools python-wheel python-jeepney openssl \
             networkmanager iw iproute2 usbutils pciutils
           useradd -m builder
 
@@ -82,7 +82,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential debhelper dh-python pybuild-plugin-pyproject \
+            build-essential debhelper dh-python openssl pybuild-plugin-pyproject \
             python3-all python3-setuptools python3-wheel devscripts lintian git ca-certificates
 
       - name: Checkout
@@ -146,7 +146,7 @@ jobs:
       - name: Install build dependencies
         run: |
           dnf install -y --setopt=install_weak_deps=False git rpm-build rpmlint systemd-rpm-macros \
-            python3 python3-jeepney desktop-file-utils
+            python3 python3-jeepney openssl desktop-file-utils
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -223,7 +223,7 @@ jobs:
       - name: Install build dependencies
         run: |
           zypper --non-interactive install --no-recommends git-core tar gzip findutils gawk rpm-build \
-            systemd-rpm-macros python3 python3-jeepney desktop-file-utils
+            systemd-rpm-macros python3 python3-jeepney openssl desktop-file-utils
 
       - name: Checkout
         uses: actions/checkout@v7
