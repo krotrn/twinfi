@@ -356,7 +356,9 @@ class HostapdLifecycleTests(FakeWorldTestCase):
 
     def test_why_is_it_slow(self) -> None:
         self.assertEqual(self.twinfi("why-slow")[0], 3)
-        self.assertEqual(json.loads(self.twinfi("why-slow", "--json")[1]), {"active": False, "findings": []})
+        self.assertEqual(
+            json.loads(self.twinfi("why-slow", "--json")[1]), {"active": False, "findings": [], "speed": None}
+        )
         self.twinfi("start")
         self.update_world(stations=[{"mac": PHONE, "signal": -82}])
         self.twinfi("clients", "limit", PHONE, "500")
@@ -369,6 +371,23 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertTrue(conforms(document, SlowJson))
         self.assertEqual((document["findings"][0]["cause"], document["findings"][0]["device"]), ("limit", PHONE))
         self.assertNotEqual(self.twinfi("why-slow", "nobody")[0], 0)
+        self.assertIsNone(document["speed"])
+        self.twinfi("clients", "unlimit", PHONE)
+        paths.DNSMASQ_LEASES.write_text(f"0 {PHONE} 192.168.42.17 phone *\n")
+        counts = iter([1_000_000, 4_000_000])
+        with (
+            mock.patch("twinfi_cli.net.speed.internet", return_value=94.0),
+            mock.patch("twinfi_cli.net.speed.device", side_effect=lambda _ip, sent: (next(counts), sent())[0] / 1e5),
+        ):
+            document = json.loads(self.twinfi("why-slow", "--speed", "--json")[1])
+            self.assertTrue(conforms(document, SlowJson))
+            self.assertEqual(document["speed"], {"internet_mbps": 94.0, "devices": {PHONE: 10.0}, "problem": None})
+            self.assertEqual(document["findings"][0]["cause"], "slow-link")
+            shown = self.twinfi("why-slow", PHONE, "--speed")[1]
+        self.assertIn("94 Mbit/s", shown)
+        self.assertIn("40 Mbit/s over", shown)
+        with mock.patch("twinfi_cli.net.speed.internet", side_effect=SetupError("No route")):
+            self.assertIn("No route", "".join(self.twinfi("why-slow", "--speed")[1:]))
         with mock.patch("twinfi_cli.services.slow.findings", return_value=[]):
             self.assertIn("Nothing in the hotspot", self.twinfi("why-slow")[1])
 

@@ -463,6 +463,7 @@ MAC; iPhone: *Private Wi-Fi Address*).
 ```bash
 twinfi why-slow           # what slows the hotspot, the most telling first
 twinfi why-slow phone     # what slows this device
+twinfi why-slow --speed   # measure: is it the internet, or the hotspot?
 twinfi why-slow --json
 ```
 
@@ -470,8 +471,14 @@ Each cause comes with what to do about it: a speed limit or a used-up data cap,
 a weak signal (this computer's own WiFi, or a device's), one card that receives
 and sends everything, the slower 2.4 GHz band, a narrow channel, or one crowded
 by the neighbours' networks. It listens for networks nearby, which can pause the
-hotspot for a moment, and sends nothing over the internet, so it can't measure
-your internet connection. In the app it's *Is it slow?* on the Hotspot tab.
+hotspot for a moment. In the app it's *Is it slow?* on the Hotspot tab.
+
+Only `--speed` (*Measure* in the app) sends anything over the internet: it
+downloads up to 50 MB, or 10 MB if this computer's connection is metered, from
+Cloudflare's speed test (speed.cloudflare.com), which sees your IP address as any
+website does. Then it sends up to 20 MB to each of up to five devices, which need
+no app for it; that counts as data they used, and devices close to a
+data cap are left out. A device's speed limit holds here too.
 
 ### Schedule
 

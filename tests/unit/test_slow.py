@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import time
 import unittest
+import urllib.error
 from typing import List, Optional
 from unittest import mock
 
 from tests import documents
 from tests.support import isolate_paths
 from twinfi_cli.core import paths, shell
+from twinfi_cli.core.errors import SetupError
 from twinfi_cli.hw import capability, interfaces
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.interfaces import StaLink
-from twinfi_cli.net import nm
+from twinfi_cli.net import nm, speed
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.strategies.base import HELD_BACK_NOTE
 from twinfi_cli.schema import ClientJson, Finding, HotspotJson, StatusConfig
@@ -49,6 +52,104 @@ def facts(
 
 def crowd(channel: Channel, count: int, signal: int = 70) -> List[Neighbour]:
     return [Neighbour(f"N{i}", channel, signal, False) for i in range(count)]
+
+
+class SpeedTest(unittest.TestCase):
+    """What is measured, and which part that makes the slow one."""
+
+    def causes(self, internet: Optional[float], phone: float, tv: float = 0.0, **more: int) -> List[str]:
+        given = facts(clients=[documents.client(PHONE, name="Phone", **more), documents.client(TV)])  # type: ignore[arg-type]
+        devices = {PHONE: phone, **({TV: tv} if tv else {})}
+        given.speed = {"internet_mbps": internet, "devices": devices, "problem": None}
+        return [f["cause"] for f in slow.findings(given)]
+
+    def test_which_part_is_slow(self) -> None:
+        self.assertEqual(self.causes(20, 300), ["slow-internet"])
+        self.assertEqual(self.causes(300, 20), ["slow-link"])
+        self.assertEqual(self.causes(50, 300, 20), ["slow-internet", "slow-link"])
+        self.assertEqual(self.causes(90, 100), [])
+        self.assertEqual(self.causes(None, 20), ["no-speed"])
+        self.assertEqual(self.causes(None, 1), ["no-speed", "slow-link"])
+        self.assertEqual(self.causes(300, 2, limit_kbps=2000), ["limit"], "said twice")
+
+    def test_only_the_device_asked_about(self) -> None:
+        given = facts(clients=[documents.client(PHONE), documents.client(TV)])
+        given.speed = {"internet_mbps": 100, "devices": {PHONE: 20, TV: 400}, "problem": None}
+        self.assertEqual([f["cause"] for f in slow.findings(given, PHONE)], ["slow-link"])
+
+    def rate(self, clock: List[float], *parts: int) -> float:
+        left = iter([bytes(count) for count in parts])
+        with mock.patch("twinfi_cli.net.speed.time.monotonic", side_effect=clock):
+            return speed._rate(lambda _size: next(left), 50_000_000)
+
+    def test_the_slow_start_of_a_download_is_left_out(self) -> None:
+        # 1 MB while it speeds up, then 5 MB a second.
+        self.assertEqual(self.rate([0, 0.4, 0.9, 1.4, 5.4], 1_000_000, 2_500_000, 2_500_000, 20_000_000), 40.0)
+        # A fast one, over in less than a second: 15 MB in 0.3 s, then 35 MB in 0.35 s.
+        self.assertEqual(self.rate([0, 0.3, 0.65, 0.65], 15_000_000, 35_000_000, 0), 800.0)
+        self.assertEqual(self.rate([0, 0.2, 0.2], 1_000_000, 0), 40.0)  # there is nothing else
+        with self.assertRaises(SetupError):
+            self.rate([0, 1], 0)
+
+    def test_the_download_as_asked_for(self) -> None:
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read1.side_effect = [bytes(1000), b""]
+        for metered, size in ((False, speed.DOWNLOAD), (True, speed.DOWNLOAD_METERED)):
+            answer.__enter__.return_value.read1.side_effect = [bytes(1000), b""]
+            with mock.patch("twinfi_cli.net.speed.urllib.request.urlopen", return_value=answer) as urlopen:
+                speed.internet(metered)
+            self.assertTrue(urlopen.call_args[0][0].full_url.endswith(f"bytes={size}"))
+            self.assertEqual(urlopen.call_args[0][0].headers, {"User-agent": "twinfi"})
+        with mock.patch("twinfi_cli.net.speed.urllib.request.urlopen", side_effect=urllib.error.URLError("no route")):
+            self.assertRaisesRegex(SetupError, "no route", speed.internet, False)
+
+    def test_a_download_that_never_answers(self) -> None:
+        def download(_metered: bool) -> float:
+            time.sleep(0.2)
+            return 1.0
+
+        with mock.patch.object(speed, "DEADLINE", 0.01), mock.patch.object(speed, "_download", side_effect=download):
+            self.assertRaisesRegex(SetupError, "timed out", speed.internet, False)
+
+    def test_a_slow_device_is_measured_too(self) -> None:
+        """The radio takes no more packets for a while."""
+        out = mock.Mock()
+        out.sendto.side_effect = [1400, TimeoutError(), 1400, ConnectionRefusedError(), 1400]
+        self.assertEqual(speed._send(out, "192.0.2.1", 5, 4200), 4200)
+
+    def test_a_device(self) -> None:
+        """Real packets, to nobody on this computer."""
+        with (
+            mock.patch.object(speed, "DEVICE_RAMP", (0.01, 14_000)),
+            mock.patch.object(speed, "DEVICE_SECONDS", 0.05),
+            mock.patch.object(speed, "DEVICE_BYTES", 140_000),
+        ):
+            rate = speed.device("127.0.0.1", mock.Mock(side_effect=[1000, 141_000]))
+            self.assertTrue(rate is not None and rate > 1, rate)
+            for counts in ([None, None], [1000, 1000], [1000, None]):
+                self.assertIsNone(speed.device("127.0.0.1", mock.Mock(side_effect=counts)))
+            with mock.patch.object(speed, "_send", side_effect=OSError(101, "Network is unreachable")):
+                self.assertIsNone(speed.device("192.0.2.1", lambda: 1))
+
+    def test_who_is_measured(self) -> None:
+        clients = [
+            documents.client(PHONE, ip="192.168.42.5"),
+            documents.client(TV),  # no address yet
+            documents.client("aa:00:00:00:00:01", ip="192.168.42.6", paused=True),
+        ]
+        status = documents.status(hotspot=documents.hotspot(), clients=clients)
+        with (
+            mock.patch.object(nm, "computer_metered", return_value=True),
+            mock.patch.object(speed, "internet", return_value=5.0) as internet,
+            mock.patch.object(speed, "device", return_value=80.0),
+        ):
+            measured = slow.measure(mock.Mock(), status)
+            near = documents.client(PHONE, ip="192.168.42.5", cap_bytes=100_000_000, cap_used_bytes=70_000_000)
+            self.assertEqual(slow.measure(mock.Mock(), {**status, "clients": [near]})["devices"], {})
+            total = documents.status(clients=clients, total_cap_bytes=100_000_000, total_cap_used_bytes=70_000_000)
+            self.assertEqual(slow.measure(mock.Mock(), total)["devices"], {})
+        internet.assert_called_with(True)
+        self.assertEqual(measured["devices"], {PHONE: 80.0})
 
 
 class FindingsTest(unittest.TestCase):

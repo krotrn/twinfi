@@ -236,7 +236,8 @@ class FakeBackend(TwinfiBackend):
     def detect(self) -> Optional[Detect]:
         return self._detect
 
-    def why_slow(self) -> Optional[SlowJson]:
+    def why_slow(self, speed: bool = False) -> Optional[SlowJson]:
+        self.commands.append(("why-slow", *(["--speed"] if speed else [])))
         return self.slow
 
     def usage(self) -> Optional[UsageDays]:
@@ -2136,7 +2137,7 @@ def check_slow(app: Adw.Application, out: Path) -> None:
         neighbours=[Neighbour(f"N{i}", Channel(6, "bg"), 80, False) for i in range(6)],
         card=HardwareCapability("wlo1", "phy0", True, True, True, False, 2, ap_frequencies=[2412, 2437, 5180]),
     )
-    backend.slow = {"active": True, "findings": findings(facts)}
+    backend.slow = {"active": True, "findings": findings(facts), "speed": None}
     page.show_slow()
     pump(0.5)
     assert len(slow.rows) == 6 and slow.again.get_sensitive(), [row.get_title() for row in slow.rows]
@@ -2152,10 +2153,22 @@ def check_slow(app: Adw.Application, out: Path) -> None:
     assert win.clients_page.widget.get_visible_child_name() == "list"
 
     win.show_page("hotspot")
-    backend.slow = {"active": True, "findings": []}
+    mac = status["clients"][0]["mac"]
+    facts.speed = {"internet_mbps": 23.4, "devices": {mac: 212.0}, "problem": None}
+    backend.slow = {"active": True, "findings": findings(facts)[1:3], "speed": facts.speed}
+    asked = len(backend.commands)
+    slow.measure.emit("clicked")
+    page.show_slow()  # opened again meanwhile: it doesn't measure twice
+    pump(0.5)
+    assert len(backend.commands) == asked + 1, backend.commands[asked:]
+    assert backend.ran("why-slow") == ("why-slow", "--speed"), backend.commands
+    assert len(slow.speed_rows) == 2 and slow.measure.get_sensitive(), slow.speed_rows
+    screenshot(win, out / "why-slow-speed.png")
+    backend.slow = {"active": True, "findings": [], "speed": None}
     slow.again.emit("clicked")
     pump(0.3)
     assert [row.get_title() for row in slow.rows] == [NOTHING], "an old cause is still shown"
+    assert not slow.speed_rows, "an old speed is still shown"
     screenshot(win, out / "why-slow-nothing.png")
     backend.slow = None
     slow.again.emit("clicked")

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `twinfi why-slow --speed`, *Measure* in the app under *Is it slow?*, measures the
+  internet connection and the hotspot's Wi-Fi to each device, and says which one is
+  the slow part.
 - Groups of devices, such as *Kids*: set a pause, downtime, screen time and blocked
   sites once for all of them, with `twinfi groups` or in the app under *Settings →
   Groups*. A device's own page says which group it is in.

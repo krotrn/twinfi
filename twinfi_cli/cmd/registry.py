@@ -123,6 +123,12 @@ def _guest_arguments(p: argparse.ArgumentParser) -> None:
 
 def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("client", nargs="?", help="only what slows this device: its name, MAC or address")
+    p.add_argument(
+        "--speed",
+        action="store_true",
+        help="Measure the internet connection (downloads up to 50 MB from speed.cloudflare.com) and "
+        "the Wi-Fi to the devices (up to 20 MB each)",
+    )
     _json_option(p)
 
 
