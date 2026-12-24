@@ -196,7 +196,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         raise PermissionDenied("Can't read the hotspot password.", hints=["Run with sudo."])
     metered = nm.announce_metered(config["metered"])
     if metered:
-        notes.append("Android devices are told this connection is metered, so they save data.")
+        notes.append(live.METERED_NOTE)
     return StartContext(
         base=base,
         capability=cap,

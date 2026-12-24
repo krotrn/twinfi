@@ -27,10 +27,12 @@ from .lifecycle import (
     stop,
 )
 from .live import (
+    NETWORK_KEYS,
     apply_blocklist,
     apply_data_cap,
     apply_device_rules,
     apply_limits,
+    apply_network,
     apply_paused,
     apply_people,
     give_pass,
@@ -50,6 +52,7 @@ from .live import (
     remember_site,
     runs_other_profile,
     screen_time_today,
+    set_metered,
     sync_paused,
     with_running_state,
 )
@@ -75,6 +78,9 @@ __all__ = [
     "apply_blocklist",
     "apply_data_cap",
     "apply_limits",
+    "NETWORK_KEYS",
+    "apply_network",
+    "set_metered",
     "apply_paused",
     "apply_people",
     "note_people",

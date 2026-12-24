@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Fewer restarts: with hostapd, a new network name, password, security (except
+  turning WPA3 on), hidden name or list of allowed devices applies to the running
+  hotspot in a second. So does `metered`, also with Wi-Fi Direct, and when this
+  computer's connection becomes metered. Devices join again; they keep their
+  addresses, and nothing they used is forgotten.
 - Passwords for people: `twinfi people add Ana` gives someone a password (and QR
   code) of their own. `twinfi people remove Ana` makes it stop working and
   disconnects only their devices. In the app: *Settings → People*. With these the

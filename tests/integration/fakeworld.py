@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import sys
 import time
 from contextlib import contextmanager
@@ -78,6 +79,7 @@ class World(_World, total=False):
     hostapd_rejects: List[str]  # options hostapd refuses to start with
     hostapd_never_enables: bool
     denied: List[str]  # hostapd_cli deny_acl
+    hostapd_keeps_config: bool  # told to read its config again, it doesn't take it
     accepted: List[str]
     tc: List[str]  # tc commands
     clsact: List[str]  # the interfaces with a clsact qdisc
@@ -188,6 +190,7 @@ def daemonize(pidfile: str, on_start: Callable[[], None]) -> NoReturn:
     on_start()
     for fd in (0, 1, 2):
         os.close(fd)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # hostapd reads its config again; the tests read the file
     time.sleep(120)
     sys.exit(0)
 
@@ -371,6 +374,8 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
         return "OK"
     if cmd[0] in ("deny_acl", "accept_acl"):
         acl = w.setdefault("denied", []) if cmd[0] == "deny_acl" else w.setdefault("accepted", [])
+        if cmd[1] == "SHOW":  # what hostapd read, unless it kept its old settings
+            return "" if w.get("hostapd_keeps_config") else (ROOT / "run" / "hostapd.deny").read_text()
         if cmd[1] == "ADD_MAC" and cmd[2] not in acl:
             acl.append(cmd[2])
         elif cmd[1] == "DEL_MAC" and cmd[2] in acl:

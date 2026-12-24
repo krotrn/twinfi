@@ -356,6 +356,33 @@ class PauseTest(RuntimeCase):
 
 
 @unittest.skipUnless(RUNTIME, SKIP_REASON)
+class LiveSettingsTest(RuntimeCase):
+    """Settings a running hotspot takes on without a restart."""
+
+    def test_a_new_password_and_name_while_running(self) -> None:
+        new = "another-password"
+        hotspot = self.start()
+        lease = self.online(self.phone, hotspot)
+        self.twinfi("config", "--password-stdin", input=new + "\n")
+        self.assertTrue(stays_false(self.phone.connected, 10), "the phone is back with the old password")
+        self.phone.leave()
+        self.phone.join(password=new)
+        self.assertEqual(self.addressed(self.phone, hotspot).ip, lease.ip)
+
+        name = "twinfi-renamed"
+        out = self.twinfi("config", "--set", f"ssid={name}", "--set", "security=wpa2", "--set", "metered=yes").stdout
+        self.assertNotIn("Restart", out)
+        self.phone.leave()
+        self.phone.join(name, password=new)
+        self.addressed(self.phone, hotspot)
+        now = self.status()["hotspot"]
+        assert now is not None
+        self.assertEqual((now["ssid"], now["security"], now["metered"]), (name, "wpa2", True))
+        self.assertEqual(now["started_at"], hotspot["started_at"])
+        self.stop_and_check()
+
+
+@unittest.skipUnless(RUNTIME, SKIP_REASON)
 class PeopleTest(RuntimeCase):
     """People's own passwords: added while the hotspot runs, and taken away without troubling the others."""
 

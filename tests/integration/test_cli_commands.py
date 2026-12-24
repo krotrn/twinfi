@@ -47,9 +47,9 @@ class ConfigCommandTests(FakeWorldTestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("ssid2=" + b"FromGui".hex(), self.world["hostapd_conf"])
         self.assertIn("wpa_passphrase=guipassword", self.world["hostapd_conf"])
-        self.assertIn("Restart the hotspot", self.twinfi("config", "--set", "ssid=Later")[1])
+        self.assertIn("Restart the hotspot", self.twinfi("config", "--set", "band=bg")[1])
         # Saving a setting with the value it already has (as the app's Save does) changes nothing.
-        self.assertNotIn("Restart the hotspot", self.twinfi("config", "--set", "ssid=Later", "--set", "band=auto")[1])
+        self.assertNotIn("Restart the hotspot", self.twinfi("config", "--set", "ssid=FromGui", "--set", "band=bg")[1])
         self.twinfi("stop")
 
     def test_profiles(self) -> None:

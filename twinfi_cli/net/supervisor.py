@@ -64,6 +64,10 @@ class SystemdSupervisor:
     def stop(self, d: Daemon) -> None:
         shell.run(["systemctl", "stop", d.unit], timeout=15)
 
+    def reload(self, d: Daemon) -> bool:
+        """Tell it to read its configuration again (SIGHUP); False if that can't reach it."""
+        return shell.run(["systemctl", "kill", "--signal=HUP", d.unit]).ok
+
     def running(self, d: Daemon) -> bool:
         return shell.run(["systemctl", "is-active", "--quiet", d.unit]).ok
 
@@ -108,6 +112,17 @@ class PidfileSupervisor:
             except ProcessLookupError:
                 pass  # it exited on its own between the check and the signal
         fsutil.remove(d.pidfile)
+
+    def reload(self, d: Daemon) -> bool:
+        """Tell it to read its configuration again (SIGHUP); False if that can't reach it."""
+        pid = self._pid(d)
+        if pid is None:
+            return False
+        try:
+            os.kill(pid, signal.SIGHUP)
+        except ProcessLookupError:
+            return False  # it exited on its own
+        return True
 
     def running(self, d: Daemon) -> bool:
         return self._pid(d) is not None

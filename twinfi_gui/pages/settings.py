@@ -95,7 +95,7 @@ PARTS = (
     Part("startup", "Startup and notifications", "Start at boot, the tray and device news", "system-run-symbolic"),
     Part("hardware", "Hardware", "What your Wi-Fi card can do", "computer-symbolic"),
 )
-SAVED = "Saved to the active profile. Restart the hotspot to apply changes."
+SAVED = "Saved to the active profile. If a change needs a restart of the hotspot, the app offers it."
 UNSAVED = "Changes not saved"
 SCHEDULE_KEYS = ("schedule_on", "schedule_off", "schedule_days")
 

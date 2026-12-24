@@ -2,7 +2,6 @@
 
 import ipaddress
 import unittest
-from dataclasses import replace
 from typing import Optional
 
 from tests.support import FakeShell, isolate_paths
@@ -23,19 +22,15 @@ def conf(
     deny_file: Optional[str] = None,
     mode: RadioMode = BASIC,
     wpa3: bool = False,
+    psk_file: Optional[str] = None,
 ) -> hostapd.HostapdConfig:
     return hostapd.HostapdConfig(
         interface="wlo1_ap",
-        ssid="Café; #1",
-        password=password,
         channel=channel,
         country=country,
         ctrl_dir="/run/twinfi/hostapd",
-        hidden=hidden,
-        accept_file=accept_file,
-        deny_file=deny_file,
+        network=hostapd.Network("Café; #1", password, hidden, accept_file, deny_file, wpa3, psk_file),
         mode=mode,
-        wpa3=wpa3,
     )
 
 
@@ -109,8 +104,16 @@ class HostapdTests(unittest.TestCase):
         self.assertNotIn("accept_mac_file", text)
         self.assertNotIn("deny_mac_file", text)
 
+    def test_another_network_on_the_same_radio(self) -> None:
+        channel, mode = Channel(36, "a"), RadioMode(width=80, center=42, secondary=1)
+        before = conf(channel=channel, mode=mode, wpa3=True, accept_file="/a", deny_file="/d")
+        wanted = conf(password="AB" * 32, channel=channel, mode=mode, hidden=True, psk_file="/p")
+        changed = hostapd.with_network(hostapd.render(before), wanted.network)
+        self.assertEqual(sorted(changed.splitlines()), sorted(hostapd.render(wanted).splitlines()))
+        self.assertEqual(hostapd.with_network(changed, wanted.network), changed)
+
     def test_peoples_keys(self) -> None:
-        self.assertIn("wpa_psk_file=/run/x\n", hostapd.render(replace(conf(), psk_file="/run/x")))
+        self.assertIn("wpa_psk_file=/run/x\n", hostapd.render(conf(psk_file="/run/x")))
         self.assertNotIn("wpa_psk_file", hostapd.render(conf()))
         isolate_paths(self)
         paths.ensure_run_dir()
