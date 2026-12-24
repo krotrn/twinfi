@@ -269,6 +269,14 @@ class DisplayTests(unittest.TestCase):
             "aa:bb:cc:dd:ee:ff: no internet 21:00-07:00 daily",
         )
         self.assertEqual(
+            config_cmd.display("client_addresses", {"aa:bb:cc:dd:ee:ff": 50}),
+            "aa:bb:cc:dd:ee:ff: address ending in .50",
+        )
+        self.assertEqual(
+            config_cmd.display("port_forwards", {"80/tcp": "aa:bb:cc:dd:ee:ff/8080"}),
+            "80/tcp: to aa:bb:cc:dd:ee:ff port 8080",
+        )
+        self.assertEqual(
             config_cmd.display("client_screen_time", {"aa:bb:cc:dd:ee:ff": 90}), "aa:bb:cc:dd:ee:ff: 1 h 30 min a day"
         )
 

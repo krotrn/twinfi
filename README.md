@@ -83,6 +83,8 @@ Verdict
   any mode, and give them a daily screen time, downtime (no internet after
   21:00, say) or a data cap, or block them; in hostapd mode, let only the devices you list
   join.
+- **Fixed addresses and port forwarding**, to reach a game or a server on a
+  device from outside the hotspot.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
   default), passwords never on a command line, a scoped polkit action for the
@@ -214,6 +216,8 @@ Settings:
 | `paused_macs` | MAC list | Devices without internet until resumed; easier with `twinfi clients pause` (see below) |
 | `client_downtime` | `MAC=FROM-UNTIL [DAYS]` list | When a device has no internet, such as `aa:bb:cc:dd:ee:ff=21:00-07:00 mon-fri`; easier with `twinfi clients downtime` (see below) |
 | `client_screen_time` | `MAC=LENGTH` list | How long a device has internet each day, such as `aa:bb:cc:dd:ee:ff=2h`; easier with `twinfi clients screentime` (see below) |
+| `client_addresses` | `MAC=NUMBER` list | The last number of the address a device always gets, such as `aa:bb:cc:dd:ee:ff=50`; easier with `twinfi clients address` (see below) |
+| `port_forwards` | `PORT=MAC/PORT` list | This computer's ports that lead to a device, such as `8080=aa:bb:cc:dd:ee:ff/80` or `5060/udp=…`; easier with `twinfi clients forward` (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -348,6 +352,29 @@ every mode; the kernel needs `tc` with `cls_flower`, as speed limits do. The
 watcher begins and ends downtime and counts screen time, so both need the
 service or systemd.
 
+To reach a server or a game on a device from the network this computer is on,
+forward a port to it. Others then use this computer's address:
+
+```bash
+sudo twinfi clients forward laptop 8080 80        # this computer's port 8080 leads to port 80 of laptop
+sudo twinfi clients forward console 3074 --udp    # the same port, UDP
+twinfi clients forward                            # the ports forwarded
+sudo twinfi clients unforward 8080
+sudo twinfi clients address laptop 50             # always the address that ends in .50
+sudo twinfi clients address laptop off            # any address again, and no ports lead to it
+```
+
+A device that a port leads to gets a fixed address by itself. Only the last
+number is yours to choose: the rest depends on which networks are in use when
+the hotspot starts. A forwarded port is open to everyone on the network this
+computer is on, so forward only what they may use; and if a program on this
+computer uses the same port, they reach the device instead of it (twinfi says
+so). Changes apply at once. Connections already open through a port you remove
+end too if `conntrack` is installed; without it they last until they end.
+
+This works with hostapd and Wi-Fi Direct, over IPv4. To reach a device from the
+internet, your router has to forward the port to this computer too.
+
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
 MAC; iPhone: *Private Wi-Fi Address*).
@@ -433,8 +460,8 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Devices**: everything connected, with each device's speed now and which one
   uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
-  limit, data cap, pausing its internet, screen time, downtime, guest pass,
-  disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
+  limit, data cap, pausing its internet, screen time, downtime, fixed address,
+  forwarded ports, guest pass, disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
   devices that aren't connected removed. Blocking a device or removing a limit
   offers *Undo*. When a
   device joins, or is slowed for using its data cap, the app says which one,

@@ -137,6 +137,8 @@ def status_config(
     paused_macs: Optional[List[str]] = None,
     client_downtime: Optional[Dict[str, str]] = None,
     client_screen_time: Optional[Dict[str, int]] = None,
+    client_addresses: Optional[Dict[str, int]] = None,
+    port_forwards: Optional[Dict[str, str]] = None,
     guest_passes: Optional[Dict[str, str]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
@@ -168,6 +170,8 @@ def status_config(
         "paused_macs": paused_macs,
         "client_downtime": client_downtime,
         "client_screen_time": client_screen_time,
+        "client_addresses": client_addresses,
+        "port_forwards": port_forwards,
         "guest_passes": guest_passes,
         "device_names": dict(device_names or {}),
     }
@@ -199,6 +203,8 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "paused_macs": config["paused_macs"],
         "client_downtime": config["client_downtime"],
         "client_screen_time": config["client_screen_time"],
+        "client_addresses": config["client_addresses"],
+        "port_forwards": config["port_forwards"],
         "guest_passes": config["guest_passes"],
     }
     return {

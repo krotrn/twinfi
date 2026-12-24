@@ -317,6 +317,14 @@ written to `/run/twinfi/firewall-shared.json` before it is changed, so if
 twinfi is killed before the state is saved, the next start or stop removes
 it instead of the next start adding a second copy, as with IPv6 below.
 
+`net/forwards.py` keeps the ports forwarded to devices apart, with rules (or an
+nftables table) and a record of their own (`forwards-shared.json`), so they
+can change while the hotspot runs. They lead to fixed addresses, which dnsmasq
+hands out: `sharing.update_dnsmasq()` writes its configuration again and
+restarts it. Devices keep their leases and stay connected, and the watcher
+looks twice, under the command lock, before it takes a missing daemon for a
+hotspot that went down.
+
 If `net.ipv4.ip_forward` was off, the rules also drop anything forwarded that
 isn't the hotspot's (neither in from nor out to its interface), so turning it
 on doesn't make this computer a router between its other networks. If it was

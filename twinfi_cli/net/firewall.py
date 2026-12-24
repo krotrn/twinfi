@@ -226,6 +226,9 @@ def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]], ipv6: boo
     return notes
 
 
+AP_ZONE = "trusted"  # firewalld's zone for the hotspot's interface
+
+
 class FirewalldBackend:
     name = "firewalld"
 
@@ -251,15 +254,16 @@ class FirewalldBackend:
         spec = ["2", *fence(ap_iface)] if mark == FENCED else ["0", "-i", ap_iface, "-o", ap_iface]
         return FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", *spec, "-j", "DROP")
 
-    def unmasqueraded_zones(self) -> List[str]:
-        """The uplinks' zones that don't masquerade yet: those :meth:`apply` will make masquerade."""
+    def uplink_zones(self) -> List[str]:
         zones = set()
         for dev in self.uplink_interfaces():
             zone = shell.out(["firewall-cmd", f"--get-zone-of-interface={dev}"])
             zones.add(zone or shell.out(["firewall-cmd", "--get-default-zone"]))
-        return [
-            zone for zone in sorted(z for z in zones if z) if not self._fw(f"--zone={zone}", "--query-masquerade").ok
-        ]
+        return sorted(zone for zone in zones if zone)
+
+    def unmasqueraded_zones(self) -> List[str]:
+        """The uplinks' zones that don't masquerade yet: those :meth:`apply` will make masquerade."""
+        return [zone for zone in self.uplink_zones() if not self._fw(f"--zone={zone}", "--query-masquerade").ok]
 
     def plan(self, ap_iface: str, isolate: bool = False, fenced: bool = False) -> UndoData:
         """What :meth:`apply` will change, so it can be written down first: undoing it all is safe."""
@@ -267,7 +271,7 @@ class FirewalldBackend:
         return {"masquerade_zones": list(self._planned), **_marks(ap_iface, isolate, fenced)}
 
     def apply(self, ap_iface: str, subnet: str, isolate: bool = False, fenced: bool = False) -> UndoData:
-        self._fw("--zone=trusted", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
+        self._fw(f"--zone={AP_ZONE}", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
         done: UndoData = {}
         zones: List[str] = []
         try:
@@ -289,7 +293,7 @@ class FirewalldBackend:
         return {"masquerade_zones": zones, **done}
 
     def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
-        self._fw("--zone=trusted", f"--remove-interface={ap_iface}")
+        self._fw(f"--zone={AP_ZONE}", f"--remove-interface={ap_iface}")
         for mark in (ISOLATED, FENCED):
             if ap_iface in data.get(mark, []):
                 self._drop("remove", ap_iface, mark)

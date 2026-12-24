@@ -383,6 +383,58 @@ def screen_time_used(minutes: Optional[int], used: Optional[int]) -> str:
     return f"{units.duration(used)} of {units.duration(minutes * 60)} used today"
 
 
+class Ports(NamedTuple):
+    """A device's fixed address and the ports of this computer that lead to it."""
+
+    fixed: bool
+    about: str  # its address, in words
+    forwards: Dict[str, str]  # "8080/tcp" -> in words
+
+
+def device_ports(data: Status, mac: str) -> Optional[Ports]:
+    """None if they aren't known, or this hotspot can't do either."""
+    hotspot = data["hotspot"]
+    if _other_profile_runs(data) or hotspot is None or not hotspot["subnet"]:
+        return None
+    number = (data["config"]["client_addresses"] or {}).get(mac)
+    network = hotspot["subnet"].rpartition(".")[0]
+    about = f"Always {network}.{number}" if number is not None else "It may get another one when it joins again"
+    found = {
+        outside: port_text(outside, inside)
+        for outside, inside in (data["config"]["port_forwards"] or {}).items()
+        if inside.partition("/")[0] == mac
+    }
+    return Ports(number is not None, about, found)
+
+
+def port_text(outside: str, inside: str) -> str:
+    """A forward ("8080/tcp" to "MAC/80") in words, without the device."""
+    (port, _, protocol), to_port = outside.partition("/"), inside.partition("/")[2]
+    return f"Port {port}" + (f" to its port {to_port}" if to_port != port else "") + f" ({protocol.upper()})"
+
+
+def addresses_saved(data: Status) -> Dict[str, str]:
+    """MAC -> its saved address and ports in a line, in the running profile."""
+    config = data["config"]
+    if _other_profile_runs(data):
+        return {}
+    ports: Dict[str, List[str]] = {}
+    for outside, inside in (config["port_forwards"] or {}).items():
+        ports.setdefault(inside.partition("/")[0], []).append(port_text(outside, inside))
+    return {
+        mac: "; ".join([f"Address ending in .{number}", *ports.get(mac, [])])
+        for mac, number in (config["client_addresses"] or {}).items()
+    }
+
+
+def typed_port(text: str) -> str:
+    """A port as typed; ValueError says what's wrong."""
+    text = text.strip()
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 65535):
+        raise ValueError(f"“{text}” isn't a port: a number from 1 to 65535.")
+    return str(int(text))
+
+
 def paused_devices(data: Status) -> Optional[List[str]]:
     """The devices you paused, in the running profile; None if they aren't known."""
     return None if _other_profile_runs(data) else data["config"]["paused_macs"] or []

@@ -6,7 +6,7 @@ import re
 import secrets
 import string
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from ..core.errors import UsageError
 from . import window
@@ -254,6 +254,68 @@ def screen_time_map(value: str) -> Optional[Dict[str, int]]:
     return found or None
 
 
+ADDRESS_NUMBERS = (2, 254)  # the last number of a fixed address; .1 is this computer
+ADDRESS_DYNAMIC_LAST = 200  # DHCP hands out .10 to .200 (net.subnet.addresses)
+_ADDRESS_RE = re.compile(r"^(?:(?:\d{1,3}\.){3}|\.)?(\d{1,3})$")
+_FORWARD_RE = re.compile(r"^(\d{1,5})(?:/(tcp|udp))?$")
+
+
+def address_number(value: str) -> int:
+    """The last number of a device's fixed address: "50", ".50" or a whole address ("192.168.42.50").
+    Only it is kept: the rest is the hotspot's network, which may differ from start to start."""
+    match = _ADDRESS_RE.match(value.strip())
+    first, last = ADDRESS_NUMBERS
+    if not match or not first <= int(match.group(1)) <= last:
+        raise UsageError(f"A fixed address ends in a number from {first} to {last}, such as 50, not {value!r}.")
+    return int(match.group(1))
+
+
+def address_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=NUMBER`` pairs separated by commas or spaces, each device's address_number; empty means none."""
+    found: Dict[str, int] = {}
+    for address, number in _pairs(value, "MAC=NUMBER", "aa:bb:cc:dd:ee:ff=50"):
+        ending = address_number(number)
+        if ending in found.values():
+            raise UsageError(f"Two devices can't have the same address (.{ending}).")
+        found[mac(address)] = ending
+    return found or None
+
+
+def port(value: str) -> int:
+    number = int(value) if value.isascii() and value.isdigit() else 0
+    if not 1 <= number <= 65535:
+        raise UsageError(f"A port is a number from 1 to 65535, not {value!r}.")
+    return number
+
+
+def forward_map(value: str) -> Optional[Dict[str, str]]:
+    """``PORT[/udp]=MAC[/PORT]`` pairs separated by commas or spaces: this computer's port and the device's
+    (without one, the same), as {"8080/tcp": "MAC/80"}; empty means none."""
+    found: Dict[str, str] = {}
+    for outside, inside in _pairs(value, "PORT=MAC/PORT", "8080=aa:bb:cc:dd:ee:ff/80"):
+        match = _FORWARD_RE.match(outside.lower())
+        if not match:
+            raise UsageError(f"Expected a port such as 8080 or 5060/udp, got {outside!r}.")
+        address, _, to_port = inside.partition("/")
+        number = port(match.group(1))
+        key = f"{number}/{match.group(2) or 'tcp'}"
+        if key in found:
+            raise UsageError(f"Port {key} can lead to one device only.")
+        found[key] = f"{mac(address)}/{port(to_port) if to_port else number}"
+    return found or None
+
+
+def _pairs(value: str, form: str, example: str) -> List[Tuple[str, str]]:
+    pairs = []
+    for item in re.split(r"[,\s]+", value.strip()):
+        if item:
+            key, sep, said = item.partition("=")
+            if not sep:
+                raise UsageError(f"Expected {form}, got {item!r}.", hints=[f"For example: {example}"])
+            pairs.append((key, said))
+    return pairs
+
+
 def pass_length(value: str) -> int:
     """How long a guest pass lasts, in minutes: "90m", "3h", "1h30m", "2d"; a bare number is minutes."""
     minutes = _length(value)
@@ -377,6 +439,8 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "paused_macs": mac_list,
     "client_downtime": downtime_map,
     "client_screen_time": screen_time_map,
+    "client_addresses": address_map,
+    "port_forwards": forward_map,
     "guest_passes": pass_map,
 }
 

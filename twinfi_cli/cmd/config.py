@@ -20,8 +20,9 @@ from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
+ADDRESS_KEYS = {"client_addresses", "port_forwards"}
 PAUSE_KEYS = {"paused_macs", "client_downtime", "client_screen_time"}  # who has no internet now
-LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS
+LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS | ADDRESS_KEYS
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
@@ -71,6 +72,8 @@ _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "client_caps": lambda v: _per_device(v, lambda mb: units.megabytes(mb) if isinstance(mb, int) and mb else "no cap"),
     "client_downtime": lambda v: _per_device(v, lambda when: f"no internet {when}"),
     "client_screen_time": lambda v: _per_device(v, lambda m: f"{screen_time_text(m)} a day"),
+    "client_addresses": lambda v: _per_device(v, lambda number: f"address ending in .{number}"),
+    "port_forwards": lambda v: _per_device(v, lambda inside: f"to {str(inside).replace('/', ' port ')}"),
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
     "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
     "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
@@ -108,6 +111,8 @@ def unset_text(key: str) -> str:
         "paused_macs": "(none)",
         "client_downtime": "(none)",
         "client_screen_time": "(none)",
+        "client_addresses": "(none)",
+        "port_forwards": "(none)",
         "guest_passes": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
@@ -137,6 +142,8 @@ def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
     passes = dict(config["guest_passes"] or {})
     for key, value in settings.items():
         model.set_field(config, key, value)
+    if ADDRESS_KEYS & set(settings):
+        model.use_addresses(config)
     for mac in _new_passes(passes, config["guest_passes"] or {}):
         model.set_blocked(config, mac, False)  # a guest may join until its pass ends
     store.save(config)
@@ -166,6 +173,8 @@ def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[st
         applied.append(hotspot.apply_limits(config["client_limits"]))
     if PAUSE_KEYS & set(settings):
         applied.append(hotspot.apply_paused())
+    if ADDRESS_KEYS & set(settings):
+        applied.append(hotspot.apply_addresses())
     return [message for message in applied if message]
 
 

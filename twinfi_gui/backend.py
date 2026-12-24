@@ -256,6 +256,26 @@ class TwinfiBackend:
             result.message = "Resumed. Its screen time is used up, so it has no internet until midnight."
         return result
 
+    def fix_address(self, client: str, fixed: bool) -> Result:
+        """Always give a device the address it has now, or (not ``fixed``) any one, with no ports to it."""
+        if fixed:
+            return self.privileged("clients", "address", client, success="The device keeps its address.")
+        return self.privileged("clients", "address", client, "off", success="Fixed address removed.")
+
+    def forward(self, client: str, port: str, to_port: str, udp: bool) -> Result:
+        """Lead this computer's ``port`` to the device's ``to_port``."""
+        extra = ["--udp"] if udp else []
+        result = self.privileged("clients", "forward", client, port, to_port, *extra, success="Port forwarded.")
+        if result.ok and "A program on this computer uses port" in result.stderr:
+            result.message = f"Port forwarded. A program here uses {port} too: others now reach the device instead."
+        return result
+
+    def unforward(self, outside: str) -> Result:
+        """Stop forwarding ``outside`` ("8080/tcp")."""
+        port, _, protocol = outside.partition("/")
+        extra = ["--udp"] if protocol == "udp" else []
+        return self.privileged("clients", "unforward", port, *extra, success="The port isn't forwarded any more.")
+
     def screen_time(self, client: str, length: str) -> Result:
         """How long a device has internet each day ("120m"; "off": no limit)."""
         success = "Screen time removed." if length == "off" else "Screen time set."

@@ -207,6 +207,43 @@ class ValidateTests(unittest.TestCase):
         for junk in ("x", 5):
             self.assertIsNone(model.normalize({"client_screen_time": junk})["client_screen_time"])
 
+    def test_client_addresses(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        value = validate.profile_value("client_addresses", f"{a.upper()}=192.168.42.50, {b}=.7")
+        self.assertEqual(value, {a: 50, b: 7})
+        for bad in (a, f"{a}=1", f"{a}=255", f"{a}=x", f"{a}=1.2.50", f"{a}=50 {b}=50", f"{a}=²"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.profile_value("client_addresses", bad)
+        stored = model.normalize({"client_addresses": {a: 50, b: 50, "bad": 5}})["client_addresses"]
+        self.assertEqual(stored, {a: 50})  # one address for two devices: the first keeps it
+        self.assertIsNone(model.normalize({"client_addresses": 5})["client_addresses"])
+
+    def test_port_forwards(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        value = validate.profile_value("port_forwards", f"8080={a.upper()}/80, 53/UDP={b}")
+        self.assertEqual(value, {"8080/tcp": f"{a}/80", "53/udp": f"{b}/53"})
+        self.assertEqual(model.normalize({"port_forwards": value})["port_forwards"], value)
+        for bad in ("8080", f"0={a}", f"70000={a}", f"80/icmp={a}", f"80={a}/0", f"80={a}/x", f"80={a}, 80/tcp={b}"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.profile_value("port_forwards", bad)
+
+    def test_a_port_leads_to_a_fixed_address(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        config = model.normalize({})
+        self.assertTrue(model.set_address(config, a, 201))
+        self.assertFalse(model.set_address(config, a, 201))
+        with self.assertRaisesRegex(UsageError, f"{a} has the address"):
+            model.set_address(config, b, 201)
+        self.assertTrue(model.set_forward(config, "22/tcp", f"{b}/22"))
+        self.assertFalse(model.set_forward(config, "22/tcp", f"{b}/22"))
+        self.assertEqual(config["client_addresses"], {a: 201, b: 202})  # given one, past those DHCP hands out
+        self.assertTrue(model.set_forward(config, "80/tcp", f"{a}/80"))
+        self.assertTrue(model.set_address(config, b, None))
+        self.assertEqual(config["port_forwards"], {"80/tcp": f"{a}/80"})  # none to a device without one
+        self.assertTrue(model.set_forward(config, "80/tcp", None))
+        self.assertIsNone(config["port_forwards"])
+        self.assertEqual(model.free_address({str(n): n for n in range(201, 255)}), 2)
+
     def test_no_internet_past_the_screen_time(self) -> None:
         a = "aa:bb:cc:dd:ee:ff"
         config = model.normalize({})

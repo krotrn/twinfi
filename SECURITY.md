@@ -41,6 +41,8 @@ Only the latest release receives security fixes.
   between its other networks is routed. If it was on (Docker, a VPN router),
   other forwarding stays as it was. In the `nmcli` modes NetworkManager turns
   forwarding on, and twinfi adds no such rule.
+- A port you forward to a device (`port_forwards`) is open to everyone on the
+  networks this computer is on. None are by default.
 - With `ipv6=yes`, nothing from outside is routed to the devices over IPv6.
 - Privacy: the watcher keeps each device's MAC address and the data it used,
   per day, for 90 days in `/var/lib/twinfi/history.json` (readable by everyone

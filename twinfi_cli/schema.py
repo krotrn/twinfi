@@ -41,6 +41,8 @@ class Settings(TypedDict):
     paused_macs: Optional[List[str]]  # devices without internet until resumed
     client_downtime: Optional[Dict[str, str]]  # MAC -> when it has no internet: "21:00-07:00 daily"
     client_screen_time: Optional[Dict[str, int]]  # MAC -> minutes of internet it has a day
+    client_addresses: Optional[Dict[str, int]]  # MAC -> the last number of its fixed address
+    port_forwards: Optional[Dict[str, str]]  # "8080/tcp" (this computer's port) -> "MAC/80" (the device's)
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
@@ -66,6 +68,24 @@ class FirewallRecord(TypedDict, total=False):
     backend: str  # "iptables", "nftables" or "firewalld"
     ip_forward_prev: str  # net.ipv4.ip_forward before the start
     data: Dict[str, List[str]]  # the backend's own undo data
+
+
+class ForwardJson(TypedDict):
+    """A port of this computer whose connections go on to a device."""
+
+    port: int
+    protocol: str  # "tcp" or "udp"
+    address: str  # the device's
+    to_port: int
+
+
+class ForwardsRecord(TypedDict):
+    """The ports :func:`twinfi_cli.net.forwards.apply` forwards, so stop can undo it (paths.FORWARDS_SHARED)."""
+
+    backend: str  # "iptables", "nftables" or "firewalld"
+    ap: str
+    zones: List[List[str]]  # firewalld: the [zone, forward] pairs twinfi added; others were there before
+    forwards: List[ForwardJson]
 
 
 class Ipv6Record(TypedDict, total=False):

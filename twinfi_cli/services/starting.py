@@ -217,6 +217,8 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         metered=metered,
         isolate=bool(config.get("isolate")),
         ipv6=bool(config.get("ipv6")),
+        addresses=dict(config["client_addresses"] or {}),
+        ports=dict(config["port_forwards"] or {}),
     )
 
 

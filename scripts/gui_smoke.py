@@ -896,19 +896,10 @@ def check_usage_tab(win: TwinfiWindow, backend: FakeBackend, phone: str, out: Pa
     assert device.used_tiles.values["Last 30 days"].get_label() != "–"
 
 
-def check_device_page(app: Adw.Application, out: Path) -> None:
-    """A device's page: its name and speed limit, a device that leaves, blocking, and the way back."""
-    phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
-    status = smoke_status(smoke_hotspot(blocked=()), [client.copy() for client in CLIENTS])
-    config = status["config"]
-    backend = FakeBackend(status, DETECT_OK)
-    backend.history = smoke_history()
-    win = TwinfiWindow(app, backend)
-    win.present()
-    pump(0.8)
-    win.show_page("clients")
-    pump(0.3)
-    device = open_device(win, phone)
+def check_speed_limit(win: TwinfiWindow, backend: FakeBackend, config: StatusConfig) -> None:
+    """On the open device page: type a limit, apply it, and remove it."""
+    device = win.clients_page.device
+    phone = device.mac
     assert device.rate.get_value() == 8 and not device.apply_limit.get_sensitive(), device.rate.get_value()
     device.rate.set_text("12.5")  # typed, without Enter
     win.refresh()
@@ -927,8 +918,25 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     assert backend.ran("clients") == ("clients", "unlimit", phone), backend.commands
     press_toast(win, "Undo")
     assert backend.ran("clients") == ("clients", "limit", phone, "12500"), backend.commands
+
+
+def check_device_page(app: Adw.Application, out: Path) -> None:
+    """A device's page: its name and speed limit, a device that leaves, blocking, and the way back."""
+    phone, laptop = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+    status = smoke_status(smoke_hotspot(blocked=()), [client.copy() for client in CLIENTS])
+    config = status["config"]
+    backend = FakeBackend(status, DETECT_OK)
+    backend.history = smoke_history()
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("clients")
+    pump(0.3)
+    device = open_device(win, phone)
+    check_speed_limit(win, backend, config)
     check_pause(win, backend, status, out)
     check_guest_pass(win, backend, config, out)
+    check_ports(win, backend, status, out)
 
     # It leaves while its name is typed: the page and the text stay.
     device.name.set_text(" Mia's phone ")
@@ -1035,6 +1043,52 @@ def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Pa
     assert backend.ran("clients") == ("clients", "downtime", tv, "13:00-14:00", "--days", "tue"), backend.commands
     device.downtime.set_expanded(False)
     config["paused_macs"], config["client_downtime"], client["paused"] = None, None, False
+    win.refresh()
+    pump(0.3)
+
+
+def check_ports(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
+    """On the open device page: keep its address, forward a port to it, and remove both."""
+    page, device, config = win.clients_page, win.clients_page.device, status["config"]
+    tv = "12:34:56:78:9a:bc"
+    device.fix_address.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "address", device.mac), backend.commands
+    assert not device.add_port.get_sensitive(), "a port to forward, though none is typed"
+    device.port_form.set_expanded(True)
+    device.port.set_text("80 80")
+    device.add_port.emit("clicked")
+    assert win.last_toast is not None and "80 80" in (win.last_toast.get_title() or ""), win.last_toast
+    device.port.set_text("8080")
+    device.to_port.set_text("80")
+    device.add_port.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "forward", device.mac, "8080", "80"), backend.commands
+    assert not device.port_form.get_expanded(), "still typing a port that is forwarded"
+    config["client_addresses"] = {device.mac: 17, tv: 201}
+    config["port_forwards"] = {"8080/tcp": f"{device.mac}/80", "25565/udp": f"{device.mac}/25565", "22/tcp": f"{tv}/22"}
+    win.refresh()
+    pump(0.3)
+    assert device.address_row.get_subtitle() == "Always 192.168.42.17", device.address_row.get_subtitle()
+    assert [row.get_title() for row in device.port_rows.values()] == [
+        "Port 8080 to its port 80 (TCP)",
+        "Port 25565 (UDP)",
+    ]
+    screenshot(device.ports_group, out / "device-ports.png")
+    device.port_buttons["25565/udp"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "unforward", "25565", "--udp"), backend.commands
+    assert set(page.addresses.rows) == {tv}, "that of a connected device shows on its page"
+    page.addresses.buttons[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "address", tv, "off"), backend.commands
+    assert status["hotspot"] is not None
+    status["hotspot"]["subnet"] = None  # NetworkManager's: it can't
+    win.refresh()
+    pump(0.3)
+    assert not device.ports_group.get_visible(), "ports offered on a hotspot that can't forward them"
+    status["hotspot"]["subnet"] = "192.168.42.0/24"
+    config["client_addresses"], config["port_forwards"] = None, None
     win.refresh()
     pump(0.3)
 

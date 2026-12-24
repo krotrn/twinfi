@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
-from typing import Dict, List, Mapping, Optional, Set
+from typing import Callable, Dict, List, Mapping, Optional, Set, TypeVar
 
 from ..core.errors import UsageError
 from ..schema import Config, Profile, Settings
@@ -56,6 +56,8 @@ PROFILE_KEYS = (
     "paused_macs",
     "client_downtime",
     "client_screen_time",
+    "client_addresses",
+    "port_forwards",
     "guest_passes",
 )
 
@@ -85,6 +87,8 @@ DEFAULT_PROFILE: Profile = {
     "paused_macs": None,  # devices without internet until resumed; they stay connected
     "client_downtime": None,  # {mac: "21:00-07:00 daily"}: when a device has no internet, local time
     "client_screen_time": None,  # {mac: minutes}: how long a device has internet each day
+    "client_addresses": None,  # {mac: 50}: the last number of the address a device always gets (hostapd, p2p)
+    "port_forwards": None,  # {"8080/tcp": "mac/80"}: this computer's ports that lead to a device (hostapd, p2p)
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
 }
@@ -185,6 +189,25 @@ def _downtime(val: object) -> Optional[Dict[str, str]]:
     return found or None
 
 
+T = TypeVar("T")
+
+
+def _each(val: object, parse: Callable[[str], Optional[Dict[str, T]]]) -> Optional[Dict[str, T]]:
+    """A setting's map, as text or an object, as ``parse`` reads "KEY=VALUE" entries; without those
+    that aren't valid, or repeat what an earlier one says."""
+    entries = val.split(",") if isinstance(val, str) else []
+    if isinstance(val, dict):
+        entries = [f"{key}={value}" for key, value in val.items()]
+    kept: List[str] = []
+    for entry in entries:
+        try:
+            parse(", ".join([*kept, entry]))
+        except UsageError:
+            continue
+        kept.append(entry)
+    return parse(", ".join(kept))
+
+
 def _screen_time(val: object) -> Optional[Dict[str, int]]:
     """MAC -> minutes a day, without the entries that aren't valid."""
     if isinstance(val, str):
@@ -267,6 +290,8 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "paused_macs": _mac_list(raw("paused_macs")),
         "client_downtime": _downtime(raw("client_downtime")),
         "client_screen_time": _screen_time(raw("client_screen_time")),
+        "client_addresses": _each(raw("client_addresses"), validate.address_map),
+        "port_forwards": _each(raw("port_forwards"), validate.forward_map),
         "guest_passes": _passes(raw("guest_passes")),
     }
 
@@ -354,6 +379,8 @@ def settings_of(profile: Settings) -> Settings:
         "paused_macs": profile["paused_macs"],
         "client_downtime": profile["client_downtime"],
         "client_screen_time": profile["client_screen_time"],
+        "client_addresses": profile["client_addresses"],
+        "port_forwards": profile["port_forwards"],
         "guest_passes": profile["guest_passes"],
     }
 
@@ -518,6 +545,72 @@ def set_screen_time(config: Config, mac: str, minutes: Optional[int], profile_na
     profile["client_screen_time"] = current or None
     _resync(config)
     return True
+
+
+def set_address(config: Config, mac: str, number: Optional[int], profile_name: Optional[str] = None) -> bool:
+    """The last number of a device's fixed address (None: any address, so no ports lead to it either),
+    in ``profile_name`` if it exists, else the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("client_addresses") or {})
+    if current.get(mac) == number:
+        return False
+    if number is None:
+        current.pop(mac, None)
+        ports = profile.get("port_forwards") or {}
+        kept = {outside: inside for outside, inside in ports.items() if not inside.startswith(f"{mac}/")}
+        profile["port_forwards"] = kept or None
+    else:
+        taken = next((other for other, used in current.items() if used == number), None)
+        if taken is not None:
+            raise UsageError(f"{taken} has the address ending in .{number} already.")
+        current[mac] = number
+    profile["client_addresses"] = current or None
+    _resync(config)
+    return True
+
+
+def set_forward(config: Config, outside: str, inside: Optional[str], profile_name: Optional[str] = None) -> bool:
+    """Lead this computer's port ``outside`` ("8080/tcp") to a device's, ``inside`` ("MAC/80"; None: to
+    none any more), in ``profile_name`` if it exists, else the active profile; True if that changed it."""
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("port_forwards") or {})
+    if current.get(outside) == inside:
+        return False
+    if inside is None:
+        current.pop(outside, None)
+    else:
+        current[outside] = inside
+    profile["port_forwards"] = current or None
+    give_addresses(profile)
+    _resync(config)
+    return True
+
+
+def use_addresses(config: Config) -> None:
+    """:func:`give_addresses` for the active profile."""
+    give_addresses(config["profiles"][config["active_profile"]])
+    _resync(config)
+
+
+def give_addresses(profile: Profile) -> None:
+    """Give a fixed address to every device that a port leads to: past those handed out by DHCP."""
+    addresses = dict(profile["client_addresses"] or {})
+    for inside in (profile["port_forwards"] or {}).values():
+        mac = inside.partition("/")[0]
+        if mac not in addresses:
+            addresses[mac] = free_address(addresses)
+    profile["client_addresses"] = addresses or None
+
+
+def free_address(addresses: Mapping[str, int]) -> int:
+    """A last number no device of ``addresses`` has: past those DHCP hands out, if any is left there."""
+    first, last = validate.ADDRESS_NUMBERS
+    numbers: List[int] = [
+        *range(validate.ADDRESS_DYNAMIC_LAST + 1, last + 1),
+        *range(first, validate.ADDRESS_DYNAMIC_LAST + 1),
+    ]
+    return next(number for number in numbers if number not in addresses.values())
 
 
 def offline(profile: Settings, now: datetime, used: Optional[Mapping[str, int]] = None) -> Set[str]:

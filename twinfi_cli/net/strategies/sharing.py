@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
+from typing import List, Mapping, Optional
+
 from ...core import fsutil, paths
 from ...core.errors import SetupError
-from ...schema import Ipv6Record
+from ...schema import ForwardJson, Ipv6Record
 from ...state import HotspotState
-from .. import dnsmasq, firewall, iface, ipv6, subnet, supervisor
+from .. import dnsmasq, firewall, forwards, iface, ipv6, subnet, supervisor
 from ..transaction import Transaction
 
 # ── hostapd + dnsmasq on a virtual interface ──────────────────────────────────
@@ -40,19 +43,22 @@ def share_connection(
     metered: bool = False,
     isolate: bool = False,
     ipv6: bool = False,
+    addresses: Optional[Mapping[str, int]] = None,
+    ports: Optional[Mapping[str, str]] = None,
 ) -> None:
     """Address ``ap``, serve DHCP/DNS on it and NAT it to the uplink; records it in ``state``.
 
     ``metered``: tell Android devices the connection is metered. ``isolate``: don't route
     between devices either (the radio keeps them apart; this closes the way through here).
     ``ipv6``: IPv6 too, if the uplink has it; else a note says why not and devices get IPv4.
+    ``addresses`` and ``ports``: the profile's client_addresses and port_forwards.
     """
     sup = supervisor.get()
     _clean_up_ipv6()  # what a killed IPv6 hotspot left, whether or not this one has IPv6
     fsutil.remove(paths.DNSMASQ_LEASES)
     tx.on_rollback("remove dnsmasq.conf and its leases", _remove_dnsmasq_files)
     net = subnet.pick(subnet.networks_in_use())
-    gateway, dhcp_start, dhcp_end = subnet.addresses(net)
+    gateway = subnet.addresses(net)[0]
     iface.assign_address(ap, f"{gateway}/{net.prefixlen}")
 
     fw = firewall.apply(ap, str(net), isolate=isolate)
@@ -64,26 +70,84 @@ def share_connection(
     v6 = _share_ipv6(ap, tx, state, isolate) if ipv6 else {}
     state.notes.extend(firewall.caveats(ap, fw, ipv6="prefix" in v6))
 
-    fsutil.atomic_write(
-        paths.DNSMASQ_CONF,
-        dnsmasq.render(
-            dnsmasq.DnsmasqConfig(
-                ap,
-                gateway,
-                dhcp_start,
-                dhcp_end,
-                str(paths.DNSMASQ_LEASES),
-                dnsmasq.host_search_domains(),
-                metered=metered,
-                ipv6_prefix=v6.get("prefix"),
-                ipv6_gateway=v6.get("gateway"),
-            )
-        ),
-    )
+    state.metered = metered
+    fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, addresses or {}))
     dnsmasq_d = dnsmasq_daemon()
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
     state.supervisor = sup.kind
+    tx.on_rollback("stop forwarding ports", forwards.clean_up)
+    try:
+        forwards.apply(ap, forwarded(state, addresses or {}, ports or {}))
+    except SetupError as exc:
+        state.notes.append(f"No ports are forwarded: {exc.message}")
+
+
+def _dnsmasq_conf(state: HotspotState, addresses: Mapping[str, int]) -> str:
+    """dnsmasq's configuration for the hotspot of ``state``, once it has its addresses."""
+    assert state.subnet is not None and state.gateway is not None
+    _, dhcp_start, dhcp_end = subnet.addresses(ipaddress.IPv4Network(state.subnet))
+    return dnsmasq.render(
+        dnsmasq.DnsmasqConfig(
+            state.ap_interface,
+            state.gateway,
+            dhcp_start,
+            dhcp_end,
+            str(paths.DNSMASQ_LEASES),
+            dnsmasq.host_search_domains(),
+            metered=state.metered,
+            fixed=subnet.fixed(state.subnet, addresses),
+            ipv6_prefix=state.ipv6.get("prefix"),
+            ipv6_gateway=state.ipv6.get("gateway"),
+        )
+    )
+
+
+def forwarded(state: HotspotState, addresses: Mapping[str, int], ports: Mapping[str, str]) -> List[ForwardJson]:
+    """The port_forwards ``ports`` with their devices' addresses; those to a device without a fixed one are left out."""
+    fixed = subnet.fixed(state.subnet, addresses) if state.subnet else {}
+    found: List[ForwardJson] = []
+    for outside, inside in sorted(ports.items()):
+        port, _, protocol = outside.partition("/")
+        mac, _, to_port = inside.partition("/")
+        if mac in fixed:
+            found.append({"port": int(port), "protocol": protocol, "address": fixed[mac], "to_port": int(to_port)})
+    return found
+
+
+def update_dnsmasq(state: HotspotState, addresses: Mapping[str, int]) -> bool:
+    """Bring the running dnsmasq in line with the settings; True if that restarted it. It keeps the
+    devices' leases, and they stay connected."""
+    conf, daemon, sup = _dnsmasq_conf(state, addresses), dnsmasq_daemon(), supervisor.get(state.supervisor)
+    try:
+        if paths.DNSMASQ_CONF.read_text(encoding="utf-8") == conf and sup.running(daemon):
+            return False
+    except OSError:
+        pass  # gone: written again
+    fsutil.atomic_write(paths.DNSMASQ_CONF, conf)
+    sup.stop(daemon)
+    assert state.subnet is not None
+    _free_leases(subnet.fixed(state.subnet, addresses))
+    sup.start(daemon)
+    return True
+
+
+def _free_leases(fixed: Mapping[str, str]) -> None:
+    """Forget the leases other devices have on the addresses in ``fixed``, or dnsmasq keeps those for them."""
+    owners = {address: mac for mac, address in fixed.items()}
+    try:
+        leases = paths.DNSMASQ_LEASES.read_text(encoding="utf-8").splitlines(keepends=True)
+    except OSError:
+        return  # none yet
+
+    def taken(line: str) -> bool:
+        fields = line.split()  # expiry, MAC, address, ...
+        return len(fields) > 2 and owners.get(fields[2], fields[1].lower()) != fields[1].lower()
+
+    kept = [line for line in leases if not taken(line)]
+    if len(kept) < len(leases):
+        with open(paths.DNSMASQ_LEASES, "w", encoding="utf-8") as f:  # in place: dnsmasq's user owns it
+            f.writelines(kept)
 
 
 def _clean_up_ipv6() -> None:
@@ -111,12 +175,15 @@ def _remove_dnsmasq_files() -> None:
 
 
 def clean_up() -> None:
-    """Stop the dnsmasq a start that was killed before it saved its state left running; never fails."""
+    """Stop the dnsmasq a start that was killed before it saved its state left running, and
+    remove the ports it forwarded; never fails."""
+    forwards.clean_up()
     supervisor.stop_left_behind(dnsmasq_daemon())
     _remove_dnsmasq_files()
 
 
 def unshare_connection(state: HotspotState) -> None:
+    forwards.clean_up()
     ipv6.unshare(state.ap_interface, state.ipv6)
     if state.subnet:
         firewall.revert(state.ap_interface, state.subnet, state.firewall)
