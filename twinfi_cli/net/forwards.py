@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from typing import List, Optional, Sequence
 
 from ..core import fsutil, paths, shell
@@ -146,22 +145,3 @@ def _remembered() -> Optional[ForwardsRecord]:
     except (OSError, ValueError):
         return None
     return data if conforms(data, ForwardsRecord) else None
-
-
-def used_here(port: int, protocol: str) -> bool:
-    """Does a program on this computer answer on ``port``, for other computers too? A forward takes it over."""
-    for name in (protocol, f"{protocol}6"):
-        try:
-            lines = Path(paths.PROC_NET, name).read_text(encoding="utf-8").splitlines()[1:]
-        except OSError:
-            continue
-        for line in lines:
-            fields = line.split()
-            if len(fields) < 4:
-                continue
-            address, _, local_port = fields[1].partition(":")
-            open_ = fields[3] == ("0A" if protocol == "tcp" else "07")  # listening; for UDP, not connected
-            loopback = address.endswith("7F") and len(address) == 8 or address == "00000000000000000000000001000000"
-            if open_ and not loopback and int(local_port, 16) == port:
-                return True
-    return False

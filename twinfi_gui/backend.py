@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import List, Mapping, Optional
+from typing import List, Mapping, Optional, Sequence
 
 from twinfi_cli.schema import ConfigJson, Detect, Status, UsageDays, conforms
 
@@ -57,6 +57,7 @@ def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
 
 # Changing a schedule waits up to two minutes for a scheduled start or stop under way,
 # then for systemd; the time to type the password counts too.
+AD_LIST_TIMEOUT = 420  # typing the password, and the download (adlist.DEADLINE)
 SCHEDULE_TIMEOUT = 300
 
 
@@ -255,6 +256,25 @@ class TwinfiBackend:
         elif result.ok and "screen time for today is used up" in result.stdout:
             result.message = "Resumed. Its screen time is used up, so it has no internet until midnight."
         return result
+
+    def block_sites(self, sites: Sequence[str], client: Optional[str]) -> Result:
+        """Block sites or services for one device, or (None) everyone."""
+        whose = ["--device", client] if client else []
+        return self.privileged(
+            "sites", "block", *sites, *whose, success="Blocked. Devices may remember a site's address for some minutes."
+        )
+
+    def unblock_site(self, site: str, client: Optional[str]) -> Result:
+        """Stop blocking ``site``, or "all" of them."""
+        whose = ["--device", client] if client else []
+        return self.privileged("sites", "unblock", site, *whose, success="Not blocked any more.")
+
+    def block_ads(self, on: bool) -> Result:
+        text = "Ads are blocked." if on else "Ads aren't blocked any more."
+        return self.privileged("sites", "ads", "on" if on else "off", success=text, timeout=AD_LIST_TIMEOUT)
+
+    def update_ad_list(self) -> Result:
+        return self.privileged("sites", "ads", "update", success="Ad list updated.", timeout=AD_LIST_TIMEOUT)
 
     def fix_address(self, client: str, fixed: bool) -> Result:
         """Always give a device the address it has now, or (not ``fixed``) any one, with no ports to it."""

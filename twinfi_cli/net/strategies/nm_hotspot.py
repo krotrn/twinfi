@@ -12,7 +12,7 @@ from ...state import HotspotState
 from .. import iface, nm, radio
 from ..radio import RadioMode
 from ..transaction import Transaction
-from .base import StartContext, Strategy, require_wifis_channel
+from .base import DeviceRules, StartContext, Strategy, require_wifis_channel
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,10 @@ class _NmStrategy(Strategy):
         state.connection_id = nm.CONNECTION_ID
         if ctx.ipv6:  # NetworkManager shares IPv6 only with a prefix delegated by the network
             state.notes.append("IPv6 for devices needs hostapd mode (method=hostapd): devices get IPv4 only.")
-        if ctx.addresses or ctx.ports:
-            state.notes.append("Fixed addresses and forwarded ports need hostapd or Wi-Fi Direct (method): none now.")
+        if ctx.rules != DeviceRules():
+            state.notes.append(
+                "Blocked sites, fixed addresses and forwarded ports need hostapd or Wi-Fi Direct (method): none now."
+            )
         return state
 
     def stop(self, state: HotspotState) -> None:

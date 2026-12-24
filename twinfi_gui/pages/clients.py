@@ -33,6 +33,8 @@ from ..helpers import (
     screen_time_value,
     screen_times,
     signal_icon,
+    site_titles,
+    sites_saved,
 )
 from ..protocols import Window
 from .device import DevicePage
@@ -230,6 +232,14 @@ class ClientsPage:
             "Call off",
             lambda mac: backend.guest(mac, "off"),
         )
+        self.sites = SavedGroup(
+            self.window,
+            "Blocked sites",
+            "For devices that aren't connected.",
+            "Unblock All",
+            lambda mac: backend.unblock_site("all", mac),
+            lambda mac, chosen: backend.block_sites(chosen.split(), mac),
+        )
         self.addresses = SavedGroup(
             self.window,
             "Fixed addresses and ports",
@@ -238,7 +248,7 @@ class ClientsPage:
             lambda mac: backend.fix_address(mac, False),
         )
         times = (self.paused, self.screen_times, self.downtimes)
-        self.saved = (*times, self.limits, self.caps, self.passes, self.addresses)
+        self.saved = (*times, self.limits, self.caps, self.passes, self.sites, self.addresses)
 
     # ── one device's page ─────────────────────────────────────────────────────
 
@@ -315,6 +325,7 @@ class ClientsPage:
         limits = (data["config"]["client_limits"] if data else None) or {}
         paused = (paused_devices(data) if data else None) or []
         times = (downtimes(data) if data else None) or {}
+        chosen = sites_saved(data) if data else {}
         lengths = (screen_times(data) if data else None) or {}
         for group, saved in (
             (self.paused, {mac: Saved("Paused", "") for mac in paused}),
@@ -323,6 +334,7 @@ class ClientsPage:
                 self.screen_times,
                 {mac: Saved(f"{units.duration(m * 60)} a day", screen_time_value(m)) for mac, m in lengths.items()},
             ),
+            (self.sites, {m: Saved(site_titles(each), " ".join(each)) for m, each in chosen.items()}),
             (self.addresses, {m: Saved(text, "") for m, text in (addresses_saved(data) if data else {}).items()}),
             (self.limits, {mac: Saved(f"Limited to {format_rate(k)}", str(k)) for mac, k in limits.items()}),
             (

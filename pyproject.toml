@@ -180,6 +180,7 @@ module = [
     "twinfi_gui.guide",
     "twinfi_gui.pages.clients",
     "twinfi_gui.pages.hotspot",
+    "twinfi_gui.pages.sites",
     "twinfi_gui.protocols",
     "twinfi_gui.share",
     "twinfi_gui.window",

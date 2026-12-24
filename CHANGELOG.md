@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Ad and site blocking: `twinfi sites block example.com` for everyone, `twinfi
+  sites block tiktok --device tablet` for one device, `twinfi sites ads on` for
+  ads and trackers. In the app: *Settings → Blocked sites*, and each device's page.
 - Port forwarding: `twinfi clients forward laptop 8080 80` leads this computer's
   port 8080 to a server or a game on a device; also on its page in the app.
 - Fixed addresses for devices: `twinfi clients address laptop 50`.

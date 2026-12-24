@@ -25,6 +25,7 @@ CONFIG_DIR = _env("TWINFI_CONFIG_DIR", "/etc/twinfi")
 DATA_DIR = _env("TWINFI_DATA_DIR", "/var/lib/twinfi")
 HISTORY = DATA_DIR / "history.json"
 SCREEN_TIME = DATA_DIR / "screen-time.json"  # the watcher: how long devices with a screen time used today
+AD_LIST = DATA_DIR / "ads.txt"  # the names twinfi sites ads downloaded
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 
@@ -42,6 +43,7 @@ USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the s
 HISTORY_PENDING = RUN_DIR / "history-pending.json"
 IPV6_SHARED = RUN_DIR / "ipv6-shared.json"  # what IPv6 sharing changed, until it's put back (survives a crash)
 FIREWALL_SHARED = RUN_DIR / "firewall-shared.json"  # the same for the IPv4 NAT rules and forwarding
+SITES_SHARED = RUN_DIR / "sites-shared.json"  # DNS rules and resolvers of net/sitefilter.py
 FORWARDS_SHARED = RUN_DIR / "forwards-shared.json"  # the same for the ports forwarded to devices
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)

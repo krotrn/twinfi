@@ -8,7 +8,7 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple
 from .. import state as state_store
 from ..config import model, store
 from ..hw import interfaces
-from ..net import clients, usage
+from ..net import adlist, clients, usage
 from ..schema import CapDay, ClientJson, Config, Join, JoinStatus, Status
 from ..state import HotspotState
 from . import autostart, lifecycle, schedule
@@ -130,6 +130,7 @@ def status() -> Status:
         "data_used_bytes": data_used(counted, connected) if live else None,
         "total_cap_bytes": cap,
         "total_cap_used_bytes": cap_used,
+        "ad_list": adlist.info(),
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "schedule": schedule.info(),

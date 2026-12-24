@@ -26,10 +26,12 @@ class Daemon:
     foreground: List[str]  # argv when a supervisor keeps it in the foreground
     background: List[str]  # argv that daemonises and writes ``pidfile``
     pidfile: Path
+    instance: str = ""  # tells apart several of the same program
+    conf: Optional[Path] = None  # its configuration, if it goes with it
 
     @property
     def unit(self) -> str:
-        return f"twinfi-{self.name}.service"
+        return f"twinfi-{self.name}{self.instance}.service"
 
 
 class SystemdSupervisor:

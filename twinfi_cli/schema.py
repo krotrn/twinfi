@@ -43,6 +43,9 @@ class Settings(TypedDict):
     client_screen_time: Optional[Dict[str, int]]  # MAC -> minutes of internet it has a day
     client_addresses: Optional[Dict[str, int]]  # MAC -> the last number of its fixed address
     port_forwards: Optional[Dict[str, str]]  # "8080/tcp" (this computer's port) -> "MAC/80" (the device's)
+    block_ads: bool  # answer no for the names on the ad list
+    blocked_sites: Optional[List[str]]  # sites ("example.com") and services ("tiktok") no device reaches
+    client_blocked_sites: Optional[Dict[str, List[str]]]  # MAC -> the sites blocked for it alone
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
@@ -77,6 +80,25 @@ class ForwardJson(TypedDict):
     protocol: str  # "tcp" or "udp"
     address: str  # the device's
     to_port: int
+
+
+class SiteResolver(TypedDict):
+    """A dnsmasq that blocks sites for the devices ``macs`` alone."""
+
+    port: int
+    macs: List[str]
+    names: List[str]
+
+
+class SitesRecord(TypedDict):
+    """What :func:`twinfi_cli.net.sitefilter.apply` set up, so stop can undo it (paths.SITES_SHARED)."""
+
+    backend: str  # "iptables" or "nftables"
+    ap: str
+    gateway: str
+    everyone: bool  # sites are blocked for all devices, by the main dnsmasq
+    ipv6: bool
+    resolvers: List[SiteResolver]
 
 
 class ForwardsRecord(TypedDict):
@@ -264,6 +286,13 @@ class StatusConfig(Settings):
     device_names: Dict[str, str]
 
 
+class AdListJson(TypedDict):
+    """The ad list on this computer."""
+
+    names: int
+    updated_at: str  # when it was downloaded (ISO 8601, UTC)
+
+
 class Status(TypedDict):
     active: bool
     stale: bool
@@ -278,6 +307,7 @@ class Status(TypedDict):
     # (the second) if it isn't known.
     total_cap_bytes: Optional[int]
     total_cap_used_bytes: Optional[int]
+    ad_list: Optional[AdListJson]  # None: not downloaded yet
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
     schedule: ScheduleJson

@@ -54,6 +54,20 @@ def _json_option(p: argparse._ActionsContainer) -> None:
     p.add_argument("--json", action="store_true", help="Machine-readable output")
 
 
+def _sites_arguments(p: argparse.ArgumentParser) -> None:
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("list", help="What is blocked (default)")
+    for name, text in (
+        ("block", "Block a site, or a service such as tiktok"),
+        ("unblock", "Stop blocking it (all: every one)"),
+    ):
+        c = actions.add_parser(name, help=text)
+        c.add_argument("sites", metavar="site", nargs="+")
+        c.add_argument("--device", help="for this device alone: its name, MAC or address")
+    c = actions.add_parser("ads", help="Block ads and trackers (update: download the list again)")
+    c.add_argument("switch", nargs="?", metavar="on|off|update")
+
+
 def _usage_arguments(p: argparse.ArgumentParser) -> None:
     formats = p.add_mutually_exclusive_group()
     _json_option(formats)
@@ -213,6 +227,7 @@ COMMANDS: Tuple[Command, ...] = (
     ),
     Command("status", "Show hotspot status", "status:cmd_status", _status_arguments),
     Command("clients", "List and manage hotspot clients", "clients:cmd_clients", _clients_arguments),
+    Command("sites", "Block sites and ads, for everyone or one device", "sites:cmd_sites", _sites_arguments),
     Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),
     Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr"),
     Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),

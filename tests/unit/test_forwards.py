@@ -6,7 +6,7 @@ from typing import List
 from tests.support import FakeShell, isolate_paths
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.net import forwards
+from twinfi_cli.net import forwards, ports
 from twinfi_cli.schema import ForwardJson
 
 AP = "wlo1_ap"
@@ -110,11 +110,11 @@ class ForwardsTests(unittest.TestCase):
         listening: List[str] = ["0: 00000000:0016 00000000:0000 0A", "1: 0100007F:0277 00000000:0000 0A"]
         (paths.PROC_NET / "tcp").write_text(table(*listening, "2: 0A00A8C0:C350 0A00A8C0:0050 01"))
         (paths.PROC_NET / "udp6").write_text(table("0: 00000000000000000000000000000000:14E9 0:0 07"))
-        self.assertTrue(forwards.used_here(22, "tcp"))
-        self.assertFalse(forwards.used_here(631, "tcp"))  # only for this computer itself
-        self.assertFalse(forwards.used_here(50000, "tcp"))  # a connection, not a server
-        self.assertTrue(forwards.used_here(5353, "udp"))
-        self.assertFalse(forwards.used_here(22, "udp"))
+        self.assertTrue(ports.in_use(22, "tcp"))
+        self.assertFalse(ports.in_use(631, "tcp"))  # only for this computer itself
+        self.assertFalse(ports.in_use(50000, "tcp"))  # a connection, not a server
+        self.assertTrue(ports.in_use(5353, "udp"))
+        self.assertFalse(ports.in_use(22, "udp"))
 
 
 if __name__ == "__main__":

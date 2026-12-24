@@ -341,6 +341,13 @@ def hostapd(w: World, a: List[str]) -> Output:
 
 def dnsmasq(w: World, a: List[str]) -> Output:
     pidfile = next(x.split("=", 1)[1] for x in a if x.startswith("--pid-file="))
+    conf = Path(next(x.split("=", 1)[1] for x in a if x.startswith("--conf-file="))).read_text()
+    listening = ROOT / "proc-net" / "udp"
+    listening.parent.mkdir(exist_ok=True)
+    rows = "".join(
+        f"0: 00000000:{int(line[5:]):04X} 0:0 07\n" for line in conf.splitlines() if line.startswith("port=")
+    )
+    listening.write_text("head\n" + rows)
     return ("daemon", pidfile)
 
 

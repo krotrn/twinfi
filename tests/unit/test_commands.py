@@ -269,6 +269,12 @@ class DisplayTests(unittest.TestCase):
             "aa:bb:cc:dd:ee:ff: no internet 21:00-07:00 daily",
         )
         self.assertEqual(
+            config_cmd.display("client_blocked_sites", {"aa:bb:cc:dd:ee:ff": ["tiktok", "a.com"]}),
+            "aa:bb:cc:dd:ee:ff: TikTok + a.com",
+        )
+        self.assertEqual(config_cmd.display("blocked_sites", ["tiktok", "a.com"]), "TikTok, a.com")
+        self.assertEqual(config_cmd.display("block_ads", False), "no")
+        self.assertEqual(
             config_cmd.display("client_addresses", {"aa:bb:cc:dd:ee:ff": 50}),
             "aa:bb:cc:dd:ee:ff: address ending in .50",
         )
