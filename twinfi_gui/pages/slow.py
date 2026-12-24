@@ -6,14 +6,19 @@ from typing import Callable, Dict, List, Optional
 
 from gi.repository import Adw, Gtk
 
-from twinfi_cli.schema import Finding, SlowJson
+from twinfi_cli.schema import Finding, SlowJson, SpeedJson
 
 from ..compat import Spinner, describe, esc
-from ..helpers import finding_button, finding_icon
+from ..helpers import finding_button, finding_icon, speed_lines
 from ..protocols import Window
 from .widgets import back_button, back_on_keys
 
 LOOKING = "Checking the signal, the channel and the limits…"
+MEASURING = "Measuring the speed. This takes up to half a minute…"
+SPEED_ABOUT = (
+    "Downloads up to 50 MB (10 MB on a metered connection) from speed.cloudflare.com, then sends up to 20 MB "
+    "to each of up to 5 devices, which counts as data they used. Devices close to a data cap are left out."
+)
 NOTHING = "Nothing in the hotspot slows it down, as far as twinfi can see"
 NOTHING_ABOUT = "If it is slow on this computer too, it's the internet connection itself."
 
@@ -25,6 +30,7 @@ class SlowPage:
         self.window = window
         self.rows: List[Adw.ActionRow] = []
         self.buttons: Dict[str, Gtk.Button] = {}  # by cause: the last one's
+        self.measuring = False
         self._asked = 0  # answers to an earlier question are too late
         self.widget = Adw.PreferencesPage()
         back = back_button("Hotspot", closed)
@@ -40,31 +46,57 @@ class SlowPage:
         self.widget.add(header)
         self.group = Adw.PreferencesGroup(title="Why is it slow?")
         self.widget.add(self.group)
+        self._build_speed()
         back_on_keys(self.widget, closed)
 
-    def open(self) -> None:
+    def _build_speed(self) -> None:
+        self.speed = Adw.PreferencesGroup(title="Speed", description=SPEED_ABOUT)
+        self.measure = Gtk.Button(label="Measure", valign=Gtk.Align.CENTER)
+        self.measure.connect("clicked", lambda *_: self.open(speed=True))
+        measure_row = Adw.ActionRow(title="Internet or hotspot: which is the slow part?")
+        measure_row.add_suffix(self.measure)
+        self.speed.add(measure_row)
+        self.speed_rows: List[Adw.ActionRow] = []
+        self.widget.add(self.speed)
+
+    def _show_speed(self, speed: Optional[SpeedJson]) -> None:
+        for row in self.speed_rows:
+            self.speed.remove(row)
+        lines = speed_lines(speed, self.window.data) if speed else []
+        self.speed_rows = [Adw.ActionRow(title=esc(title), subtitle=esc(text)) for title, text in lines]
+        for row in self.speed_rows:
+            self.speed.add(row)
+
+    def open(self, speed: bool = False) -> None:
+        if self.measuring:
+            return  # left and opened again: its answer is still to come
+        self.measuring = speed
         self._asked += 1
         asked = self._asked
         self._show([])
-        self.group.set_description(LOOKING)
+        self._show_speed(None)
+        self.group.set_description(MEASURING if speed else LOOKING)
         self._set_busy(True)
 
         def done(answer: Optional[SlowJson]) -> None:
             if asked == self._asked:
                 self._answered(answer)
 
-        self.window.run_async(self.window.backend.why_slow, done, lambda _exc: None)
+        self.window.run_async(lambda: self.window.backend.why_slow(speed), done, lambda _exc: None)
 
     def _set_busy(self, busy: bool) -> None:
         self.spinner.set_busy(busy)
         self.again.set_sensitive(not busy)
+        self.measure.set_sensitive(not busy)
 
     def _answered(self, answer: Optional[SlowJson]) -> None:
+        self.measuring = False
         self._set_busy(False)
         if answer is None:
             self.group.set_description("Could not check. See /var/log/twinfi.log.")
             return
         self._show(answer["findings"])
+        self._show_speed(answer["speed"])
         if not answer["findings"]:
             self.group.set_description("")
             self._add(Adw.ActionRow(title=esc(NOTHING), subtitle=esc(NOTHING_ABOUT)), "emblem-ok-symbolic")

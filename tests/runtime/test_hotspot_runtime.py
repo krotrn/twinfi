@@ -41,7 +41,7 @@ from tests.runtime.lab import (
     twinfi_processes,
     wait_until,
 )
-from twinfi_cli.schema import ClientJson, HotspotJson, PersonJson, StartJson, Status
+from twinfi_cli.schema import ClientJson, HotspotJson, PersonJson, SlowJson, StartJson, Status, conforms
 
 RUNTIME = os.environ.get("TWINFI_RUNTIME") == "1"
 SKIP_REASON = "runtime tests: set TWINFI_RUNTIME=1 and run as root in the lab of tests/runtime/setup.sh"
@@ -606,4 +606,25 @@ class SpeedLimitTest(RuntimeCase):
         self.assertLess(limited, 2 * KBPS * 1000 / 8, speeds)
         self.assertGreater(free, 4 * limited, speeds)
         self.assertGreater(again, 4 * limited, speeds)
+        self.stop_and_check()
+
+    def test_the_speed_to_a_phone_is_measured(self) -> None:
+        """twinfi why-slow --speed: from the radio's own count, with nothing on the phone."""
+        hotspot = self.start()
+        self.online(self.phone, hotspot)
+        mac = self.phone.mac
+
+        def measured() -> float:
+            document = json_document(self.twinfi("why-slow", "--speed", "--json").stdout)
+            assert conforms(document, SlowJson) and document["speed"] is not None, document
+            self.assertIsNotNone(document["speed"]["problem"], "the lab has no internet")
+            self.assertIn(mac, document["speed"]["devices"], self.status()["clients"])
+            return document["speed"]["devices"][mac]
+
+        free = measured()
+        self.twinfi("clients", "limit", mac, str(KBPS))
+        limited = measured()
+        print(f"\n{self.id()}: free {free} Mbit/s, limited {limited} Mbit/s", file=sys.stderr)
+        self.assertLess(limited, 3 * KBPS / 1000)
+        self.assertGreater(free, 2 * limited)
         self.stop_and_check()

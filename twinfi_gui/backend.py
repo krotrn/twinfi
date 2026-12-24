@@ -91,10 +91,10 @@ class TwinfiBackend:
 
     # ── unprivileged ──────────────────────────────────────────────────────────
 
-    def _json(self, *args: str) -> object:
+    def _json(self, *args: str, timeout: float = 30) -> object:
         """A ``--json`` command's document, or None if it failed."""
         try:
-            proc = _run([self.twinfi, *args], timeout=30)
+            proc = _run([self.twinfi, *args], timeout=timeout)
             if proc.returncode != 0:
                 return None
             data: object = json.loads(proc.stdout)
@@ -114,8 +114,9 @@ class TwinfiBackend:
         data = self._json("detect", "--json")
         return data if conforms(data, Detect) else None
 
-    def why_slow(self) -> Optional[SlowJson]:
-        data = self._json("why-slow", "--json")
+    def why_slow(self, speed: bool = False) -> Optional[SlowJson]:
+        """``speed``: measure too, which downloads some megabytes."""
+        data = self._json("why-slow", "--json", *(["--speed"] if speed else []), timeout=90 if speed else 30)
         return data if conforms(data, SlowJson) else None
 
     def usage(self) -> Optional[UsageDays]:

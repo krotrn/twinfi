@@ -25,6 +25,7 @@ from twinfi_cli.schema import (
     HotspotJson,
     ScheduleJson,
     Settings,
+    SpeedJson,
     Status,
     StatusConfig,
     UsageDays,
@@ -490,9 +491,21 @@ _FINDING_ICONS = {
     "data-cap": "network-transmit-receive-symbolic",
     "limit": "network-transmit-receive-symbolic",
     "weak-wifi": "network-wireless-signal-weak-symbolic",
+    "slow-internet": "network-transmit-receive-symbolic",
+    "slow-link": "network-wireless-signal-weak-symbolic",
     "weak-device": "network-wireless-signal-weak-symbolic",
 }
 _FINDING_BUTTONS = {"band": "Use 5 GHz", "width": "Use Fastest", "crowded": "Use Quieter"}
+
+
+def speed_lines(speed: SpeedJson, data: Optional[Status]) -> List[Tuple[str, str]]:
+    """What was measured, a title and a text for each: the internet connection first."""
+    internet = speed["internet_mbps"]
+    lines = [("Internet connection", "Not measured" if internet is None else f"{internet:g} Mbit/s to this computer")]
+    for mac, rate in speed["devices"].items():
+        title = device_title(mac, data) if data else mac
+        lines.append((title, f"{rate:g} Mbit/s over the hotspot's Wi-Fi"))
+    return lines
 
 
 def finding_icon(finding: Finding) -> str:

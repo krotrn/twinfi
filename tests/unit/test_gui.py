@@ -512,10 +512,26 @@ class SlowTests(unittest.TestCase):
         self.assertEqual(helpers.finding_button(finding("shared-radio")), "")
         self.assertNotEqual(helpers.finding_icon(finding("weak-wifi")), helpers.finding_icon(finding("new")))
 
+    def test_the_speed(self) -> None:
+        mac = "aa:bb:cc:dd:ee:ff"
+        data = documents.status(config=documents.status_config(device_names={mac: "Phone"}))
+        lines = helpers.speed_lines({"internet_mbps": 94.0, "devices": {mac: 40.5}, "problem": None}, data)
+        self.assertEqual(lines[0], ("Internet connection", "94 Mbit/s to this computer"))
+        self.assertEqual(lines[1], ("Phone", "40.5 Mbit/s over the hotspot's Wi-Fi"))
+        failed = helpers.speed_lines({"internet_mbps": None, "devices": {}, "problem": "No route"}, None)
+        self.assertEqual(failed, [("Internet connection", "Not measured")])
+        answer = subprocess.CompletedProcess([], 0, "{}", "")
+        with mock.patch.object(subprocess, "run", return_value=answer) as run:
+            backend.TwinfiBackend("/usr/bin/twinfi").why_slow(speed=True)
+        self.assertEqual(run.call_args[0][0][1:], ["why-slow", "--json", "--speed"])
+
     def test_the_answer(self) -> None:
         client = backend.TwinfiBackend("/usr/bin/twinfi")
+        speed = '{"internet_mbps": 94.5, "devices": {"aa:bb:cc:dd:ee:ff": 40.0}, "problem": null}'
+        measured = {"active": True, "findings": [], "speed": json.loads(speed)}
         for text, answer in (
-            ('{"active": true, "findings": []}', {"active": True, "findings": []}),
+            ('{"active": true, "findings": [], "speed": null}', {"active": True, "findings": [], "speed": None}),
+            (f'{{"active": true, "findings": [], "speed": {speed}}}', measured),
             ('{"active": true}', None),
         ):
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, "")):

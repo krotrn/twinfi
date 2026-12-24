@@ -255,13 +255,16 @@ what slows that one.
 | ---------- | ------- |
 | `active`   | Whether a hotspot runs. If not, `findings` is `[]` (the exit code is 0 either way) |
 | `findings` | The causes, the most telling first: `[]` if twinfi finds none |
+| `speed`    | With `--speed`, what was measured, in Mbit/s: `internet_mbps` (the download speed of this computer's connection, or `null`, with why in `problem`) and `devices` (MAC address to how fast the hotspot's Wi-Fi sends to it). Otherwise `null` |
 
 Each finding has `title`, `detail` and `fix` (sentences for display), `device`
 (the MAC address of the only device it slows, or `null`), `settings` (what to
 give `twinfi config --set` to do something about it, such as `{"band": "a"}`;
 `{}` if that can't) and `cause`: `paused`, `data-cap`, `limit`, `weak-wifi`
 (this computer's own connection), `shared-radio` (one card does both jobs),
-`weak-device`, `band`, `width` or `crowded`. More causes may be added.
+`weak-device`, `band`, `width` or `crowded`; and with `--speed` `slow-internet`
+`slow-link` (the Wi-Fi to a device) or `no-speed` (the internet connection
+could not be measured). More causes may be added.
 
 ## `twinfi start --json`
 

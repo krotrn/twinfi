@@ -65,6 +65,7 @@ class Args:
     from_profile: Optional[str] = None
     # backup, restore
     file: Optional[str] = None
+    speed: bool = False
     undo: bool = False
     # uninstall
     keep_config: bool = False
@@ -166,6 +167,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         yes=_flag(values, "yes"),
         file=_text(values, "file"),
         undo=_flag(values, "undo"),
+        speed=_flag(values, "speed"),
         shell=_text(values, "shell"),
         profile_names=_flag(values, "profile_names"),
     )

@@ -1,7 +1,7 @@
 """What makes the hotspot slow, worst first, each with what to do about it (`twinfi why-slow`).
 
-:func:`look` asks the radio and the settings; :func:`findings` is pure. Nothing is sent over the
-internet, so a slow connection beyond this computer is only ever what's left.
+:func:`look` asks the radio and the settings; :func:`findings` is pure. Only :func:`measure`, when
+asked for, sends anything over the internet; without it, a slow connection is only ever what's left.
 """
 
 from __future__ import annotations
@@ -11,16 +11,21 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from ..core import paths, shell
+from ..core.errors import SetupError
 from ..hw import capability, interfaces
-from ..net import channels, nm
+from ..net import channels, clients, nm, speed
 from ..net.channels import Channel
 from ..net.strategies.base import HELD_BACK_NOTE
-from ..schema import ClientJson, Finding, HotspotJson, Status
+from ..schema import ClientJson, Finding, HotspotJson, SpeedJson, Status
+from ..state import HotspotState
 
 WEAK_DBM = -70  # below it, the radio falls back to slow rates
 BAD_DBM = -80
 LOUD = 40  # a neighbour with at least this signal (%) takes turns with the hotspot
 CROWDED = 4  # so many loud neighbours
+CLEARLY = 0.7  # one speed is slower than another if it is less than this share of it
+SLOW_LINK = 5.0  # Mbit/s, slow whatever the internet connection gives
+MAX_MEASURED = 5  # devices, one after the other
 RESTART = "The settings are saved: restart the hotspot to use them."
 
 
@@ -40,6 +45,7 @@ class Facts:
     wifi: Dict[str, interfaces.StaLink] = field(default_factory=dict)  # the Wi-Fi connections, by interface
     neighbours: List[Neighbour] = field(default_factory=list)
     card: Optional[capability.HardwareCapability] = None
+    speed: Optional[SpeedJson] = None
 
     @property
     def tied(self) -> Optional[interfaces.StaLink]:
@@ -69,6 +75,32 @@ def look(status: Status) -> Optional[Facts]:
     )
 
 
+def measure(live: HotspotState, status: Status, device: Optional[str] = None) -> SpeedJson:
+    """Measure the internet connection, and the hotspot's Wi-Fi to ``device`` (a MAC) or the first few."""
+    found: SpeedJson = {"internet_mbps": None, "devices": {}, "problem": None}
+    try:
+        found["internet_mbps"] = speed.internet(nm.computer_metered())
+    except SetupError as exc:
+        found["problem"] = exc.message
+    chosen = [c for c in status["clients"] if c["ip"] and not c["paused"] and device in (None, c["mac"])]
+    room = _room(status["total_cap_bytes"], status["total_cap_used_bytes"])
+    if room is not None:
+        chosen = chosen[: room // speed.DEVICE_BYTES]
+    for client in chosen[:MAX_MEASURED]:
+        room = _room(client["cap_bytes"], client["cap_used_bytes"])
+        if room is not None and room < speed.DEVICE_BYTES:
+            continue  # measuring would slow it, or soon
+        rate = speed.device(client["ip"], lambda mac=client["mac"]: clients.sent_to(live, mac))  # type: ignore[misc]
+        if rate is not None:
+            found["devices"][client["mac"]] = rate
+    return found
+
+
+def _room(cap: Optional[int], used: Optional[int]) -> Optional[int]:
+    """The bytes measuring may use: half of what a data cap leaves; None without a cap."""
+    return None if cap is None else max(cap - (used or 0), 0) // 2
+
+
 def default_interface(routes: str) -> str:
     """The network card of the best default route in ``ip route show default``: a VPN's own
     interface, which can come before it, sends its packets through one too."""
@@ -95,7 +127,13 @@ def parse_scan(text: str) -> List[Neighbour]:
 
 def findings(facts: Facts, device: Optional[str] = None) -> List[Finding]:
     """What slows the hotspot, or with ``device`` (a MAC) that one, most telling first."""
-    found = [*_slowed_devices(facts), *_connection(facts), *_weak_devices(facts), *_radio(facts)]
+    found = [
+        *_slowed_devices(facts),
+        *_measured(facts, device),
+        *_connection(facts),
+        *_weak_devices(facts),
+        *_radio(facts),
+    ]
     return [f for f in found if device is None or f["device"] in (None, device)]
 
 
@@ -152,6 +190,52 @@ def _slowed_devices(facts: Facts) -> List[Finding]:
                     client,
                 )
             )
+    return found
+
+
+def _measured(facts: Facts, device: Optional[str]) -> List[Finding]:
+    """Which part is the slow one: the internet connection, or the Wi-Fi to a device."""
+    if facts.speed is None:
+        return []
+    internet = facts.speed["internet_mbps"]
+    rates = {mac: rate for mac, rate in facts.speed["devices"].items() if device in (None, mac)}
+    found = []
+    if internet is None:
+        found.append(
+            _finding(
+                "no-speed",
+                "The internet connection could not be measured",
+                f"{facts.speed['problem']}.",
+                "See if a website opens on this computer. If not, the hotspot has no internet to pass on.",
+            )
+        )
+    elif rates and internet < CLEARLY * max(rates.values()):
+        wifi = facts.uplink in facts.wifi
+        fix = "Move this computer closer to the router, or connect it with a cable. " if wifi else ""
+        found.append(
+            _finding(
+                "slow-internet",
+                "The internet connection is the slow part",
+                f"It gives this computer {internet:g} Mbit/s now; the hotspot could pass on "
+                f"{max(rates.values()):g} Mbit/s.",
+                f"{fix}If the router itself gets no more, no setting of the hotspot helps.",
+            )
+        )
+    gives = f"; the internet connection gives {internet:g} Mbit/s" if internet is not None else ""
+    for client in facts.status["clients"]:
+        rate = rates.get(client["mac"])
+        slow = SLOW_LINK if internet is None else CLEARLY * internet
+        if rate is None or client["limit_kbps"] or client["capped"] or rate >= slow:
+            continue  # what limits it is among the findings already
+        found.append(
+            _finding(
+                "slow-link",
+                f"The Wi-Fi to {_name(client)} is the slow part",
+                f"It gets {rate:g} Mbit/s from the hotspot{gives}.",
+                "Bring it closer to this computer, and see the causes below, if any.",
+                client,
+            )
+        )
     return found
 
 

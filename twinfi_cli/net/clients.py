@@ -141,6 +141,11 @@ def stations(state: HotspotState) -> Dict[str, StationStats]:
     return {mac: stats for mac, stats in radio.items() if mac not in state.block_filters}
 
 
+def sent_to(state: HotspotState, mac: str) -> Optional[int]:
+    """The bytes the radio sent to a device since it joined; None if it isn't there or that isn't counted."""
+    return _on_radio(state).get(mac, StationStats()).download_bytes
+
+
 def guests(state: HotspotState) -> List[str]:
     """The devices on the guest network; without root, the radio says."""
     if state.guest is None:

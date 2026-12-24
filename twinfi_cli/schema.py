@@ -376,7 +376,8 @@ class Status(TypedDict):
 class Finding(TypedDict):
     """Something that slows the hotspot, or one device."""
 
-    cause: str  # "paused", "data-cap", "limit", "weak-wifi", "shared-radio", "weak-device", "band", "width", "crowded"
+    cause: str  # "paused", "data-cap", "limit", "weak-wifi", "shared-radio", "weak-device", "band", "width", "crowded",
+    # "slow-internet", "slow-link", "no-speed"
     title: str
     detail: str
     fix: str  # what to do about it, in words
@@ -384,9 +385,18 @@ class Finding(TypedDict):
     settings: Dict[str, str]  # what to set (`twinfi config --set`) to do it; {} if that can't
 
 
+class SpeedJson(TypedDict):
+    """What was measured, in Mbit/s; ``problem``: why the internet connection couldn't be."""
+
+    internet_mbps: Optional[float]
+    devices: Dict[str, float]  # MAC -> how fast the hotspot's Wi-Fi sends to it
+    problem: Optional[str]
+
+
 class SlowJson(TypedDict):
     active: bool  # a hotspot runs
     findings: List[Finding]  # the most telling first
+    speed: Optional[SpeedJson]  # None unless it was asked for (--speed)
 
 
 # ── `twinfi detect --json` ────────────────────────────────────────────────────
@@ -528,6 +538,9 @@ def _scalar_problems(value: object, expected: object, where: str) -> List[str]:
     if expected is int or expected is str:
         ok = isinstance(value, expected) and not isinstance(value, bool)
         return [] if ok else [f"{where}: {value!r} is not {expected.__name__}"]
+    if expected is float:  # JSON has one kind of number
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return [] if ok else [f"{where}: {value!r} is not a number"]
     raise TypeError(f"problems() can't check {expected!r}")
 
 
