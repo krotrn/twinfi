@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
 - `twinfi report`, and *Report a Problem* in the app's menu: one file with what an
   issue needs (versions, what the card can do, settings, logs), without your
   passwords and the names and addresses of networks, devices and people.
+- A switch for the hotspot in the panel, without the app running: a Quick Settings
+  toggle for GNOME 45 and later, and a widget for KDE Plasma 6. They show the name
+  and how many devices are connected. The packages and `install.sh` install both;
+  the README says how to turn them on. `twinfi-gtk --settings` opens the app's
+  settings.
 - A package for Fedora: `twinfi-*.noarch.rpm` in every release, used by `get.sh`,
   `sudo twinfi update` and `sudo twinfi uninstall`.
 - `twinfi why-slow --speed`, *Measure* in the app under *Is it slow?*, measures the

@@ -53,6 +53,8 @@ jobs:
           test -f /usr/lib/systemd/system/twinfi.service
           test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
           test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
+          test -f /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io/extension.js
+          test -f /usr/share/plasma/plasmoids/com.github.twinfi.plasma/metadata.json
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -128,6 +130,8 @@ jobs:
           test -f /usr/lib/systemd/system/twinfi.service
           test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
           test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
+          test -f /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io/extension.js
+          test -f /usr/share/plasma/plasmoids/com.github.twinfi.plasma/metadata.json
           python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
 
   rpm:
@@ -189,6 +193,8 @@ jobs:
           test -f /usr/lib/systemd/system/twinfi.service
           test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
           test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
+          test -f /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io/extension.js
+          test -f /usr/share/plasma/plasmoids/com.github.twinfi.plasma/metadata.json
           PYTHONPATH=/usr/share/twinfi python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
           twinfi uninstall --yes
           test ! -e /usr/share/twinfi

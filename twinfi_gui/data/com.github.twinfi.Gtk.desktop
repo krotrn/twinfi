@@ -11,3 +11,9 @@ Categories=GNOME;GTK;Network;Settings;
 Keywords=wifi;wi-fi;hotspot;access point;tethering;share internet;wireless;network;AP+STA;Wi-Fi Direct;twinfi;
 StartupNotify=true
 StartupWMClass=com.github.twinfi.Gtk
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Name[en]=Settings
+Exec=twinfi-gtk --settings

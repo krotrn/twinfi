@@ -2028,6 +2028,7 @@ def check_joins(app: Adw.Application) -> None:
     # The notification's click runs TwinfiApp's show-devices action.
     assert TwinfiApp(backend).lookup_action("show-devices") is not None
     assert TwinfiApp(backend).lookup_action("show-device") is not None
+    assert TwinfiApp(backend).lookup_action("show-settings") is not None  # twinfi-gtk --settings
     TwinfiApp.show_page(app, "clients")  # type: ignore[arg-type]  # the smoke test's app holds the window
     pump(0.3)
     assert win.stack.get_visible_child_name() == "clients", win.stack.get_visible_child_name()

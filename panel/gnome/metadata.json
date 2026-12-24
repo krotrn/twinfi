@@ -1,0 +1,7 @@
+{
+  "uuid": "twinfi@krotrn.github.io",
+  "name": "Hotspot (twinfi)",
+  "description": "Turn the twinfi Wi-Fi hotspot on and off from Quick Settings, and see how many devices are connected.\n\nNeeds twinfi, which it runs to read the status and, through polkit, to start and stop the hotspot.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/krotrn/twinfi"
+}

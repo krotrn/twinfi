@@ -1,0 +1,20 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "krotrn"
+            }
+        ],
+        "Category": "Network",
+        "Description": "Turn the twinfi Wi-Fi hotspot on and off, and see how many devices are connected",
+        "Icon": "com.github.twinfi.Gtk",
+        "Id": "com.github.twinfi.plasma",
+        "License": "MIT",
+        "Name": "Hotspot (twinfi)",
+        "Website": "https://github.com/krotrn/twinfi"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "Hardware"
+}

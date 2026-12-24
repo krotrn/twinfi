@@ -38,11 +38,10 @@ def strip_ansi(text: str) -> str:
 
 
 def first_error(text: str) -> str:
-    for line in strip_ansi(text).splitlines():
-        line = line.strip().lstrip("✘⚠ ").strip()
-        if line:
-            return line[:200]
-    return "Unknown error"
+    """The error in what a command said; without one, the first line."""
+    lines = [line.strip() for line in strip_ansi(text).splitlines() if line.strip("✘⚠ \t")]
+    found = next((line for line in lines if line.startswith("✘")), lines[0] if lines else "Unknown error")
+    return found.lstrip("✘⚠ ").strip()[:200]
 
 
 def warnings_in(stderr: str) -> List[str]:
