@@ -234,6 +234,23 @@ class TwinfiBackend:
         """Make the password of ``name`` stop working; their devices are disconnected."""
         return self.privileged("people", "remove", "--", name, success=f"The password of {name} doesn't work any more.")
 
+    def turn_on_guest(self, name: str, password: str) -> Result:
+        """Turn on the guest network, or change its ``name`` or ``password`` ("" for either: the last one);
+        the result's ``join`` has both. The password goes over stdin, never on the command line."""
+        args = ["guest", "on", "--json", *(["--password-stdin"] if password else []), *(["--", name] if name else [])]
+        result = self._joined(
+            self.privileged(*args, stdin=password + "\n" if password else None, success="Guests can join now.")
+        )
+        if result.problem:
+            result.message = result.problem
+        return result
+
+    def show_guest(self) -> Result:
+        return self._joined(self.privileged("guest", "show", "--json", success=""))
+
+    def turn_off_guest(self) -> Result:
+        return self.privileged("guest", "off", success="The guest network is off.")
+
     def set_config(self, changes: Mapping[str, str], password: str = "", success: str = "Settings saved.") -> Result:
         """Save settings of the active profile, e.g. {"band": "a"}, as ``twinfi config --set`` takes
         them; a new ``password`` goes over stdin, never on the command line."""

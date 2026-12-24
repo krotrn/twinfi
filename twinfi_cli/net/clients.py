@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Mapping, Optional
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Mapping, Optional
 
 from ..core import paths, shell
 from ..core.errors import SetupError, UsageError
 from ..schema import ClientJson, LimitRecord
 from ..state import HotspotState
-from . import dnsmasq, hostapd
+from . import dnsmasq, hostapd, iface
 
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 PREF_BASE = 49152  # tc filter priorities owned by twinfi start here
@@ -59,6 +60,7 @@ class Client:
     ip: str = ""
     hostname: str = ""
     name: str = ""  # the name you gave it
+    guest: bool = False  # on the guest network
     person: Optional[str] = None  # whose own password it joined with (services.overview)
     limit_kbps: Optional[int] = None
     blocked: bool = False
@@ -80,6 +82,7 @@ class Client:
             "ip": self.ip,
             "hostname": self.hostname,
             "name": self.name,
+            "guest": self.guest,
             "person": self.person,
             "limit_kbps": self.limit_kbps,
             "blocked": self.blocked,
@@ -133,20 +136,43 @@ def stations(state: HotspotState) -> Dict[str, StationStats]:
     if state.method == "hostapd":
         macs = hostapd.stations(state.ap_interface)
         if macs is not None:
+            macs += [mac for mac in guests(state) if mac not in macs]
             return {mac: radio.get(mac, StationStats()) for mac in macs}
     return {mac: stats for mac, stats in radio.items() if mac not in state.block_filters}
 
 
+def guests(state: HotspotState) -> List[str]:
+    """The devices on the guest network; without root, the radio says."""
+    if state.guest is None:
+        return []
+    name = state.guest["interface"]
+    macs = hostapd.stations(name)
+    return list(parse_station_dump(shell.out(["iw", "dev", name, "station", "dump"]))) if macs is None else macs
+
+
+def _interfaces(state: HotspotState) -> List[str]:
+    """The hotspot's interface, and the guest network's while it is there: a device's limits and blocks
+    hold on both."""
+    guest = state.guest["interface"] if state.guest is not None else None
+    return [state.ap_interface, *([guest] if guest is not None and iface.exists(guest) else [])]
+
+
 def _on_radio(state: HotspotState) -> Dict[str, StationStats]:
-    return parse_station_dump(shell.out(["iw", "dev", state.ap_interface, "station", "dump"]))
+    found: Dict[str, StationStats] = {}
+    for name in reversed(_interfaces(state)):
+        found.update(parse_station_dump(shell.out(["iw", "dev", name, "station", "dump"])))
+    return found
 
 
-def _leases() -> Dict[str, Dict[str, str]]:
+def _leases(path: Path) -> Dict[str, Dict[str, str]]:
     try:
-        text = paths.DNSMASQ_LEASES.read_text(encoding="utf-8")
+        return {lease["mac"]: lease for lease in dnsmasq.parse_leases(path.read_text(encoding="utf-8"))}
     except OSError:
         return {}
-    return {lease["mac"]: lease for lease in dnsmasq.parse_leases(text)}
+
+
+def _neighbours(name: str) -> Dict[str, str]:
+    return parse_neigh(shell.out(["ip", "-4", "neigh", "show", "dev", name]))
 
 
 def anyone_connected(state: HotspotState) -> bool:
@@ -170,10 +196,13 @@ def list_clients(
     Leases alone aren't used for this: they outlive disconnects by hours and
     miss clients with static IPs.
     """
-    leases = _leases()
-    neigh = parse_neigh(shell.out(["ip", "-4", "neigh", "show", "dev", state.ap_interface]))
+    on_guest_network = guests(state)
+    # Each network's own: a device that changed networks has a lease on the other one still.
+    own = _leases(paths.DNSMASQ_LEASES), _neighbours(state.ap_interface)
+    guest = (_leases(paths.GUEST_LEASES), _neighbours(state.guest["interface"])) if state.guest is not None else own
     clients = []
     for mac, stats in stations(state).items():
+        leases, neigh = guest if mac in on_guest_network else own
         lease = leases.get(mac, {})
         clients.append(
             Client(
@@ -190,6 +219,7 @@ def list_clients(
                 used_bytes=_used(stats, (used or {}).get(mac)),
                 capped=mac in state.capped,
                 paused=mac in state.paused,
+                guest=mac in on_guest_network,
             )
         )
     return clients
@@ -239,8 +269,10 @@ def disconnect(state: HotspotState, mac: str, block: bool) -> None:
     """Send ``mac`` away; it may join again unless it is to ``block``."""
     if block:
         block_device(state, mac)
-    if state.method == "hostapd" and (hostapd.deauthenticate(state.ap_interface, mac) or block):
-        return
+    if state.method == "hostapd":
+        sent = [hostapd.deauthenticate(name, mac) for name in _interfaces(state)]
+        if block or any(sent):
+            return
     gone = shell.run(["iw", "dev", state.ap_interface, "station", "del", mac])
     if not block:  # a blocked one may have left already, or keep_out tries again
         gone.check(f"Disconnecting {mac}")
@@ -253,15 +285,15 @@ def block_device(state: HotspotState, mac: str) -> None:
     gets passes this computer. It can still join, which :func:`keep_out` is for.
     """
     if state.method == "hostapd":
-        if not hostapd.deny(state.ap_interface, mac):
-            raise SetupError(f"hostapd refused to block {mac}.")
+        for name in _interfaces(state):
+            # A guest network that went down reads the list when it is back.
+            if not hostapd.deny(name, mac) and (name == state.ap_interface or iface.is_broadcasting(name)):
+                raise SetupError(f"hostapd refused to block {mac}.")
     elif mac not in state.block_filters:
         pref = BLOCK_BASE
         while pref in state.block_filters.values():
             pref += 1
-        _attach_clsact(state)
-        _delete_filters(state.ap_interface, pref)
-        _add_filters(state, _block_filters(state.ap_interface, pref, mac), f"Could not block {mac}", 1)
+        _add_filters(state.ap_interface, _block_filters(state.ap_interface, pref, mac), f"Could not block {mac}", 1)
         state.block_filters[mac] = pref
     if mac not in state.blocked:
         state.blocked.append(mac)
@@ -281,6 +313,8 @@ def keep_out(state: HotspotState) -> List[str]:
 def unblock(state: HotspotState, mac: str) -> None:
     if state.method == "hostapd":
         hostapd.allow(state.ap_interface, mac, allowlisted=mac in state.allowed_macs)
+        for name in _interfaces(state)[1:]:  # guests need no place on the allowlist
+            hostapd.allow(name, mac)
     pref = state.block_filters.pop(mac, None)
     if pref is not None:
         _delete_filters(state.ap_interface, pref)
@@ -357,14 +391,18 @@ def _block_filters(ap_iface: str, pref: int, mac: str) -> List[List[str]]:
     ]
 
 
-def _add_filters(state: HotspotState, filters: List[List[str]], failed: str, prefs: int) -> None:
-    """Add ``filters``, which use ``prefs`` priorities, all or none; SetupError starting with ``failed``."""
+def _add_filters(name: str, filters: List[List[str]], failed: str, prefs: int) -> None:
+    """Add ``filters``, which use ``prefs`` priorities, to the interface ``name`` in place of those
+    there, all or none; SetupError starting with ``failed``."""
     first = int(filters[0][filters[0].index("pref") + 1])
+    _attach_clsact(name)
+    for pref in range(first, first + prefs):
+        _delete_filters(name, pref)
     for argv in filters:
         result = shell.run(argv)
         if not result.ok:
             for pref in range(first, first + prefs):
-                _delete_filters(state.ap_interface, pref)
+                _delete_filters(name, pref)
             raise SetupError(
                 f"{failed}: {result.message()}",
                 hints=["Needs tc flower and police support in the kernel (cls_flower, act_police)."],
@@ -398,15 +436,33 @@ def clear_filters(state: HotspotState) -> None:
             shell.run(["tc", "qdisc", "del", "dev", state.ap_interface, "clsact"])
 
 
-def _attach_clsact(state: HotspotState) -> None:
-    qdisc = shell.run(["tc", "qdisc", "add", "dev", state.ap_interface, "clsact"])
+def _on_each(state: HotspotState, prefs: Iterable[int], add: Callable[[str], None]) -> None:
+    """``add`` filters, which use ``prefs``, on every interface of the hotspot, or on none."""
+    try:
+        for name in _interfaces(state):
+            add(name)
+    except SetupError:
+        _delete_each(state, prefs)
+        raise
+
+
+def _delete_each(state: HotspotState, prefs: Iterable[int]) -> None:
+    for name in _interfaces(state):
+        for pref in prefs:
+            _delete_filters(name, pref)
+
+
+def _attach_clsact(name: str) -> None:
+    qdisc = shell.run(["tc", "qdisc", "add", "dev", name, "clsact"])
     # There already, from another device: asked for, since kernels word that error differently.
-    if not qdisc.ok and "clsact" not in shell.out(["tc", "qdisc", "show", "dev", state.ap_interface]):
+    if not qdisc.ok and "clsact" not in shell.out(["tc", "qdisc", "show", "dev", name]):
         raise SetupError(f"Could not attach a clsact qdisc: {qdisc.message()}")
 
 
-def _own_address(state: HotspotState) -> Optional[str]:
-    """This computer's address in the hotspot; NetworkManager chooses it in its modes."""
+def _own_address(state: HotspotState, name: str) -> Optional[str]:
+    """This computer's address in the hotspot, or on the guest network; NetworkManager chooses it in its modes."""
+    if state.guest is not None and name == state.guest["interface"]:
+        return state.guest["gateway"]
     if state.gateway:
         return state.gateway
     found = re.search(r"\binet ([\d.]+)", shell.out(["ip", "-4", "-o", "addr", "show", "dev", state.ap_interface]))
@@ -447,33 +503,40 @@ def pause(state: HotspotState, mac: str) -> None:
     pref = PAUSE_BASE
     while pref in state.paused.values():
         pref += _PAUSE_PREFS
-    _attach_clsact(state)
-    _delete_pause(state.ap_interface, pref)
-    filters = _pause_filters(state.ap_interface, pref, mac, _own_address(state))
-    _add_filters(state, filters, f"Could not pause {mac}", _PAUSE_PREFS)
+    _on_each(state, range(pref, pref + _PAUSE_PREFS), lambda name: _pause_on(state, name, mac, pref))
     state.paused[mac] = pref
 
 
-def _delete_pause(ap_iface: str, pref: int) -> None:
-    for offset in range(_PAUSE_PREFS):
-        _delete_filters(ap_iface, pref + offset)
+def _pause_on(state: HotspotState, name: str, mac: str, pref: int) -> None:
+    filters = _pause_filters(name, pref, mac, _own_address(state, name))
+    _add_filters(name, filters, f"Could not pause {mac}", _PAUSE_PREFS)
 
 
 def resume(state: HotspotState, mac: str) -> None:
     """Give ``mac`` its internet back."""
     pref = state.paused.pop(mac, None)
     if pref is not None:
-        _delete_pause(state.ap_interface, pref)
+        _delete_each(state, range(pref, pref + _PAUSE_PREFS))
 
 
 def set_limit(state: HotspotState, mac: str, kbps: int) -> None:
     if kbps <= 0:
         raise UsageError("The limit must be a positive number of Kbps.")
     pref = allocate_pref(state.client_limits, mac)
-    _attach_clsact(state)
-    _delete_filters(state.ap_interface, pref)
-    _add_filters(state, _tc_filters(state.ap_interface, pref, mac, kbps), "Could not apply the limit", 1)
+    _on_each(state, [pref], lambda name: _limit_on(name, mac, pref, kbps))
     state.client_limits[mac] = {"pref": pref, "kbps": kbps}
+
+
+def _limit_on(name: str, mac: str, pref: int, kbps: int) -> None:
+    _add_filters(name, _tc_filters(name, pref, mac, kbps), "Could not apply the limit", 1)
+
+
+def add_interface(state: HotspotState, name: str) -> None:
+    """Have the limits and pauses made so far hold on the interface ``name`` too, which is new."""
+    for mac, record in state.client_limits.items():
+        _limit_on(name, mac, record["pref"], record["kbps"])
+    for mac, pref in state.paused.items():
+        _pause_on(state, name, mac, pref)
 
 
 def effective_kbps(state: HotspotState, mac: str, kbps: Optional[int]) -> Optional[int]:
@@ -498,5 +561,5 @@ def clear_limit(state: HotspotState, mac: str) -> bool:
     entry = state.client_limits.pop(mac, None)
     if entry is None:
         return False
-    _delete_filters(state.ap_interface, entry["pref"])
+    _delete_each(state, [entry["pref"]])
     return True

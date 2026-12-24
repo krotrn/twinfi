@@ -130,6 +130,9 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(found[0]["settings"], {"channel": "auto"})
         look(six[:3])
         look(crowd(Channel(6, "bg"), 9, signal=20))
+        own["guest"] = {"interface": "g", "ssid": "N0", "subnet": "10.42.42.0/24", "gateway": "10.42.42.1"}
+        look(crowd(Channel(6, "bg"), 4))  # one of them is the guest network
+        own["guest"] = None
         look(crowd(Channel(11, "bg"), 9))
         look([Neighbour("S", Channel(6, "bg"), 90, False)] * 9)  # the hotspot itself
         look([n for c in (1, 6, 11) for n in crowd(Channel(c, "bg"), 5)])  # nowhere is better

@@ -315,7 +315,7 @@ class ActionTests(unittest.TestCase):
         with self.assertRaisesRegex(SetupError, "pause"):
             clients.pause(state, PHONE)
         self.assertEqual(state.paused, {})
-        self.assertEqual(len(sh.matching("tc", "filter", "del")), 12)  # before, and after the failure
+        self.assertEqual(len(sh.matching("tc", "filter", "del")), 18)  # before, and after the failure
 
     def test_limit_errors(self) -> None:
         FakeShell().on("tc", "qdisc", rc=2, stderr="no clsact").install(self)

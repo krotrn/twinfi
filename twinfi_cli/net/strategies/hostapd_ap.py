@@ -13,6 +13,7 @@ from ...state import HotspotState
 from .. import hostapd, iface, nm, radio, supervisor
 from ..radio import RadioMode
 from ..transaction import Transaction
+from . import guest
 from .base import StartContext, Strategy
 from .sharing import hostapd_daemon, share_connection, unshare_connection
 
@@ -77,7 +78,7 @@ def _left_interface() -> Optional[str]:
     """
     for path, pattern in (
         (paths.HOSTAPD_CONF, r"^interface=(\S+)$"),
-        (nm.unmanaged_conf_path(), r"interface-name:(\S+)$"),
+        (nm.unmanaged_conf_path(), r"interface-name:([^\s;]+)"),
     ):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")  # a damaged file mustn't stop a stop
@@ -96,6 +97,7 @@ def clean_up() -> None:
     the interface it created. The interface goes before NetworkManager is let
     back, or NetworkManager would adopt it. Never fails.
     """
+    guest.clean_up()
     ap = _left_interface()
     supervisor.stop_left_behind(hostapd_daemon())
     if ap and iface.exists(ap):
@@ -206,6 +208,7 @@ class HostapdStrategy(Strategy):
         return state
 
     def stop(self, state: HotspotState) -> None:
+        guest.clean_up()
         unshare_connection(state)
         supervisor.get(state.supervisor).stop(hostapd_daemon())
         if iface.exists(state.ap_interface):

@@ -739,6 +739,24 @@ class KeepOutTests(unittest.TestCase):
         self.assertEqual(out.call_count, 2)  # it goes on after a failure
 
 
+class GuestNetworkTests(unittest.TestCase):
+    def test_puts_it_right_but_not_all_the_time(self) -> None:
+        isolate_paths(self)
+        st, mem = make_state(), watch.Memory()
+        watcher = watch.Watcher(hotspot.StartOptions())
+        with (
+            mock.patch("sys.stderr"),
+            mock.patch.object(hotspot, "guest_is_well", side_effect=[True, False, False]),
+            mock.patch.object(hotspot, "mend_guest", side_effect=[None, RuntimeError("boom")]) as mend,
+        ):
+            for calls in (0, 1, 1):
+                watcher._keep_guest_network(st, mem)
+                self.assertEqual(mend.call_count, calls)
+            mem.guest_mended -= watch.GUEST_MEND_SECONDS
+            watcher._keep_guest_network(st, mem)  # it goes on after a failure
+        self.assertEqual(mend.call_count, 2)
+
+
 class SlowTests(unittest.TestCase):
     """Slowing the devices past the data_cap, on the hotspot they were counted on."""
 

@@ -148,22 +148,22 @@ def unmanaged_conf_path() -> Path:
     return paths.NM_RUNTIME_CONF_DIR / "90-twinfi-unmanaged.conf"
 
 
-def render_unmanaged_conf(iface: str) -> str:
+def render_unmanaged_conf(*ifaces: str) -> str:
     # "+=" appends to the user's own unmanaged-devices instead of replacing it.
     return (
         "# Written by twinfi while a hotspot runs; removed on stop.\n"
-        f"[keyfile]\nunmanaged-devices+=interface-name:{iface}\n"
+        f"[keyfile]\nunmanaged-devices+={';'.join(f'interface-name:{name}' for name in ifaces)}\n"
     )
 
 
-def keep_away(iface: str) -> None:
-    """Stop NetworkManager (and its wpa_supplicant) from touching ``iface``.
+def keep_away(*ifaces: str) -> None:
+    """Stop NetworkManager (and its wpa_supplicant) from touching ``ifaces``.
 
     Must run before the interface exists. ``nmcli device set X managed no``
     alone isn't enough: NetworkManager may adopt a new interface first and
     attach wpa_supplicant, which then blocks hostapd ("Match already configured").
     """
-    fsutil.atomic_write(unmanaged_conf_path(), render_unmanaged_conf(iface), mode=0o644)
+    fsutil.atomic_write(unmanaged_conf_path(), render_unmanaged_conf(*ifaces), mode=0o644)
     shell.run(["nmcli", "general", "reload", "conf"])
 
 

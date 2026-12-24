@@ -62,6 +62,8 @@ def _show_hotspot(data: Status) -> None:
     )
     if hs.get("subnet"):
         output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
+    if hs["guest"]:
+        output.detail(f"Guest network {hs['guest']['ssid']}, {hs['guest']['subnet']}")
     v6 = hs["ipv6"]
     if "prefix" in v6:
         output.detail(f"IPv6 {v6['prefix']}, gateway {v6.get('gateway')}")

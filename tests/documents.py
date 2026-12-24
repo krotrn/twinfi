@@ -16,6 +16,7 @@ from twinfi_cli.schema import (
     ClientJson,
     ConfigJson,
     Detect,
+    GuestJson,
     HotspotJson,
     InterfaceJson,
     ScheduleJson,
@@ -39,6 +40,7 @@ def hotspot(
     notes: Sequence[str] = (),
     capped: Sequence[str] = (),
     paused: Sequence[str] = (),
+    guest: Optional[GuestJson] = None,
     tied: bool = True,
     width: Optional[int] = None,
     profile: Optional[str] = None,
@@ -61,6 +63,7 @@ def hotspot(
         capped=list(capped),
         paused={mac: 45056 + 3 * i for i, mac in enumerate(paused)},
         block_filters={},
+        guest=guest,
     ).to_dict()
 
 
@@ -70,6 +73,7 @@ def client(
     ip: str = "",
     hostname: str = "",
     name: str = "",
+    guest: bool = False,
     person: Optional[str] = None,
     limit_kbps: Optional[int] = None,
     blocked: bool = False,
@@ -89,6 +93,7 @@ def client(
         "ip": ip,
         "hostname": hostname,
         "name": name,
+        "guest": guest,
         "person": person,
         "limit_kbps": limit_kbps,
         "blocked": blocked,
@@ -153,6 +158,7 @@ def status_config(
     client_blocked_sites: Optional[Dict[str, List[str]]] = None,
     guest_passes: Optional[Dict[str, str]] = None,
     people: Optional[List[str]] = None,
+    guest_ssid: Optional[str] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
     """``status.config``: the active profile's settings, defaults unless given."""
@@ -190,6 +196,7 @@ def status_config(
         "client_blocked_sites": client_blocked_sites,
         "guest_passes": guest_passes,
         "people": people,
+        "guest_ssid": guest_ssid,
         "device_names": dict(device_names or {}),
     }
 
@@ -227,6 +234,7 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "client_blocked_sites": config["client_blocked_sites"],
         "guest_passes": config["guest_passes"],
         "people": config["people"],
+        "guest_ssid": config["guest_ssid"],
     }
     return {
         "active_profile": config["active_profile"],
@@ -279,6 +287,7 @@ def capability(
     ap_sta: bool = True,
     same_channel_required: bool = True,
     ap_frequencies: Sequence[int] = (2437,),
+    guest_network: bool = True,
     driver: str = "iwlwifi",
     chipset: str = "Intel",
 ) -> CapabilityJson:
@@ -294,6 +303,7 @@ def capability(
         driver=driver,
         chipset=chipset,
         ap_frequencies=list(ap_frequencies),
+        guest_network=guest_network,
     ).to_dict()
 
 

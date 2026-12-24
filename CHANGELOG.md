@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A guest network: `twinfi guest on Visitors` opens a second network with a name
+  and password of its own. Guests reach the internet, but not your devices, this
+  computer or each other. In the app: *Settings → Guest network*. For cards that
+  can run two hotspot networks at once, which `twinfi detect` now says.
 - `twinfi why-slow`, and *Is it slow?* in the app: what slows the hotspot, or one
   device, and what to do about it. It looks at speed limits and data caps, how
   well this computer hears your WiFi and the devices, the band, the channel's

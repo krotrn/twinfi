@@ -6,6 +6,7 @@ The work is done in:
 * :mod:`.lifecycle`: whether a hotspot runs, stopping it, the shared types;
 * :mod:`.starting`: choosing interface, channel and method, and starting;
 * :mod:`.live`: blocked devices and speed limits, on a running hotspot and saved;
+* :mod:`.guest`: the network for guests;
 * :mod:`.overview`: ``twinfi status`` and the details phones join with.
 
 Those modules call each other through the module (``lifecycle.current()``), so a
@@ -15,6 +16,15 @@ commands and the watcher call, ``lifecycle.X`` for what the service layer calls.
 
 from __future__ import annotations
 
+from .guest import (
+    guest_has_password,
+    guest_is_well,
+    guest_join,
+    guest_problem,
+    mend_guest,
+    turn_off_guest,
+    turn_on_guest,
+)
 from .lifecycle import (
     StartOptions,
     StartResult,
@@ -91,6 +101,13 @@ __all__ = [
     "current",
     "ensure_password",
     "give_pass",
+    "guest_has_password",
+    "guest_is_well",
+    "guest_join",
+    "guest_problem",
+    "mend_guest",
+    "turn_off_guest",
+    "turn_on_guest",
     "is_alive",
     "join_details",
     "load_settings",

@@ -256,7 +256,7 @@ class FakeBackend(TwinfiBackend):
             return Result(False, self.fail_start)
         if args[:3] == ("config", "--json", "--show-password"):
             return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
-        if args[:2] in (("people", "add"), ("people", "show")):
+        if args[:2] in (("people", "add"), ("people", "show"), ("guest", "on"), ("guest", "show")):
             join = {"ssid": "HomeSpot", "password": "Rk4mPz8wXc2nVb7T", "hidden": False}
             return Result(True, success, json.dumps({"join": join, "problem": None}))
         return Result(True, success)
@@ -1334,6 +1334,54 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
         assert page.widget.get_visible_child_name() == "list", page.widget.get_visible_child_name()
     check_sites(win, page, out)
     check_people(win, page, out)
+    check_guest_network(win, page, out)
+
+
+def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Turning the guest network on, changing it, showing its code, and turning it off."""
+    backend, guest, data = win.backend, page.guest, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    page.open("guest")
+    assert not guest.switch.get_active() and not guest.save_row.get_visible() and not guest.note.get_visible()
+    before, shown = data["hotspot"], []
+    with mock.patch.object(win, "show_join", side_effect=lambda join, title, note: shown.append(title)):
+        guest.name.set_text("Visitors")
+        guest.switch.set_active(True)
+        pump(0.5)
+        assert backend.ran("guest") == ("guest", "on", "--json", "--", "Visitors"), backend.commands
+        hotspot = data["hotspot"] = smoke_hotspot()
+        data["config"]["guest_ssid"] = "Visitors & friends"
+        hotspot["guest"] = {"interface": "w_gu", "ssid": "V", "subnet": "10.42.42.0/24", "gateway": "10.42.42.1"}
+        data["clients"].append(documents.client("aa:bb:cc:dd:ee:02", hostname="visitor", guest=True))
+        commands = len(backend.commands)
+        win.refresh()
+        pump(0.3)
+        assert len(backend.commands) == commands, "showing the state runs a command"
+        assert guest.switch.get_active() and "1 device" in (guest.row.get_subtitle() or ""), guest.row.get_subtitle()
+        assert guest.name.get_text() == "Visitors & friends" and not guest.save.get_sensitive()
+        screenshot(win, out / "guest-network.png")
+        guest.password.set_text("new password")
+        guest.save.emit("clicked" if isinstance(guest.save, Gtk.Button) else "activated")
+        pump(0.5)
+        ran = backend.ran("guest")
+        assert ran == ("guest", "on", "--json", "--password-stdin", "--", "Visitors & friends"), ran
+        assert not guest.password.get_text(), "the password stays typed once saved"
+        guest.code.emit("clicked" if isinstance(guest.code, Gtk.Button) else "activated")
+        pump(0.5)
+        assert backend.ran("guest") == ("guest", "show", "--json"), backend.commands
+    assert shown == ["For guests"] * 3, shown
+    guest.switch.set_active(False)
+    pump(0.5)
+    assert backend.ran("guest") == ("guest", "off"), backend.commands
+    hotspot["guest"] = None
+    win.refresh()
+    pump(0.3)
+    assert guest.note.get_visible() and "Restart" in (guest.note.get_subtitle() or "")
+    data["hotspot"], data["config"]["guest_ssid"] = before, None
+    data["clients"].pop()
+    win.refresh()
+    pump(0.3)
+    page.show_list()
 
 
 def check_people(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:

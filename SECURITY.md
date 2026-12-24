@@ -33,6 +33,13 @@ Only the latest release receives security fixes.
   (0600, removed on stop). Who has one, and which device used it, is readable by
   everyone on the computer. With people in the profile the hotspot offers WPA2
   only, not WPA3.
+- The guest network's name and password (`twinfi guest`) are in
+  `/etc/twinfi/guests.json` (0600). What guests may not reach is dropped as it
+  comes in, before any other rule: this computer (but for DHCP and DNS), private
+  addresses, the networks this computer is on, and each other. These rules are
+  there before the network is; if they can't be added, there is no guest network.
+  Guests get no IPv6. What a guest may reach is decided by address, so a private
+  service your router publishes under a public address stays reachable.
 - Runtime files live in `/run/twinfi` (root-owned, readable by everyone, with no
   secrets), not in world-writable `/tmp`. The running network's name and
   password, for `twinfi qr` and the app's *Share*, are in

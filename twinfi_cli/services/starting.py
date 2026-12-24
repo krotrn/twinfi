@@ -22,7 +22,7 @@ from ..net.strategies.base import DeviceRules
 from ..net.transaction import Transaction
 from ..schema import Config, ResumeOptions
 from ..state import HotspotState
-from . import lifecycle, live
+from . import guest, lifecycle, live
 from .lifecycle import StartOptions, StartResult, StopRequested
 
 
@@ -268,6 +268,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             result.generated_password = generated
             result.state.profile = model.active_name(config)
             result.state.start_options = resume_options(replace(opts, profile=result.state.profile))
+            guest.follow_guest(result.state, config)
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
             _pause_offline(result.state, config)

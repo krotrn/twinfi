@@ -18,7 +18,8 @@ from ..schema import Config, ConfigJson
 from ..services import guard, hotspot
 from .args import Args
 
-SETTABLE = tuple(key for key in model.PROFILE_KEYS if key != "people") + ("active_profile",)  # people: twinfi people
+# The others have commands of their own: twinfi people, twinfi guest.
+SETTABLE = tuple(key for key in model.PROFILE_KEYS if key not in ("people", "guest_ssid")) + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 ADDRESS_KEYS = {"client_addresses", "port_forwards"}
 RULE_KEYS = ADDRESS_KEYS | {"block_ads", "blocked_sites", "client_blocked_sites"}  # DHCP, DNS and ports
@@ -125,6 +126,7 @@ def unset_text(key: str) -> str:
         "client_blocked_sites": "(none)",
         "guest_passes": "(none)",
         "people": "(everyone uses the password)",
+        "guest_ssid": "(no guest network)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
         "total_cap": "(off: no cap)",
@@ -175,6 +177,10 @@ def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
         model.use_profile(config, name)
     if settings.get("password") in store.load_people(model.active_name(config)).values():
         raise UsageError("Someone has that password as their own (twinfi people): choose another.")
+    if settings.get("password") and hotspot.guest_has_password(config, settings["password"]):
+        raise UsageError("The guest network has that password: guests could join this one. Choose another.")
+    if config["guest_ssid"] and settings.get("ssid") == config["guest_ssid"]:
+        raise UsageError("The guest network has that name (twinfi guest): choose another.")
     passes = dict(config["guest_passes"] or {})
     for key, value in settings.items():
         model.set_field(config, key, value)

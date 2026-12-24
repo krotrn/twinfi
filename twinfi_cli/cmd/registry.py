@@ -84,6 +84,17 @@ def _people_arguments(p: argparse.ArgumentParser) -> None:
             c.add_argument("--password-stdin", action="store_true", help="Read it from stdin (default: a random one)")
 
 
+def _guest_arguments(p: argparse.ArgumentParser) -> None:
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("list", help="The guest network, and the devices on it (default)")
+    on = actions.add_parser("on", help="Turn it on, or give it another name or password")
+    on.add_argument("name", nargs="?", help="its name (default: the last one, or the hotspot's with Guest after it)")
+    on.add_argument("--password-stdin", action="store_true", help="Read its password from stdin")
+    _json_option(on)
+    _json_option(actions.add_parser("show", help="Show its password, with a QR code"))
+    actions.add_parser("off", help="Turn it off")
+
+
 def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("client", nargs="?", help="only what slows this device: its name, MAC or address")
     _json_option(p)
@@ -250,6 +261,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("clients", "List and manage hotspot clients", "clients:cmd_clients", _clients_arguments),
     Command("sites", "Block sites and ads, for everyone or one device", "sites:cmd_sites", _sites_arguments),
     Command("people", "Give people passwords of their own", "people:cmd_people", _people_arguments),
+    Command("guest", "A second network for guests, apart from your devices", "guest:cmd_guest", _guest_arguments),
     Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),
     Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr"),
     Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),

@@ -29,6 +29,7 @@ class HardwareCapability:
     ap_frequencies: List[int] = field(default_factory=list)  # MHz where an AP may be started
     p2p_go_own_channel: bool = False  # a Wi-Fi Direct group can use another channel than the STA
     bands: Dict[str, band_info.BandCapability] = field(default_factory=dict)  # by band: "bg", "a"
+    guest_network: bool = False  # a second AP next to those two
 
     def to_dict(self) -> CapabilityJson:
         return {
@@ -37,6 +38,7 @@ class HardwareCapability:
             "supports_ap": self.supports_ap,
             "supports_sta": self.supports_sta,
             "ap_sta": self.ap_sta,
+            "guest_network": self.guest_network,
             "same_channel_required": self.same_channel_required,
             "max_channels": self.max_channels,
             "supported_modes": list(self.supported_modes),
@@ -67,6 +69,7 @@ def from_iw_text(iface: str, phy: Optional[str], iw_text: str) -> HardwareCapabi
         ap_frequencies=combos.parse_ap_frequencies(iw_text),
         p2p_go_own_channel="P2P-GO" in modes and "managed" in modes and combos.go_own_channel(parsed),
         bands=band_info.parse(iw_text),
+        guest_network="AP" in modes and any(c.allows({"managed": 1, "AP": 2}) for c in parsed),
     )
 
 

@@ -30,6 +30,7 @@ from .. import state as state_store
 from ..core import fsutil, paths, shell
 from ..core.errors import SetupError
 from ..schema import FirewallRecord, conforms
+from . import iface
 
 # A backend's own record of what it changed, for its revert().
 UndoData = Dict[str, List[str]]
@@ -73,9 +74,10 @@ def fence(ap_iface: str) -> List[str]:
     return ["!", "-i", ap_iface, "!", "-o", ap_iface]
 
 
-def nft_fence(ap_iface: str) -> str:
-    """The nftables rule that drops forwarded traffic that isn't the hotspot's, IPv4 or IPv6."""
-    return f'iifname != "{ap_iface}" oifname != "{ap_iface}" drop'
+def nft_fence(*ifaces: str) -> str:
+    """The nftables rule that drops forwarded traffic of none of ``ifaces``, IPv4 or IPv6."""
+    own = f'"{ifaces[0]}"' if len(ifaces) == 1 else f"""{{ {", ".join(f'"{name}"' for name in ifaces)} }}"""
+    return f"iifname != {own} oifname != {own} drop"
 
 
 def _marks(ap_iface: str, isolate: bool, fenced: bool) -> UndoData:
@@ -149,7 +151,8 @@ class NftablesBackend:
     @classmethod
     def ruleset(cls, ap_iface: str, subnet: str, isolate: bool = False, fenced: bool = False) -> str:
         hairpin = f'iifname "{ap_iface}" oifname "{ap_iface}" drop\n        ' if isolate else ""
-        fence_rule = f"\n        {nft_fence(ap_iface)}" if fenced else ""
+        # The guest network's traffic too (guestwall.py), if there comes to be one: no accept elsewhere undoes a drop.
+        fence_rule = f"\n        {nft_fence(ap_iface, iface.guest_name(ap_iface))}" if fenced else ""
         # Declare, delete, then define the table in one atomic load: a table
         # left by a crash is replaced instead of getting a second copy of the rules.
         return f"""table ip {cls.TABLE}
