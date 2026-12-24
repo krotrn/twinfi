@@ -25,7 +25,7 @@ REPO=${TWINFI_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 REPORT=${REPORT:-/tmp/twinfi-hardware-report.txt}
 twinfi() { python3 "$REPO/twinfi.py" "$@"; }
 # json EXPRESSION: evaluate it on the JSON document on stdin, as "d".
-json() { python3 -c 'import json,sys; d=json.load(sys.stdin); v=eval(sys.argv[1]); print("" if v is None else v)' "$1"; }
+json() { python3 -I -c 'import json,sys; d=json.load(sys.stdin); v=eval(sys.argv[1]); print("" if v is None else v)' "$1"; }
 RESULTS=()
 FAILED=0
 pass() { RESULTS+=("PASS  $*"); }
