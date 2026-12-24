@@ -28,6 +28,7 @@ from twinfi_cli.config import model, validate
 from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
+from twinfi_cli.net import adlist
 from twinfi_cli.schema import Status
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
@@ -709,6 +710,55 @@ class BackendTests(unittest.TestCase):
         for on, off, why in (("late", "7:00", "isn't a time"), ("7:00", "07:00", "the same")):
             with self.assertRaisesRegex(ValueError, why):
                 helpers.downtime_times(on, off)
+
+    def test_blocked_sites(self) -> None:
+        config = documents.status_config(
+            profiles=["default", "travel"], blocked_sites=["a.com"], client_blocked_sites={"aa": ["tiktok"]}
+        )
+        hotspot = documents.hotspot(subnet="192.168.42.0/24")
+        data = documents.status(hotspot=hotspot, config=config)
+        self.assertEqual(helpers.blocked_sites(data, None), ["a.com"])
+        self.assertEqual(helpers.blocked_sites(data, "aa"), ["tiktok"])
+        self.assertEqual(helpers.blocked_sites(data, "bb"), [])
+        self.assertIsNone(helpers.sites_problem(data))
+        self.assertIsNone(helpers.sites_problem(documents.status(config=config)))
+        hotspot["subnet"] = None
+        self.assertIn("hostapd or Wi-Fi Direct", helpers.sites_problem(data) or "")
+        hotspot["profile"] = "travel"
+        self.assertIn("another profile (travel)", helpers.sites_problem(data) or "")
+        self.assertEqual((helpers.sites_locked(data), helpers.sites_saved(data)), (True, {}))
+        hotspot["profile"] = "default"
+        self.assertEqual((helpers.sites_locked(data), helpers.sites_saved(data)), (False, {"aa": ["tiktok"]}))
+        self.assertEqual(helpers.site_titles(["tiktok", "a.com"]), "TikTok, a.com")
+        self.assertEqual(helpers.site_options([]).values[0], "")
+        self.assertNotIn("tiktok", helpers.site_options(["tiktok"]).values)
+        self.assertEqual(helpers.typed_site(" https://www.a.com/x "), "a.com")
+        for bad in ("", "nothing", "a.com b.com"):
+            with self.assertRaisesRegex(ValueError, "isn't a site"):
+                helpers.typed_site(bad)
+        self.assertIn("Not downloaded", helpers.ad_list_text(None))
+        found = helpers.ad_list_text({"names": 91974, "updated_at": "2026-12-18T12:00:00+00:00"})
+        self.assertEqual(found, "91,974 sites, downloaded 2026-12-18")
+
+    def test_blocking_sites_through_the_cli(self) -> None:
+        calls: List[Tuple[Callable[[backend.TwinfiBackend], backend.Result], Tuple[str, ...]]] = [
+            (lambda b: b.block_sites(["a.com"], None), ("block", "a.com")),
+            (lambda b: b.block_sites(["tiktok", "a.com"], "aa"), ("block", "tiktok", "a.com", "--device", "aa")),
+            (lambda b: b.unblock_site("a.com", None), ("unblock", "a.com")),
+            (lambda b: b.unblock_site("a.com", "aa"), ("unblock", "a.com", "--device", "aa")),
+            (lambda b: b.block_ads(True), ("ads", "on")),
+            (lambda b: b.block_ads(False), ("ads", "off")),
+            (lambda b: b.update_ad_list(), ("ads", "update")),
+        ]
+        for call, args in calls:
+            result = backend.Result(True, "x")
+            with (
+                self.subTest(args),
+                mock.patch.object(backend.TwinfiBackend, "privileged", return_value=result) as run,
+            ):
+                call(backend.TwinfiBackend())
+                self.assertEqual(run.call_args.args, ("sites", *args))
+        self.assertGreater(backend.AD_LIST_TIMEOUT, adlist.DEADLINE)  # or it says it failed, and then it works
 
     def test_addresses_and_ports(self) -> None:
         config = documents.status_config(

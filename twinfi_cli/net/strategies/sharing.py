@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import List, Mapping, Optional
+from typing import List, Mapping
 
+from ...config import sites
 from ...core import fsutil, paths
 from ...core.errors import SetupError
 from ...schema import ForwardJson, Ipv6Record
 from ...state import HotspotState
-from .. import dnsmasq, firewall, forwards, iface, ipv6, subnet, supervisor
+from .. import adlist, dnsmasq, firewall, forwards, iface, ipv6, sitefilter, subnet, supervisor
 from ..transaction import Transaction
+from .base import DeviceRules
 
 # ── hostapd + dnsmasq on a virtual interface ──────────────────────────────────
 
@@ -43,15 +45,14 @@ def share_connection(
     metered: bool = False,
     isolate: bool = False,
     ipv6: bool = False,
-    addresses: Optional[Mapping[str, int]] = None,
-    ports: Optional[Mapping[str, str]] = None,
+    rules: DeviceRules = DeviceRules(),
 ) -> None:
     """Address ``ap``, serve DHCP/DNS on it and NAT it to the uplink; records it in ``state``.
 
     ``metered``: tell Android devices the connection is metered. ``isolate``: don't route
     between devices either (the radio keeps them apart; this closes the way through here).
     ``ipv6``: IPv6 too, if the uplink has it; else a note says why not and devices get IPv4.
-    ``addresses`` and ``ports``: the profile's client_addresses and port_forwards.
+    ``rules``: fixed addresses, forwarded ports and blocked sites. What of them can't be done is a note.
     """
     sup = supervisor.get()
     _clean_up_ipv6()  # what a killed IPv6 hotspot left, whether or not this one has IPv6
@@ -71,19 +72,43 @@ def share_connection(
     state.notes.extend(firewall.caveats(ap, fw, ipv6="prefix" in v6))
 
     state.metered = metered
-    fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, addresses or {}))
+    fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, rules))
     dnsmasq_d = dnsmasq_daemon()
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
     state.supervisor = sup.kind
     tx.on_rollback("stop forwarding ports", forwards.clean_up)
     try:
-        forwards.apply(ap, forwarded(state, addresses or {}, ports or {}))
+        forwards.apply(ap, forwarded(state, rules))
     except SetupError as exc:
         state.notes.append(f"No ports are forwarded: {exc.message}")
+    tx.on_rollback("stop blocking sites", sitefilter.clean_up)
+    try:
+        state.notes.extend(block_sites(state, rules))
+    except SetupError as exc:
+        state.notes.append(f"Devices may still reach blocked sites: {exc.message}")
 
 
-def _dnsmasq_conf(state: HotspotState, addresses: Mapping[str, int]) -> str:
+NO_AD_LIST = "Ads aren't blocked: the ad list isn't downloaded yet (sudo twinfi sites ads on)."
+
+
+def block_sites(state: HotspotState, rules: DeviceRules) -> List[str]:
+    """Send the devices' DNS where the sites are blocked; SetupError if it can't be done. Returns
+    what may still be in the way, in words."""
+    assert state.gateway is not None
+    sitefilter.apply(
+        state.ap_interface,
+        state.gateway,
+        everyone=bool(rules.sites) or (rules.ads and adlist.info() is not None),
+        devices=rules.client_sites,
+        ipv6="prefix" in state.ipv6,
+        kind=state.supervisor,
+    )
+    notes = sitefilter.caveats(state.ap_interface, "prefix" in state.ipv6)
+    return [*notes, NO_AD_LIST] if rules.ads and adlist.info() is None else notes
+
+
+def _dnsmasq_conf(state: HotspotState, rules: DeviceRules) -> str:
     """dnsmasq's configuration for the hotspot of ``state``, once it has its addresses."""
     assert state.subnet is not None and state.gateway is not None
     _, dhcp_start, dhcp_end = subnet.addresses(ipaddress.IPv4Network(state.subnet))
@@ -96,18 +121,19 @@ def _dnsmasq_conf(state: HotspotState, addresses: Mapping[str, int]) -> str:
             str(paths.DNSMASQ_LEASES),
             dnsmasq.host_search_domains(),
             metered=state.metered,
-            fixed=subnet.fixed(state.subnet, addresses),
+            fixed=subnet.fixed(state.subnet, rules.addresses),
+            blocked=sitefilter.lines(sites.names([*rules.sites, *(adlist.load() if rules.ads else [])])),
             ipv6_prefix=state.ipv6.get("prefix"),
             ipv6_gateway=state.ipv6.get("gateway"),
         )
     )
 
 
-def forwarded(state: HotspotState, addresses: Mapping[str, int], ports: Mapping[str, str]) -> List[ForwardJson]:
+def forwarded(state: HotspotState, rules: DeviceRules) -> List[ForwardJson]:
     """The port_forwards ``ports`` with their devices' addresses; those to a device without a fixed one are left out."""
-    fixed = subnet.fixed(state.subnet, addresses) if state.subnet else {}
+    fixed = subnet.fixed(state.subnet, rules.addresses) if state.subnet else {}
     found: List[ForwardJson] = []
-    for outside, inside in sorted(ports.items()):
+    for outside, inside in sorted(rules.ports.items()):
         port, _, protocol = outside.partition("/")
         mac, _, to_port = inside.partition("/")
         if mac in fixed:
@@ -115,10 +141,10 @@ def forwarded(state: HotspotState, addresses: Mapping[str, int], ports: Mapping[
     return found
 
 
-def update_dnsmasq(state: HotspotState, addresses: Mapping[str, int]) -> bool:
+def update_dnsmasq(state: HotspotState, rules: DeviceRules) -> bool:
     """Bring the running dnsmasq in line with the settings; True if that restarted it. It keeps the
     devices' leases, and they stay connected."""
-    conf, daemon, sup = _dnsmasq_conf(state, addresses), dnsmasq_daemon(), supervisor.get(state.supervisor)
+    conf, daemon, sup = _dnsmasq_conf(state, rules), dnsmasq_daemon(), supervisor.get(state.supervisor)
     try:
         if paths.DNSMASQ_CONF.read_text(encoding="utf-8") == conf and sup.running(daemon):
             return False
@@ -127,7 +153,7 @@ def update_dnsmasq(state: HotspotState, addresses: Mapping[str, int]) -> bool:
     fsutil.atomic_write(paths.DNSMASQ_CONF, conf)
     sup.stop(daemon)
     assert state.subnet is not None
-    _free_leases(subnet.fixed(state.subnet, addresses))
+    _free_leases(subnet.fixed(state.subnet, rules.addresses))
     sup.start(daemon)
     return True
 
@@ -176,14 +202,16 @@ def _remove_dnsmasq_files() -> None:
 
 def clean_up() -> None:
     """Stop the dnsmasq a start that was killed before it saved its state left running, and
-    remove the ports it forwarded; never fails."""
+    remove the ports it forwarded and the sites it blocked; never fails."""
     forwards.clean_up()
+    sitefilter.clean_up()
     supervisor.stop_left_behind(dnsmasq_daemon())
     _remove_dnsmasq_files()
 
 
 def unshare_connection(state: HotspotState) -> None:
     forwards.clean_up()
+    sitefilter.clean_up()
     ipv6.unshare(state.ap_interface, state.ipv6)
     if state.subnet:
         firewall.revert(state.ap_interface, state.subnet, state.firewall)

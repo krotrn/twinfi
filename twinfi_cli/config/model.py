@@ -23,13 +23,14 @@ readers don't need to understand profiles.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from datetime import datetime
 from typing import Callable, Dict, List, Mapping, Optional, Set, TypeVar
 
 from ..core.errors import UsageError
 from ..schema import Config, Profile, Settings
-from . import validate, window
+from . import sites, validate, window
 
 PROFILE_KEYS = (
     "ssid",
@@ -58,6 +59,9 @@ PROFILE_KEYS = (
     "client_screen_time",
     "client_addresses",
     "port_forwards",
+    "block_ads",
+    "blocked_sites",
+    "client_blocked_sites",
     "guest_passes",
 )
 
@@ -89,6 +93,9 @@ DEFAULT_PROFILE: Profile = {
     "client_screen_time": None,  # {mac: minutes}: how long a device has internet each day
     "client_addresses": None,  # {mac: 50}: the last number of the address a device always gets (hostapd, p2p)
     "port_forwards": None,  # {"8080/tcp": "mac/80"}: this computer's ports that lead to a device (hostapd, p2p)
+    "block_ads": False,  # the names on the downloaded ad list don't exist for devices (hostapd, p2p)
+    "blocked_sites": None,  # ["example.com", "tiktok"]: nor these, and all under them
+    "client_blocked_sites": None,  # {mac: [...]}: the same for one device
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
 }
@@ -208,6 +215,40 @@ def _each(val: object, parse: Callable[[str], Optional[Dict[str, T]]]) -> Option
     return parse(", ".join(kept))
 
 
+def _sites(val: object) -> Optional[List[str]]:
+    """The sites in ``val``, without those that aren't valid (or services this version doesn't know)."""
+    kept: List[str] = []
+    items: List[object] = [*re.split(r"[,\s]+", val)] if isinstance(val, str) else []
+    if isinstance(val, list):
+        items = val
+    for item in items:
+        try:
+            site = sites.site(str(item))
+        except UsageError:
+            continue
+        if site not in kept:
+            kept.append(site)
+    return kept or None
+
+
+def _client_sites(val: object) -> Optional[Dict[str, List[str]]]:
+    if isinstance(val, str):
+        try:
+            return validate.client_site_map(val)
+        except UsageError:
+            return None
+    found: Dict[str, List[str]] = {}
+    for key, chosen in val.items() if isinstance(val, dict) else []:
+        kept = _sites(chosen)
+        try:
+            address = validate.mac(str(key))
+        except UsageError:
+            continue
+        if kept:
+            found[address] = kept
+    return found or None
+
+
 def _screen_time(val: object) -> Optional[Dict[str, int]]:
     """MAC -> minutes a day, without the entries that aren't valid."""
     if isinstance(val, str):
@@ -292,6 +333,9 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "client_screen_time": _screen_time(raw("client_screen_time")),
         "client_addresses": _each(raw("client_addresses"), validate.address_map),
         "port_forwards": _each(raw("port_forwards"), validate.forward_map),
+        "block_ads": _flag(raw("block_ads")),
+        "blocked_sites": _sites(raw("blocked_sites")),
+        "client_blocked_sites": _client_sites(raw("client_blocked_sites")),
         "guest_passes": _passes(raw("guest_passes")),
     }
 
@@ -381,6 +425,9 @@ def settings_of(profile: Settings) -> Settings:
         "client_screen_time": profile["client_screen_time"],
         "client_addresses": profile["client_addresses"],
         "port_forwards": profile["port_forwards"],
+        "block_ads": profile["block_ads"],
+        "blocked_sites": profile["blocked_sites"],
+        "client_blocked_sites": profile["client_blocked_sites"],
         "guest_passes": profile["guest_passes"],
     }
 
@@ -583,6 +630,41 @@ def set_forward(config: Config, outside: str, inside: Optional[str], profile_nam
         current[outside] = inside
     profile["port_forwards"] = current or None
     give_addresses(profile)
+    _resync(config)
+    return True
+
+
+def set_site_blocked(
+    config: Config, site: str, blocked: bool, mac: Optional[str] = None, profile_name: Optional[str] = None
+) -> bool:
+    """Block a site (None ``mac``: for every device), or stop that, in ``profile_name`` if it exists,
+    else the active profile; True if that changed it."""
+    profile = _profile_named(config, profile_name)
+    of_devices = dict(profile["client_blocked_sites"] or {})
+    current = list((of_devices.get(mac) if mac else profile["blocked_sites"]) or [])
+    if (site in current) == blocked:
+        return False
+    if blocked:
+        current.append(site)
+    else:
+        current.remove(site)
+    if mac is None:
+        profile["blocked_sites"] = current or None
+    elif current:
+        of_devices[mac] = current
+    else:
+        of_devices.pop(mac)
+    profile["client_blocked_sites"] = of_devices or None
+    _resync(config)
+    return True
+
+
+def set_block_ads(config: Config, on: bool, profile_name: Optional[str] = None) -> bool:
+    """Block ads, or stop that, as :func:`set_site_blocked`."""
+    profile = _profile_named(config, profile_name)
+    if profile["block_ads"] == on:
+        return False
+    profile["block_ads"] = on
     _resync(config)
     return True
 

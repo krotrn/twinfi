@@ -11,7 +11,7 @@ from .. import units
 from ..config import model, store, validate, window
 from ..core import lock, output
 from ..core.errors import SetupError, UsageError
-from ..net import clients, forwards, subnet, usage
+from ..net import clients, ports, subnet, usage
 from ..schema import ClientJson
 from ..services import hotspot, watch
 from ..state import HotspotState
@@ -95,7 +95,7 @@ def _name(client: Optional[str], name: Optional[str]) -> int:
         return 0
     hotspot.require_root("Naming devices")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         changed = hotspot.remember_name(mac, name)
     if name is not None:
         output.ok(f"{mac} is now called {validate.device_name(name)}")
@@ -116,7 +116,7 @@ def _pause(client: str, pause: bool) -> int:
     """Take the internet from a device until it is resumed, or give it back."""
     hotspot.require_root("Pausing devices")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         running = hotspot.current()
         profile = running.profile if running else None
         changed = hotspot.remember_paused(mac, pause, profile)
@@ -156,7 +156,7 @@ def _downtime(client: Optional[str], times: Optional[str], days: Optional[str]) 
     when = None if text.strip().lower() == "off" else str(window.parse(text, days))
     hotspot.require_root("Setting downtime")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_downtime(mac, when, running.profile if running else None)
         message = hotspot.apply_paused()
@@ -187,7 +187,7 @@ def _screen_time(client: Optional[str], length: Optional[str]) -> int:
     minutes = None if text.strip().lower() == "off" else validate.screen_time(text)
     hotspot.require_root("Setting screen time")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_screen_time(mac, minutes, running.profile if running else None)
         message = hotspot.apply_paused()
@@ -220,12 +220,12 @@ def _address(client: Optional[str], address: Optional[str]) -> int:
     with lock.command_lock("clients"):
         running = hotspot.current()  # under the lock: until then another command may be changing it
         profile = running.profile if running else None
-        mac = _mac_of(client)
+        mac = mac_of(client)
         if number is None and not off:
             saved = model.profile_or_active(store.load(), profile)["client_addresses"] or {}
             number = _address_now(mac, running, saved)
         changed = hotspot.remember_address(mac, number, profile)
-        message = hotspot.apply_addresses()  # though nothing changed: it may have failed the last time
+        message = hotspot.apply_device_rules()  # though nothing changed: it may have failed the last time
     if number is not None:
         output.ok(f"{mac} always gets {_whole_address(running, number)}")
     elif changed:
@@ -273,16 +273,16 @@ def _forward(args: Args) -> int:
     with lock.command_lock("clients"):
         running = hotspot.current()  # under the lock: until then another command may be changing it
         profile = running.profile if running else None
-        mac = _mac_of(args.client)
+        mac = mac_of(args.client)
         saved = model.profile_or_active(store.load(), profile)
         if mac not in (saved["client_addresses"] or {}):  # what the port leads to must stay the same
             hotspot.remember_address(mac, _address_now(mac, running, saved["client_addresses"] or {}), profile)
         hotspot.remember_forward(f"{port}/{protocol}", f"{mac}/{to_port}", profile)
-        message = hotspot.apply_addresses()
+        message = hotspot.apply_device_rules()
     output.ok(f"Port {port}/{protocol} of this computer leads to port {to_port} of {mac}")
     if message:
         output.info(message)
-    if forwards.used_here(port, protocol):
+    if ports.in_use(port, protocol):
         output.warn(f"A program on this computer uses port {port} too: others reach the device instead of it.")
     return 0
 
@@ -293,7 +293,7 @@ def _unforward(port: str, udp: bool) -> int:
     with lock.command_lock("clients"):
         running = hotspot.current()
         changed = hotspot.remember_forward(outside, None, running.profile if running else None)
-        message = hotspot.apply_addresses()  # as in _address
+        message = hotspot.apply_device_rules()  # as in _address
     if changed:
         output.ok(f"Port {outside} leads to no device any more")
     else:
@@ -309,7 +309,7 @@ def _cap(client: str, size: Optional[str]) -> int:
     mb = (validate.data_cap(size) or 0) if size is not None else None
     hotspot.require_root("Setting data caps")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_cap(mac, mb, running.profile if running else None)
     if mb is None:
@@ -338,7 +338,7 @@ def _guest(client: Optional[str], length: Optional[str]) -> int:
     until = None if off else datetime.now(timezone.utc) + timedelta(minutes=validate.pass_length(text))
     hotspot.require_root("Giving guest passes")
     with lock.command_lock("clients"):
-        mac = _mac_of(client)
+        mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.give_pass(mac, until, running.profile if running else None)
     if until is None:
@@ -352,7 +352,7 @@ def _guest(client: Optional[str], length: Optional[str]) -> int:
     return 0
 
 
-def _mac_of(client: str) -> str:
+def mac_of(client: str) -> str:
     """The MAC of ``client``: a MAC address, or a connected device's IP or name."""
     try:
         return validate.mac(client)

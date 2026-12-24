@@ -27,7 +27,7 @@ Dependencies only point downwards, and `tests/unit/test_architecture.py`
 checks it: `core`, `schema`, `share` and `units` import nothing above them; `config`,
 `hw` and `state` only those; `net` adds `config`, `hw` and `state`;
 `services` adds `net`; `cmd` adds `services`; `cli` is the entry point. The
-app may import only `schema`, `share`, `units` and `config.validate`, which do no
+app may import only `schema`, `share`, `units`, `config.validate`, `config.window` and `config.sites`, which do no
 I/O; everything else it gets by running twinfi. When that test fails, move
 the code to the layer it belongs in rather than widening the rules.
 Decisions live in `services`; a `cmd` handler only presents results. It may
@@ -304,6 +304,17 @@ to a channel the card can't host on, the restart falls back to a `p2p` group
 on cards that support it; on others every retry fails with the "no IR"
 error until the network moves back. See [5ghz-wifi.md](5ghz-wifi.md) and
 [wifi-direct.md](wifi-direct.md).
+
+### Sites are blocked by name, with a second dnsmasq for a device's own
+
+dnsmasq says that a blocked site doesn't exist, so what is blocked for everyone
+is in its configuration (`net/sitefilter.py`, `net/adlist.py`). It can't answer
+one device differently, so each list that belongs to some devices alone gets a
+small dnsmasq of its own on another port: it knows only that list and asks the
+main one the rest. Firewall rules send those devices' DNS there by MAC address,
+bring back DNS sent to other servers, and refuse encrypted DNS (port 853). They
+are recorded in `sites-shared.json` and removed like the forwarded ports. With
+firewalld they are in an nftables table beside its own.
 
 ### Firewall backends record their own undo data
 

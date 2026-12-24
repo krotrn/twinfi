@@ -10,12 +10,13 @@ import shutil
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+from typing import Collection, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 from xml.sax.saxutils import escape
 
 from twinfi_cli import units
-from twinfi_cli.config import validate
+from twinfi_cli.config import sites, validate
 from twinfi_cli.schema import (
+    AdListJson,
     AutostartJson,
     ClientJson,
     Detect,
@@ -381,6 +382,59 @@ def screen_time_used(minutes: Optional[int], used: Optional[int]) -> str:
     if used >= minutes * 60:
         return "Used up: no internet until midnight"
     return f"{units.duration(used)} of {units.duration(minutes * 60)} used today"
+
+
+def blocked_sites(data: Status, mac: Optional[str]) -> List[str]:
+    """The sites blocked for everyone, or for ``mac`` alone, in the active profile."""
+    config = data["config"]
+    return (config["blocked_sites"] if mac is None else (config["client_blocked_sites"] or {}).get(mac)) or []
+
+
+def site_options(blocked: Collection[str]) -> Choices:
+    """What can be blocked: a site to type (""), or a service that isn't in ``blocked`` yet."""
+    services = [Choice(name, service.title) for name, service in sites.SERVICES.items() if name not in blocked]
+    return Choices([Choice("", "Another site…"), *services])
+
+
+def typed_site(text: str) -> str:
+    """A site as typed or pasted; ValueError says what's wrong."""
+    found = validate.site_list(text) if validate.problem("blocked_sites", text) is None else None
+    if not found or len(found) > 1:
+        raise ValueError(f"“{text.strip()}” isn't a site: give a name such as example.com.")
+    return found[0]
+
+
+def sites_problem(data: Status) -> Optional[str]:
+    """Why the hotspot on the air doesn't block sites, if it can't."""
+    hotspot = data["hotspot"]
+    if hotspot is None:
+        return None
+    if _other_profile_runs(data):
+        return f"It runs another profile ({hotspot['profile']}). Switch to that one on the Hotspot tab to change this."
+    if not hotspot["subnet"]:
+        return "Blocking sites needs the hostapd or Wi-Fi Direct method."
+    return None
+
+
+def sites_locked(data: Status) -> bool:
+    """Would a change here go to the running profile, which isn't the one shown?"""
+    return _other_profile_runs(data)
+
+
+def site_titles(chosen: Sequence[str]) -> str:
+    return ", ".join(map(sites.title, chosen))
+
+
+def sites_saved(data: Status) -> Dict[str, List[str]]:
+    """MAC -> the sites blocked for it alone, in the running profile."""
+    return {} if _other_profile_runs(data) else data["config"]["client_blocked_sites"] or {}
+
+
+def ad_list_text(ad_list: Optional[AdListJson]) -> str:
+    if ad_list is None:
+        return "Not downloaded yet, so no ads are blocked"
+    day = datetime.fromisoformat(ad_list["updated_at"]).astimezone().date()
+    return f"{ad_list['names']:,} sites, downloaded {day.isoformat()}"
 
 
 class Ports(NamedTuple):

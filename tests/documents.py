@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Sequence
 
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.schema import (
+    AdListJson,
     AutostartJson,
     CapabilityJson,
     ClientJson,
@@ -139,6 +140,9 @@ def status_config(
     client_screen_time: Optional[Dict[str, int]] = None,
     client_addresses: Optional[Dict[str, int]] = None,
     port_forwards: Optional[Dict[str, str]] = None,
+    block_ads: bool = False,
+    blocked_sites: Optional[List[str]] = None,
+    client_blocked_sites: Optional[Dict[str, List[str]]] = None,
     guest_passes: Optional[Dict[str, str]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
@@ -172,6 +176,9 @@ def status_config(
         "client_screen_time": client_screen_time,
         "client_addresses": client_addresses,
         "port_forwards": port_forwards,
+        "block_ads": block_ads,
+        "blocked_sites": blocked_sites,
+        "client_blocked_sites": client_blocked_sites,
         "guest_passes": guest_passes,
         "device_names": dict(device_names or {}),
     }
@@ -205,6 +212,9 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "client_screen_time": config["client_screen_time"],
         "client_addresses": config["client_addresses"],
         "port_forwards": config["port_forwards"],
+        "block_ads": config["block_ads"],
+        "blocked_sites": config["blocked_sites"],
+        "client_blocked_sites": config["client_blocked_sites"],
         "guest_passes": config["guest_passes"],
     }
     return {
@@ -223,6 +233,7 @@ def status(
     data_used_bytes: Optional[int] = None,
     total_cap_bytes: Optional[int] = None,
     total_cap_used_bytes: Optional[int] = None,
+    ad_list: Optional[AdListJson] = None,
     interfaces: Sequence[InterfaceJson] = (),
     autostart: Optional[AutostartJson] = None,
     schedule: ScheduleJson = None,
@@ -239,6 +250,7 @@ def status(
         "data_used_bytes": data_used_bytes,
         "total_cap_bytes": total_cap_bytes,
         "total_cap_used_bytes": total_cap_used_bytes,
+        "ad_list": ad_list,
         "interfaces": list(interfaces),
         "autostart": autostart if autostart is not None else _unknown_autostart(),
         "schedule": schedule,

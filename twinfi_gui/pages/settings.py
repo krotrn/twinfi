@@ -40,6 +40,7 @@ from ..helpers import (
     total_cap_options,
 )
 from ..protocols import Window
+from .sites import SitesPage
 from .widgets import back_button, back_on_keys
 
 T = TypeVar("T")
@@ -86,6 +87,7 @@ PARTS = (
             "data_cap_period",
         ),
     ),
+    Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
     Part("startup", "Startup and notifications", "Start at boot, the tray and device news", "system-run-symbolic"),
@@ -112,6 +114,9 @@ class SettingsPage:
         self.save_buttons: Dict[str, Gtk.Widget] = {}
         self._build_list()
         self._build_network()
+        self.sites = SitesPage(window)
+        for group in self.sites.groups:
+            self.pages["sites"].add(group)
         self._build_profiles()
         self._build_schedule()
         self._build_startup()
@@ -520,6 +525,7 @@ class SettingsPage:
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
+        self.sites.show(data)
         self._offer_save()
 
     def _sync_data_cap(self, mb: Optional[int]) -> None:

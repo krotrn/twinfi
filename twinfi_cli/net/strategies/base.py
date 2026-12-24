@@ -6,11 +6,12 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import List, Mapping, Optional, Sequence
 
 from ...core.errors import HardwareError, SetupError
 from ...hw.capability import HardwareCapability
 from ...hw.interfaces import WifiInterface
+from ...schema import Settings
 from ...state import HotspotState
 from .. import iface, radio
 from ..channels import Channel
@@ -20,6 +21,27 @@ from ..transaction import Transaction
 # No new attempt with faster settings later than this into a start: each can
 # take seconds to fail, and the other methods still have to get their turn.
 FAST_ATTEMPTS_SECONDS = 15.0
+
+
+@dataclass(frozen=True)
+class DeviceRules:
+    """The profile's settings that need twinfi's own DHCP and DNS (hostapd and p2p)."""
+
+    addresses: Mapping[str, int] = field(default_factory=dict)  # client_addresses
+    ports: Mapping[str, str] = field(default_factory=dict)  # port_forwards
+    ads: bool = False  # block_ads
+    sites: Sequence[str] = ()  # blocked_sites
+    client_sites: Mapping[str, Sequence[str]] = field(default_factory=dict)  # client_blocked_sites
+
+    @classmethod
+    def of(cls, settings: Settings) -> DeviceRules:
+        return cls(
+            settings["client_addresses"] or {},
+            settings["port_forwards"] or {},
+            settings["block_ads"],
+            settings["blocked_sites"] or (),
+            settings["client_blocked_sites"] or {},
+        )
 
 
 @dataclass
@@ -44,8 +66,7 @@ class StartContext:
     metered: bool = False  # tell Android devices the connection is metered
     isolate: bool = False  # keep devices from reaching each other
     ipv6: bool = False  # give devices IPv6 too (hostapd and p2p; NetworkManager notes it can't)
-    addresses: Dict[str, int] = field(default_factory=dict)  # the profile's client_addresses (likewise)
-    ports: Dict[str, str] = field(default_factory=dict)  # the profile's port_forwards (likewise)
+    rules: DeviceRules = field(default_factory=DeviceRules)  # addresses, ports and sites (likewise)
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:

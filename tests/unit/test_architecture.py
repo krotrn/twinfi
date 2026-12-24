@@ -37,6 +37,7 @@ APP_MAY_IMPORT = {
     f"{CLI}.schema",
     f"{CLI}.share",
     f"{CLI}.units",
+    f"{CLI}.config.sites",
     f"{CLI}.config.validate",
     f"{CLI}.config.window",
 }

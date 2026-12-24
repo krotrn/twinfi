@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from ..core.errors import UsageError
-from . import window
+from . import sites, window
 
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,15}$")
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,32}$")
@@ -305,6 +305,25 @@ def forward_map(value: str) -> Optional[Dict[str, str]]:
     return found or None
 
 
+def site_list(value: str) -> Optional[List[str]]:
+    """Sites and services, comma- or space-separated; none means nothing is blocked."""
+    found: List[str] = []
+    for item in re.split(r"[,\s]+", value.strip()):
+        if item and sites.site(item) not in found:
+            found.append(sites.site(item))
+    return found or None
+
+
+def client_site_map(value: str) -> Optional[Dict[str, List[str]]]:
+    """``MAC=SITE+SITE, ...``: the sites blocked for a device alone."""
+    found: Dict[str, List[str]] = {}
+    for address, said in _pairs(value, "MAC=SITE+SITE", "aa:bb:cc:dd:ee:ff=tiktok+example.com"):
+        chosen = site_list(said.replace("+", " "))
+        if chosen:
+            found[mac(address)] = chosen
+    return found or None
+
+
 def _pairs(value: str, form: str, example: str) -> List[Tuple[str, str]]:
     pairs = []
     for item in re.split(r"[,\s]+", value.strip()):
@@ -412,7 +431,7 @@ def total_cap_action(value: str) -> str:
 
 
 # A profile setting's value, as the validators return it.
-Value = Union[str, bool, int, List[str], Dict[str, int], Dict[str, str], None]
+Value = Union[str, bool, int, List[str], Dict[str, int], Dict[str, str], Dict[str, List[str]], None]
 
 VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "ssid": ssid,
@@ -442,11 +461,15 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "client_addresses": address_map,
     "port_forwards": forward_map,
     "guest_passes": pass_map,
+    "block_ads": flag,
+    "blocked_sites": site_list,
+    "client_blocked_sites": client_site_map,
 }
 
 
 # What clearing a setting sets it to; the rest become None.
 _UNSET: Dict[str, Value] = {
+    "block_ads": False,
     "hidden": False,
     "isolate": False,
     "ipv6": False,

@@ -64,6 +64,7 @@ Current hotspot, connected devices and configuration. Works without root.
   "data_used_bytes": 2861023400,
   "total_cap_bytes": 20000000000,
   "total_cap_used_bytes": 2861023400,
+  "ad_list": {"names": 91974, "updated_at": "2026-12-18T12:00:00+00:00"},
   "interfaces": [
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
   ],
@@ -98,6 +99,9 @@ Current hotspot, connected devices and configuration. Works without root.
     "client_screen_time": {"aa:bb:cc:dd:ee:ff": 120},
     "client_addresses": {"aa:bb:cc:dd:ee:ff": 50},
     "port_forwards": {"8080/tcp": "aa:bb:cc:dd:ee:ff/80"},
+    "block_ads": false,
+    "blocked_sites": ["example.com", "tiktok"],
+    "client_blocked_sites": {"aa:bb:cc:dd:ee:ff": ["youtube"]},
     "guest_passes": {"11:22:33:44:55:66": "2026-01-02T18:00:00+00:00"},
     "device_names": {"aa:bb:cc:dd:ee:ff": "Mia's phone"}
   }
@@ -116,7 +120,8 @@ Current hotspot, connected devices and configuration. Works without root.
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
 | `schedule`    | When the hotspot starts and stops by itself, as in [`schedule --json`](#twinfi-schedule---json), or `null`. |
 | `total_cap_bytes`, `total_cap_used_bytes` | The `total_cap`, and what all devices together used of it: since the start, or since midnight with `data_cap_period=daily`. `null` while the hotspot is off or without a cap; the second also when it isn't known. |
-| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `configured` says whether the profile was set up, so has a password; a user who may not read it learns whether any profile has one. `data_cap_period` is `session` (the cap counts since the start) or `daily` (since midnight). `client_caps` maps MAC addresses to a device's own cap in MB (`0`: no cap for it), or is `null`. `total_cap` is the MB all devices may use together, or `null`, and `total_cap_action` what happens then: `slow` or `stop`. `paused_macs` lists the devices without internet until resumed, and `client_downtime` maps MAC addresses to when a device has none (local times, and the days it begins), or either is `null`. `client_screen_time` maps MAC addresses to the minutes of internet a device has each day, or is `null`. `client_addresses` maps MAC addresses to the last number of a device's fixed address, and `port_forwards` this computer's ports to a device's (`MAC/PORT`), or either is `null`. `guest_passes` maps MAC addresses to when their guest pass ends (ISO 8601, with its zone), or is `null`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart, and `ipv6` for IPv6 for devices. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
+| `ad_list` | How many names the ad list on this computer has and when it was downloaded, or `null` if it wasn't. Ads are blocked if `config.block_ads` is `true` too. |
+| `config`      | The active profile's settings (no password). `interface: null` means automatic; `band`, `channel`, `width`, `security`, `metered` and `method` may be `auto`; `metered` is otherwise `yes` or `no`. `configured` says whether the profile was set up, so has a password; a user who may not read it learns whether any profile has one. `data_cap_period` is `session` (the cap counts since the start) or `daily` (since midnight). `client_caps` maps MAC addresses to a device's own cap in MB (`0`: no cap for it), or is `null`. `total_cap` is the MB all devices may use together, or `null`, and `total_cap_action` what happens then: `slow` or `stop`. `paused_macs` lists the devices without internet until resumed, and `client_downtime` maps MAC addresses to when a device has none (local times, and the days it begins), or either is `null`. `client_screen_time` maps MAC addresses to the minutes of internet a device has each day, or is `null`. `client_addresses` maps MAC addresses to the last number of a device's fixed address, and `port_forwards` this computer's ports to a device's (`MAC/PORT`), or either is `null`. `blocked_sites` lists the sites and apps blocked for everyone, and `client_blocked_sites` those for one device, or either is `null`. `guest_passes` maps MAC addresses to when their guest pass ends (ISO 8601, with its zone), or is `null`. `allowed_macs` and `blocked_macs` are lists of MAC addresses, or `null` for none. `client_limits` maps MAC addresses to speed limits in Kbps, or is `null`. `isolate` asks for devices to be kept apart, and `ipv6` for IPv6 for devices. `data_cap` is the MB each device may use before it is slowed, or `null` for no cap. `idle_stop` is the minutes with no device connected before the hotspot stops itself, or `null` for never. `device_names` maps MAC addresses to the names you gave devices (the same in every profile). |
 
 `twinfi status --check` prints nothing and exits `0` if the hotspot is running,
 `3` if not.

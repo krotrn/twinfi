@@ -221,7 +221,7 @@ def save_screen_time(day: date, seconds: Dict[str, int]) -> None:
     others = {other: record for other, record in _screen_time_days().items() if other != day.isoformat()}
     kept = dict(sorted(others.items())[-SCREEN_TIME_DAYS:])
     record: ScreenTimeFile = {"days": {**kept, day.isoformat(): seconds}}
-    _ensure_data_dir()
+    fsutil.ensure_data_dir()
     fsutil.atomic_write(paths.SCREEN_TIME, json.dumps(record, indent=1, sort_keys=True) + "\n", mode=0o644)
 
 
@@ -238,15 +238,9 @@ def _screen_time_days() -> Dict[str, Dict[str, int]]:
     return data["days"] if conforms(data, ScreenTimeFile) else {}
 
 
-def _ensure_data_dir() -> None:
-    if not paths.DATA_DIR.is_dir():
-        paths.DATA_DIR.mkdir(parents=True)
-        paths.DATA_DIR.chmod(0o755)  # `twinfi usage` reads it without root, whatever the umask
-
-
 def save_history(history: HistoryFile) -> None:
     """What each device used, day by day (the watcher; kept across reboots)."""
-    _ensure_data_dir()
+    fsutil.ensure_data_dir()
     fsutil.atomic_write(paths.HISTORY, json.dumps(history, indent=1, sort_keys=True) + "\n", mode=0o644)
 
 

@@ -167,8 +167,7 @@ class HostapdStrategy(Strategy):
             metered=ctx.metered,
             isolate=ctx.isolate,
             ipv6=ctx.ipv6,
-            addresses=ctx.addresses,
-            ports=ctx.ports,
+            rules=ctx.rules,
         )
         state.allowed_macs = list(ctx.allowed_macs)
         state.blocked = list(ctx.blocked)

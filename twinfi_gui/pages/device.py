@@ -17,6 +17,7 @@ from ..helpers import (
     Badge,
     Ports,
     StatTile,
+    blocked_sites,
     cap_usage,
     client_address,
     client_badges,
@@ -39,10 +40,12 @@ from ..helpers import (
     screen_time_used,
     screen_time_value,
     screen_times,
+    sites_problem,
     typed_limit,
     typed_port,
 )
 from ..protocols import Window
+from .sites import SiteList
 from .widgets import Badges, CapCard, ChoiceSetting, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
@@ -68,6 +71,8 @@ class DevicePage:
         self._build_numbers()
         self._build_settings()
         self._build_internet()
+        self.sites = SiteList(self.window, "Blocked sites", "For this device alone.", lambda: self.mac)
+        self.widget.add(self.sites.group)
         self._build_ports()
         self._build_actions()
         back_on_keys(self.widget, closed)
@@ -298,6 +303,8 @@ class DevicePage:
         self.cap.show(device_cap_options(own_cap, config["data_cap"]), device_cap_value(own_cap), start)
 
         self._show_internet(client, data, connected, start)
+        self.sites.group.set_visible(sites_problem(data) is None)
+        self.sites.show(blocked_sites(data, self.mac), start)
         self._show_ports(device_ports(data, self.mac), start)
         self.disconnect.set_sensitive(connected)
         running = data["hotspot"] is not None

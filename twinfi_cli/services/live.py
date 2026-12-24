@@ -11,6 +11,7 @@ from ..config import model, store
 from ..core.errors import TwinfiError, UsageError
 from ..net import clients, forwards, subnet
 from ..net.strategies import sharing
+from ..net.strategies.base import DeviceRules
 from ..schema import Config, Settings
 from ..state import HotspotState
 from . import lifecycle
@@ -196,8 +197,8 @@ def apply_paused() -> Optional[str]:
     return "Applied to the running hotspot." if paused or resumed else None
 
 
-def apply_addresses() -> Optional[str]:
-    """Bring the running hotspot's fixed addresses and forwarded ports in line with its profile's.
+def apply_device_rules() -> Optional[str]:
+    """Bring the running hotspot's fixed addresses, forwarded ports and blocked sites in line with its profile's.
 
     Returns what happened, in words for the user, or None when no hotspot runs. The caller holds
     the command lock.
@@ -206,16 +207,18 @@ def apply_addresses() -> Optional[str]:
     if st is None:
         return None
     if st.subnet is None:
-        return f"The running hotspot ({st.method}) can't: fixed addresses and ports need hostapd or Wi-Fi Direct."
-    settings = model.profile_or_active(store.load(), st.profile)
-    addresses = settings["client_addresses"] or {}
-    ports = sharing.forwarded(st, addresses, settings["port_forwards"] or {})
+        return f"The running hotspot ({st.method}) can't: this needs hostapd or Wi-Fi Direct (method)."
+    rules = DeviceRules.of(model.profile_or_active(store.load(), st.profile))
+    ports = sharing.forwarded(st, rules)
     forwards.clean_up(kept=ports)  # first: a port must not stay open, or lead elsewhere, if the rest fails
     connected = clients.list_clients(st)
-    if sharing.update_dnsmasq(st, addresses):
-        _renew(st, connected, addresses)
-    forwards.apply(st.ap_interface, ports)
-    return "Applied to the running hotspot."
+    if sharing.update_dnsmasq(st, rules):
+        _renew(st, connected, rules.addresses)
+    try:
+        notes = sharing.block_sites(st, rules)
+    finally:  # the ports don't depend on it
+        forwards.apply(st.ap_interface, ports)
+    return " ".join(["Applied to the running hotspot.", *notes])
 
 
 def _renew(st: HotspotState, connected: List[clients.Client], addresses: Mapping[str, int]) -> None:
@@ -235,6 +238,24 @@ def remember_address(mac: str, number: Optional[int], profile: Optional[str] = N
     """Set a device's fixed address (None: any), as remember_paused."""
     config = store.load()
     changed = model.set_address(config, mac, number, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_site(site: str, blocked: bool, mac: Optional[str] = None, profile: Optional[str] = None) -> bool:
+    """Block a site for everyone, or for ``mac``, or stop that, as remember_paused."""
+    config = store.load()
+    changed = model.set_site_blocked(config, site, blocked, mac, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_block_ads(on: bool, profile: Optional[str] = None) -> bool:
+    """Block ads or not, as remember_paused."""
+    config = store.load()
+    changed = model.set_block_ads(config, on, profile)
     if changed:
         store.save(config)
     return changed

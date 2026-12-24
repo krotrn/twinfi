@@ -15,7 +15,7 @@ from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.net import dnsmasq, hostapd, nm, supervisor
+from twinfi_cli.net import adlist, dnsmasq, forwards, hostapd, nm, sitefilter, supervisor
 from twinfi_cli.net.strategies import sharing
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot
@@ -346,10 +346,83 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertTrue(supervisor.get("pidfile").running(sharing.dnsmasq_daemon()))
         self.assertTrue(any("192.168.42.61:80" in rule for rule in self.world["iptables"]))
         # A rule left though the setting is gone (that apply failed): removing it again does it.
-        with mock.patch.object(hotspot, "apply_addresses", side_effect=SetupError("no")):
+        with mock.patch.object(hotspot, "apply_device_rules", side_effect=SetupError("no")):
             self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 1)
         self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
         self.assertEqual(self.world["iptables"], before)
+
+    def test_blocked_sites(self) -> None:
+        self.assertIn("No sites are blocked", self.twinfi("sites")[1])
+        hosts = "\n".join(f"0.0.0.0 ads{n}.example.com" for n in range(1500)).encode()
+        self.assertEqual(self.twinfi("start")[0], 0)
+        before = self.world["iptables"]
+        self.update_world(stations=[{"mac": PHONE}])
+        paths.DNSMASQ_LEASES.write_text(f"1 {PHONE} 192.168.42.50 phone *\n")
+        self.assertEqual(self.twinfi("sites", "block", "https://www.example.org/x")[0], 0)
+        self.assertIn("local=/example.org/\n", paths.DNSMASQ_CONF.read_text())
+        self.assertTrue(any("--dport 53" in rule and "REDIRECT" in rule for rule in self.world["iptables"]))
+        code, out, err = self.twinfi("sites", "block", "TikTok", "--device", "phone")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"TikTok is blocked for {PHONE}", out)
+        resolver = sitefilter.daemon(0)
+        self.assertTrue(supervisor.get("pidfile").running(resolver))
+        self.assertNotIn("tiktok", paths.DNSMASQ_CONF.read_text())  # only for the phone
+
+        with mock.patch.object(adlist, "_download", return_value=hosts):
+            code, out, err = self.twinfi("sites", "ads", "on")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1500 sites", out)
+        self.assertIn("local=/ads7.example.com/\n", paths.DNSMASQ_CONF.read_text())
+        shown = self.twinfi("sites")[1]
+        for text in ("blocked (1500 sites", "Everyone  example.org", f"{PHONE}  TikTok"):
+            self.assertIn(text, shown)
+        ads = self.status_json()["ad_list"]
+        self.assertEqual(ads and ads["names"], 1500)
+
+        self.twinfi("stop")
+        self.assertEqual(self.world["iptables"], [])
+        self.assertFalse(supervisor.get("pidfile").running(resolver))
+        self.assertEqual(self.twinfi("start")[0], 0)  # all of it is saved
+        self.assertTrue(supervisor.get("pidfile").running(resolver))
+        self.assertIn("local=/ads7.example.com/\n", paths.DNSMASQ_CONF.read_text())
+
+        self.assertEqual(self.twinfi("sites", "ads", "off")[0], 0)
+        self.assertIn("not blocked", self.twinfi("sites", "ads")[1])
+        self.assertEqual(self.twinfi("sites", "unblock", "all", "--device", PHONE)[0], 0)
+        self.assertIn("wasn't blocked", self.twinfi("sites", "unblock", "tiktok")[1])
+        self.assertEqual(self.twinfi("config", "--set", "blocked_sites=")[0], 0)
+        self.assertEqual(self.world["iptables"], before)
+        self.assertFalse(supervisor.get("pidfile").running(resolver))
+        self.assertNotIn("local=", paths.DNSMASQ_CONF.read_text())
+        self.assertEqual(self.twinfi("sites", "ads", "maybe")[0], 2)
+        self.assertEqual(self.twinfi("sites", "block", "nothing")[0], 2)
+
+    def test_ports_do_not_wait_for_sites(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        with mock.patch.object(sitefilter, "apply", side_effect=SetupError("no")):
+            self.assertEqual(self.twinfi("clients", "forward", PHONE, "8080")[0], 1)
+        self.assertTrue(any("--dport 8080" in rule for rule in self.world["iptables"]))
+
+    def test_ads_without_the_list(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("isn't downloaded yet", self.twinfi("config", "--set", "block_ads=yes")[1])
+        self.twinfi("stop")
+        self.assertEqual(self.twinfi("config", "--set", "block_ads=yes")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertTrue(any("the ad list isn't downloaded yet" in note for note in self.running().notes))
+        self.assertIn("isn't downloaded yet", self.twinfi("sites")[1])
+
+    def test_rules_that_fail_at_a_start_are_a_note(self) -> None:
+        self.assertEqual(self.twinfi("sites", "block", "example.org")[0], 0)
+        self.assertEqual(self.twinfi("clients", "forward", PHONE, "8080")[0], 0)
+        with (
+            mock.patch.object(sitefilter, "apply", side_effect=SetupError("no")),
+            mock.patch.object(forwards, "apply", side_effect=SetupError("no")),
+        ):
+            self.assertEqual(self.twinfi("start")[0], 0)
+        notes = " ".join(self.running().notes)
+        self.assertIn("Devices may still reach blocked sites: no", notes)
+        self.assertIn("No ports are forwarded: no", notes)
 
     def test_addresses_while_stopped(self) -> None:
         self.assertIn("an address ending in .201", self.twinfi("clients", "address", PHONE)[1])
@@ -747,7 +820,7 @@ class FallbackTests(FakeWorldTestCase):
         self.assertEqual((self.running().blocked, self.running().block_filters), ([], {}))
         self.assertIsNone(self.status_json()["config"]["blocked_macs"])
         # Fixed addresses and ports need twinfi's own DHCP and sharing, and say so.
-        self.assertIn("need hostapd or Wi-Fi Direct", self.twinfi("clients", "address", PHONE, "50")[1])
+        self.assertIn("needs hostapd or Wi-Fi Direct", self.twinfi("clients", "address", PHONE, "50")[1])
         self.update_world(tc=[])
         self.twinfi("stop")
         self.assertTrue(any("filter del" in cmd for cmd in self.world["tc"]), self.world["tc"])

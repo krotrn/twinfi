@@ -18,6 +18,7 @@ from ..core.errors import HardwareError, PermissionDenied, SetupError, TwinfiErr
 from ..hw import capability, interfaces
 from ..net import channels, clients, nm, strategies
 from ..net.strategies import StartContext, Strategy
+from ..net.strategies.base import DeviceRules
 from ..net.transaction import Transaction
 from ..schema import Config, ResumeOptions
 from ..state import HotspotState
@@ -217,8 +218,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         metered=metered,
         isolate=bool(config.get("isolate")),
         ipv6=bool(config.get("ipv6")),
-        addresses=dict(config["client_addresses"] or {}),
-        ports=dict(config["port_forwards"] or {}),
+        rules=DeviceRules.of(config),
     )
 
 

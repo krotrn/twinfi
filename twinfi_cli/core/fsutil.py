@@ -6,6 +6,14 @@ import os
 import tempfile
 from pathlib import Path
 
+from . import paths
+
+
+def ensure_data_dir() -> None:
+    if not paths.DATA_DIR.is_dir():
+        paths.DATA_DIR.mkdir(parents=True)
+        paths.DATA_DIR.chmod(0o755)  # `twinfi usage` and `status` read it without root, whatever the umask
+
 
 def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
     """Write ``text`` so readers see either the old or the new file, never a torn one.

@@ -41,6 +41,11 @@ Only the latest release receives security fixes.
   between its other networks is routed. If it was on (Docker, a VPN router),
   other forwarding stays as it was. In the `nmcli` modes NetworkManager turns
   forwarding on, and twinfi adds no such rule.
+- Site and ad blocking works by name (DNS). It keeps honest devices away from
+  sites, but a VPN or a browser with its own encrypted DNS gets around it.
+- `twinfi sites ads on` and `update` download the ad list from GitHub over HTTPS.
+  Only host names are taken from it; nothing is sent. twinfi doesn't download it
+  by itself.
 - A port you forward to a device (`port_forwards`) is open to everyone on the
   networks this computer is on. None are by default.
 - With `ipv6=yes`, nothing from outside is routed to the devices over IPv6.

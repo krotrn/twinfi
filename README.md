@@ -83,6 +83,8 @@ Verdict
   any mode, and give them a daily screen time, downtime (no internet after
   21:00, say) or a data cap, or block them; in hostapd mode, let only the devices you list
   join.
+- **Ad and site blocking** for everyone or one device, apps such as TikTok or
+  YouTube included.
 - **Fixed addresses and port forwarding**, to reach a game or a server on a
   device from outside the hotspot.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
@@ -218,6 +220,9 @@ Settings:
 | `client_screen_time` | `MAC=LENGTH` list | How long a device has internet each day, such as `aa:bb:cc:dd:ee:ff=2h`; easier with `twinfi clients screentime` (see below) |
 | `client_addresses` | `MAC=NUMBER` list | The last number of the address a device always gets, such as `aa:bb:cc:dd:ee:ff=50`; easier with `twinfi clients address` (see below) |
 | `port_forwards` | `PORT=MAC/PORT` list | This computer's ports that lead to a device, such as `8080=aa:bb:cc:dd:ee:ff/80` or `5060/udp=…`; easier with `twinfi clients forward` (see below) |
+| `block_ads` | `yes`/`no` | Block the sites on the ad list (default `no`); easier with `twinfi sites ads on`, which downloads it |
+| `blocked_sites` | list | Sites and apps no device can use, such as `example.com, tiktok`; easier with `twinfi sites block` (see below) |
+| `client_blocked_sites` | `MAC=SITE+SITE` list | The same for one device, such as `aa:bb:cc:dd:ee:ff=tiktok+example.com` (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -352,6 +357,27 @@ every mode; the kernel needs `tc` with `cls_flower`, as speed limits do. The
 watcher begins and ends downtime and counts screen time, so both need the
 service or systemd.
 
+Block ads, sites and apps, for everyone or for one device:
+
+```bash
+sudo twinfi sites block example.com               # and everything under it, for everyone
+sudo twinfi sites block tiktok --device tablet    # an app, for one device
+twinfi sites                                      # what is blocked
+sudo twinfi sites unblock example.com             # or: all
+sudo twinfi sites ads on                          # downloads the ad list the first time
+sudo twinfi sites ads update                      # download it again, now and then
+```
+
+The apps it knows are Discord, Facebook, Instagram, Netflix, Roblox, Snapchat,
+TikTok, Twitch and YouTube. Changes apply at once, though a device may remember a
+site's address for some minutes. It works by name (DNS), with hostapd and Wi-Fi
+Direct: a device that asks another DNS server is answered here all the same, and
+encrypted DNS on its usual port is refused, so an Android phone whose *Private
+DNS* names a provider has no internet until that is set to automatic. A VPN, or a
+browser set to its own encrypted DNS, still gets around it. The ad list is
+[StevenBlack/hosts](https://github.com/StevenBlack/hosts), downloaded from GitHub
+only when you ask for it.
+
 To reach a server or a game on a device from the network this computer is on,
 forward a port to it. Others then use this computer's address:
 
@@ -460,8 +486,8 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Devices**: everything connected, with each device's speed now and which one
   uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
-  limit, data cap, pausing its internet, screen time, downtime, fixed address,
-  forwarded ports, guest pass, disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
+  limit, data cap, pausing its internet, screen time, downtime, blocked sites,
+  fixed address, forwarded ports, guest pass, disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
   devices that aren't connected removed. Blocking a device or removing a limit
   offers *Undo*. When a
   device joins, or is slowed for using its data cap, the app says which one,

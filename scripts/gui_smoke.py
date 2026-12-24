@@ -937,6 +937,7 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     check_pause(win, backend, status, out)
     check_guest_pass(win, backend, config, out)
     check_ports(win, backend, status, out)
+    check_device_sites(win, backend, status, out)
 
     # It leaves while its name is typed: the page and the text stay.
     device.name.set_text(" Mia's phone ")
@@ -1089,6 +1090,39 @@ def check_ports(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Pa
     assert not device.ports_group.get_visible(), "ports offered on a hotspot that can't forward them"
     status["hotspot"]["subnet"] = "192.168.42.0/24"
     config["client_addresses"], config["port_forwards"] = None, None
+    win.refresh()
+    pump(0.3)
+
+
+def check_device_sites(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
+    """On the open device page: block an app for the device alone, and unblock it."""
+    device = win.clients_page.device
+    device.sites.choice.set_selected(device.sites.options.index("tiktok"))
+    device.sites.add.emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "block", "tiktok", "--device", device.mac), backend.commands
+    status["config"]["client_blocked_sites"] = {device.mac: ["tiktok"]}
+    win.refresh()
+    pump(0.3)
+    assert list(device.sites.rows) == ["tiktok"] and "tiktok" not in device.sites.options.values
+    screenshot(device.sites.group, out / "device-sites.png")
+    device.sites.buttons["tiktok"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "unblock", "tiktok", "--device", device.mac), backend.commands
+    # Of a device that isn't connected, in the list.
+    tv, config = "12:34:56:78:9a:bc", status["config"]
+    config["client_blocked_sites"] = {tv: ["tiktok", "a.com"]}
+    win.refresh()
+    pump(0.3)
+    assert not device.sites.rows, list(device.sites.rows)
+    page = win.clients_page
+    assert "TikTok, a.com" in (page.sites.rows[tv].get_subtitle() or ""), page.sites.rows[tv].get_subtitle()
+    page.sites.buttons[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "unblock", "all", "--device", tv), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("sites") == ("sites", "block", "tiktok", "a.com", "--device", tv), backend.commands
+    config["client_blocked_sites"] = None
     win.refresh()
     pump(0.3)
 
@@ -1277,6 +1311,71 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
         screenshot(win, out / f"settings-{name}.png")
         find(page.pages[name], Gtk.Button).emit("clicked")
         assert page.widget.get_visible_child_name() == "list", page.widget.get_visible_child_name()
+    check_sites(win, page, out)
+
+
+def check_sites_of_another_profile(win: TwinfiWindow, page: SettingsPage) -> None:
+    """With another profile on the air, the command would change that one, not the one shown."""
+    data, sites_page = win.data, page.sites
+    assert data is not None
+    before, other = data["hotspot"], smoke_hotspot()
+    other["profile"] = "travel"
+    data["hotspot"] = other
+    win.refresh()
+    pump(0.3)
+    rows = (sites_page.ads_row, sites_page.everyone.group)
+    assert not any(row.get_sensitive() for row in rows), "changes another profile"
+    data["hotspot"] = before
+    win.refresh()
+    pump(0.3)
+
+
+def check_sites(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Blocking ads and sites for everyone, and unblocking them."""
+    backend, sites_page, data = win.backend, page.sites, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    page.open("sites")
+    assert not sites_page.update_row.get_visible(), "an ad list to update, though there is none"
+    sites_page.ads.set_active(True)
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "ads", "on"), backend.commands
+    data["config"]["block_ads"], data["config"]["blocked_sites"] = True, ["tiktok", "example.com"]
+    data["ad_list"] = {"names": 91974, "updated_at": "2026-12-18T12:00:00+00:00"}
+    ran = len(backend.commands)
+    win.refresh()
+    pump(0.3)
+    assert len(backend.commands) == ran, "showing what is saved ran a command"
+    everyone = sites_page.everyone
+    assert [row.get_title() for row in everyone.rows.values()] == ["TikTok", "example.com"], list(everyone.rows)
+    everyone.form.set_expanded(True)
+    assert not everyone.add.get_sensitive(), "a site to block, though none is typed"
+    everyone.site.set_text("not a site")
+    everyone.add.emit("clicked")
+    assert win.last_toast is not None and "a site" in (win.last_toast.get_title() or ""), (
+        win.last_toast and win.last_toast.get_title()
+    )
+    everyone.site.set_text("https://www.example.org/")
+    pump(0.3)
+    screenshot(win, out / "sites.png")
+    everyone.add.emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "block", "example.org"), backend.commands
+    assert not everyone.form.get_expanded() and not everyone.site.get_text(), "still typing what is blocked"
+    everyone.choice.set_selected(everyone.options.index("youtube"))
+    assert not everyone.site.widget.get_visible() and everyone.add.get_sensitive(), "a name to type for YouTube"
+    everyone.add.emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "block", "youtube"), backend.commands
+    everyone.buttons["tiktok"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "unblock", "tiktok"), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("sites") == ("sites", "block", "tiktok"), backend.commands
+    sites_page.update_list.emit("clicked")
+    pump(0.5)
+    assert backend.ran("sites") == ("sites", "ads", "update"), backend.commands
+    check_sites_of_another_profile(win, page)
+    page.show_list()
 
 
 def check_saved_elsewhere(app: Adw.Application) -> None:

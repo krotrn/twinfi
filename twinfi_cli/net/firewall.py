@@ -88,6 +88,7 @@ def _marks(ap_iface: str, isolate: bool, fenced: bool) -> UndoData:
 
 class IptablesBackend:
     name = "iptables"
+    OWN_TABLES = {("ip", "filter"), ("ip6", "filter")}  # see caveats
 
     @staticmethod
     def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
@@ -95,7 +96,7 @@ class IptablesBackend:
         # as Arch's default nftables.conf, whose drop policies twinfi's rules can't override.
         # Its own "ip filter" table doesn't count: twinfi's rules come first there (ufw, Docker).
         # ip6tables' "ip6 filter" table likewise, for IPv6.
-        return nft_drop_caveats(ap_iface, {("ip", "filter"), ("ip6", "filter")}, ipv6)
+        return nft_drop_caveats(ap_iface, IptablesBackend.OWN_TABLES, ipv6)
 
     @staticmethod
     def rules(
@@ -143,6 +144,7 @@ class IptablesBackend:
 class NftablesBackend:
     name = "nftables"
     TABLE = "twinfi"
+    OWN_TABLES = {("ip", TABLE), ("ip6", TABLE)}
 
     @classmethod
     def ruleset(cls, ap_iface: str, subnet: str, isolate: bool = False, fenced: bool = False) -> str:
@@ -172,7 +174,7 @@ table ip {cls.TABLE} {{
 
     @staticmethod
     def caveats(ap_iface: str, ipv6: bool = False) -> List[str]:
-        return nft_drop_caveats(ap_iface, {("ip", NftablesBackend.TABLE), ("ip6", NftablesBackend.TABLE)}, ipv6)
+        return nft_drop_caveats(ap_iface, NftablesBackend.OWN_TABLES, ipv6)
 
     def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
         shell.run(["nft", "delete", "table", "ip", self.TABLE])
@@ -200,17 +202,27 @@ def _tables(ruleset: str) -> Set[Tuple[str, str]]:
     return {(w[1], w[2]) for w in (line.split() for line in ruleset.splitlines()) if len(w) >= 3 and w[0] == "table"}
 
 
+def _dropped(skip_tables: Set[Tuple[str, str]], ipv6: bool) -> Set[str]:
+    if not shell.have("nft"):
+        return set()
+    ruleset = shell.out(["nft", "list", "ruleset"])
+    if not ipv6:
+        skip_tables = skip_tables | {table for table in _tables(ruleset) if table[0] == "ip6"}
+    return dropping_hooks(ruleset, skip_tables)
+
+
+def input_dropped(ipv6: bool = False) -> bool:
+    """Does a chain that twinfi's rules can't override drop what devices send to this computer?"""
+    backend = detect()
+    return not isinstance(backend, FirewalldBackend) and "input" in _dropped(backend.OWN_TABLES, ipv6)
+
+
 def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]], ipv6: bool = False) -> List[str]:
     """A drop in any table's base chain is final, so twinfi's own accepts can't override it.
 
     Tables of the ip6 family only matter when devices get IPv6 too.
     """
-    if not shell.have("nft"):
-        return []
-    ruleset = shell.out(["nft", "list", "ruleset"])
-    if not ipv6:
-        skip_tables = skip_tables | {table for table in _tables(ruleset) if table[0] == "ip6"}
-    hooks = dropping_hooks(ruleset, skip_tables)
+    hooks = _dropped(skip_tables, ipv6)
     notes = []
     if "forward" in hooks:
         notes.append(
