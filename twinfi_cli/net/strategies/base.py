@@ -89,6 +89,11 @@ class StartContext:
         return radio.modes(self.channel, cap.bands.get(self.channel.band), cap.ap_frequencies)
 
 
+HELD_BACK_NOTE = (
+    "Your card may support a faster hotspot, but that isn't tested on this setup yet. To try it, set width to wide."
+)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -139,10 +144,7 @@ class Strategy(ABC):
                 0, f"The hotspot was moved from channel {ctx.channel.number} to {number} to avoid a neighbour."
             )
         if ctx.speed_held_back(self.name):
-            notes.append(
-                "Your card may support a faster hotspot, but that isn't tested on this setup yet. "
-                "To try it, set width to wide."
-            )
+            notes.append(HELD_BACK_NOTE)
         return HotspotState(
             method=self.name,
             base_interface=ctx.base.name,

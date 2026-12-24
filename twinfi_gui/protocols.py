@@ -78,6 +78,9 @@ class Window(Protocol):
     def show_page(self, name: str) -> None:
         """Switch to the tab called ``name``."""
 
+    def show_device(self, mac: str) -> None:
+        """Open the page of a connected device."""
+
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         """A dialog with the QR code and password of a network."""
 

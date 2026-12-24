@@ -198,5 +198,12 @@ def set_managed(iface: str, managed: bool) -> shell.Result:
     return shell.run(["nmcli", "device", "set", iface, "managed", "yes" if managed else "no"])
 
 
+def scan_names(iface: str) -> str:
+    """The networks around, also with their names, and which one this computer is connected to."""
+    fields = "IN-USE,FREQ,SIGNAL,SSID"
+    # In the C locale nmcli writes a "?" for any other character.
+    return shell.out(["env", "LC_ALL=C.UTF-8", "nmcli", "-t", "-f", fields, "device", "wifi", "list", "ifname", iface])
+
+
 def scan(iface: str) -> str:
     return shell.out(["nmcli", "-t", "-f", "FREQ,SIGNAL", "device", "wifi", "list", "ifname", iface])

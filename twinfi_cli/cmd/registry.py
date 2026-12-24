@@ -84,6 +84,11 @@ def _people_arguments(p: argparse.ArgumentParser) -> None:
             c.add_argument("--password-stdin", action="store_true", help="Read it from stdin (default: a random one)")
 
 
+def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("client", nargs="?", help="only what slows this device: its name, MAC or address")
+    _json_option(p)
+
+
 def _usage_arguments(p: argparse.ArgumentParser) -> None:
     formats = p.add_mutually_exclusive_group()
     _json_option(formats)
@@ -254,6 +259,7 @@ COMMANDS: Tuple[Command, ...] = (
         "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
     ),
     Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments),
+    Command("why-slow", "Find what slows the hotspot", "slow:cmd_why_slow", _why_slow_arguments, ("iw",)),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
     Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
     Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),

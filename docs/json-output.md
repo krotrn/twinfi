@@ -223,6 +223,23 @@ take the password now, or is `null`.
 Bytes each device (by MAC) used each day, local dates, the last 90 days.
 `{}` before the watcher has counted anything.
 
+## `twinfi why-slow --json`
+
+What slows the hotspot; with a device (`twinfi why-slow phone --json`), only
+what slows that one.
+
+| Key        | Meaning |
+| ---------- | ------- |
+| `active`   | Whether a hotspot runs. If not, `findings` is `[]` (the exit code is 0 either way) |
+| `findings` | The causes, the most telling first: `[]` if twinfi finds none |
+
+Each finding has `title`, `detail` and `fix` (sentences for display), `device`
+(the MAC address of the only device it slows, or `null`), `settings` (what to
+give `twinfi config --set` to do something about it, such as `{"band": "a"}`;
+`{}` if that can't) and `cause`: `paused`, `data-cap`, `limit`, `weak-wifi`
+(this computer's own connection), `shared-radio` (one card does both jobs),
+`weak-device`, `band`, `width` or `crowded`. More causes may be added.
+
 ## `twinfi start --json`
 
 ```json

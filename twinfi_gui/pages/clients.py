@@ -253,11 +253,14 @@ class ClientsPage:
     # ── one device's page ─────────────────────────────────────────────────────
 
     def open_device(self, mac: str) -> None:
+        """Open the page of a connected device; the list if it left."""
         data = self.window.data
         client = next((client for client in data["clients"] if client["mac"] == mac), None) if data else None
         if data and client:
             self.widget.set_visible_child_name("device")
             self.device.open(client, data)
+        else:
+            self.show_list()
 
     def show_list(self) -> None:
         """Leave the device's page, back to its row."""

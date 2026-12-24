@@ -323,6 +323,25 @@ class Status(TypedDict):
     config: StatusConfig
 
 
+# ── `twinfi why-slow --json` ──────────────────────────────────────────────────
+
+
+class Finding(TypedDict):
+    """Something that slows the hotspot, or one device."""
+
+    cause: str  # "paused", "data-cap", "limit", "weak-wifi", "shared-radio", "weak-device", "band", "width", "crowded"
+    title: str
+    detail: str
+    fix: str  # what to do about it, in words
+    device: Optional[str]  # the MAC of the only one it slows; None: all
+    settings: Dict[str, str]  # what to set (`twinfi config --set`) to do it; {} if that can't
+
+
+class SlowJson(TypedDict):
+    active: bool  # a hotspot runs
+    findings: List[Finding]  # the most telling first
+
+
 # ── `twinfi detect --json` ────────────────────────────────────────────────────
 
 

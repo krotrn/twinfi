@@ -130,7 +130,6 @@ class WifiDirectTests(WifiDirectWorld):
 
     def test_intel_card_gets_80mhz_by_default(self) -> None:
         device = paths.SYSFS_NET / "wlo1" / "device"
-        device.mkdir()
         (device / "driver").symlink_to("/sys/bus/pci/drivers/iwlwifi")
         self.twinfi("config", "--set", "band=a")
         code, _, err = self.twinfi("start")

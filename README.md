@@ -425,6 +425,21 @@ Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
 MAC; iPhone: *Private Wi-Fi Address*).
 
+### Why is it slow?
+
+```bash
+twinfi why-slow           # what slows the hotspot, the most telling first
+twinfi why-slow phone     # what slows this device
+twinfi why-slow --json
+```
+
+Each cause comes with what to do about it: a speed limit or a used-up data cap,
+a weak signal (this computer's own WiFi, or a device's), one card that receives
+and sends everything, the slower 2.4 GHz band, a narrow channel, or one crowded
+by the neighbours' networks. It listens for networks nearby, which can pause the
+hotspot for a moment, and sends nothing over the internet, so it can't measure
+your internet connection. In the app it's *Is it slow?* on the Hotspot tab.
+
 ### Schedule
 
 With systemd, the hotspot can start and stop by itself at set times. Two
@@ -502,7 +517,8 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
   your WiFi, devices, data and running time at a glance, a graph of the speed
   over the last 5 minutes, how much of the hotspot's data cap is used, a
   profile switcher, and **Share**: a QR code phones
-  can scan, plus the password.
+  can scan, plus the password. *Is it slow?* finds out why, with buttons to
+  fix what can be fixed.
 - **Devices**: everything connected, with each device's speed now and which one
   uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed

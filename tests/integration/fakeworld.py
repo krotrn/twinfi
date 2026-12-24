@@ -114,6 +114,7 @@ def create(root: Path, phy_info: str, link: Optional[Link] = None, **extra: obje
     sysfs = root / "sys" / "class" / "net" / "wlo1"
     (sysfs / "phy80211").mkdir(parents=True)
     (sysfs / "phy80211" / "name").write_text("phy0\n")
+    (sysfs / "device").mkdir()
     (sysfs / "operstate").write_text("up\n")
 
 
@@ -228,7 +229,8 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
         link = iface.get("link")
         if not link or iface["type"] != "managed":
             return "Not connected."
-        return f"Connected to aa:bb:cc:dd:ee:ff (on {name})\n\tSSID: {link['ssid']}\n\tfreq: {link['freq']}.0\n"
+        signal = "\tsignal: -75 dBm\n"
+        return f"Connected to aa:bb:cc:dd:ee:ff (on {name})\n\tSSID: {link['ssid']}\n\tfreq: {link['freq']}.0\n{signal}"
     if cmd[:2] == ["interface", "add"]:
         # Like real drivers: "type AP" right away, but no SSID until something
         # actually brings the AP up.
@@ -282,6 +284,12 @@ def _ip6(w: World, a: List[str]) -> Output:
     fail(f"fake ip -6: unsupported {a}")
 
 
+NM_SCANS = {
+    "FREQ,SIGNAL": "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n",
+    "IN-USE,FREQ,SIGNAL,SSID": "*:2437 MHz:80:HomeNet\n :5180 MHz:60:HomeNet\n",
+}
+
+
 def nmcli(w: World, a: List[str]) -> Output:
     if a[:2] == ["device", "set"]:
         return ""
@@ -302,8 +310,8 @@ def nmcli(w: World, a: List[str]) -> Output:
         return f"nmcli tool, version {w.get('nm_version', '1.46.0')}"
     if a == ["-g", "METERED", "general"]:
         return w.get("metered", "unknown")
-    if a[:3] == ["-t", "-f", "FREQ,SIGNAL"]:
-        return "2412 MHz:80\n2437 MHz:30\n2462 MHz:75\n"
+    if a[:2] == ["-t", "-f"] and a[2] in NM_SCANS:
+        return NM_SCANS[a[2]]
     fail(f"fake nmcli: unsupported {a}")
 
 

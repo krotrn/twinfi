@@ -20,6 +20,7 @@ from twinfi_cli.schema import (
     AutostartJson,
     ClientJson,
     Detect,
+    Finding,
     HotspotJson,
     ScheduleJson,
     Status,
@@ -419,6 +420,28 @@ def sites_problem(data: Status) -> Optional[str]:
 class Problem(NamedTuple):
     title: str
     about: str
+
+
+_FINDING_ICONS = {
+    "paused": "media-playback-pause-symbolic",
+    "data-cap": "network-transmit-receive-symbolic",
+    "limit": "network-transmit-receive-symbolic",
+    "weak-wifi": "network-wireless-signal-weak-symbolic",
+    "weak-device": "network-wireless-signal-weak-symbolic",
+}
+_FINDING_BUTTONS = {"band": "Use 5 GHz", "width": "Use Fastest", "crowded": "Use Quieter"}
+
+
+def finding_icon(finding: Finding) -> str:
+    """The icon of something that slows the hotspot."""
+    return _FINDING_ICONS.get(finding["cause"], "network-wireless-symbolic")
+
+
+def finding_button(finding: Finding) -> str:
+    """What the button that does something about it says; "" without one."""
+    if finding["settings"]:
+        return _FINDING_BUTTONS.get(finding["cause"], "Change")
+    return "Show Device" if finding["device"] else ""
 
 
 def people_problem(data: Status) -> Optional[Problem]:
