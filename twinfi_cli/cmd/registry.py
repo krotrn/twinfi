@@ -68,6 +68,22 @@ def _sites_arguments(p: argparse.ArgumentParser) -> None:
     c.add_argument("switch", nargs="?", metavar="on|off|update")
 
 
+def _people_arguments(p: argparse.ArgumentParser) -> None:
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("list", help="Who has a password of their own, and their devices (default)")
+    for name, text in (
+        ("add", "Give someone a password of their own"),
+        ("show", "Show it again, with a QR code"),
+        ("remove", "Make it stop working; only their devices are disconnected"),
+    ):
+        c = actions.add_parser(name, help=text)
+        c.add_argument("name", help="who it is for, such as Ana or TV")
+        if name != "remove":
+            _json_option(c)
+        if name == "add":
+            c.add_argument("--password-stdin", action="store_true", help="Read it from stdin (default: a random one)")
+
+
 def _usage_arguments(p: argparse.ArgumentParser) -> None:
     formats = p.add_mutually_exclusive_group()
     _json_option(formats)
@@ -228,6 +244,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("status", "Show hotspot status", "status:cmd_status", _status_arguments),
     Command("clients", "List and manage hotspot clients", "clients:cmd_clients", _clients_arguments),
     Command("sites", "Block sites and ads, for everyone or one device", "sites:cmd_sites", _sites_arguments),
+    Command("people", "Give people passwords of their own", "people:cmd_people", _people_arguments),
     Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),
     Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr"),
     Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),

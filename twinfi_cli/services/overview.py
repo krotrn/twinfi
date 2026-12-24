@@ -119,6 +119,9 @@ def status() -> Status:
     if live:
         count_caps(config, live, found)
         count_screen_time(config, live, found)
+        seen = state_store.load_people_seen() or {}
+        for client in found:
+            client.person = seen.get(client.mac)
     connected = [client.to_dict() for client in found]
     cap, cap_used = total_cap(config, live, counted, connected) if live else (None, None)
     return {

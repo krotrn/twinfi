@@ -166,6 +166,7 @@ def clear() -> None:
     fsutil.remove(paths.IDLE_SINCE)
     fsutil.remove(paths.USAGE)
     fsutil.remove(paths.CAP_DAY)
+    fsutil.remove(paths.PEOPLE_SEEN)
 
 
 def save_idle_since(when: datetime) -> None:
@@ -198,6 +199,19 @@ def load_usage() -> Dict[str, UsageRecord]:
         return {}
     records: Dict[str, object] = {str(k): v for k, v in data.items()}
     return {mac: record for mac, record in records.items() if conforms(record, UsageRecord)}
+
+
+def save_people_seen(seen: Dict[str, str]) -> None:
+    """MAC -> whose password it joined with (the watcher; hostapd tells only root)."""
+    fsutil.atomic_write(paths.PEOPLE_SEEN, json.dumps(seen, indent=2, sort_keys=True) + "\n", mode=0o644)
+
+
+def load_people_seen() -> Optional[Dict[str, str]]:
+    """What save_people_seen saved; None if nobody looked yet."""
+    try:
+        return {mac: str(name) for mac, name in _read_object(paths.PEOPLE_SEEN).items()}
+    except OSError:
+        return None
 
 
 def save_cap_day(day: CapDay) -> None:

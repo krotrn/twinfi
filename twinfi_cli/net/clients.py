@@ -59,6 +59,7 @@ class Client:
     ip: str = ""
     hostname: str = ""
     name: str = ""  # the name you gave it
+    person: Optional[str] = None  # whose own password it joined with (services.overview)
     limit_kbps: Optional[int] = None
     blocked: bool = False
     # The radio's numbers (see StationStats), one field per key of ClientJson.
@@ -79,6 +80,7 @@ class Client:
             "ip": self.ip,
             "hostname": self.hostname,
             "name": self.name,
+            "person": self.person,
             "limit_kbps": self.limit_kbps,
             "blocked": self.blocked,
             "download_bytes": self.download_bytes,

@@ -40,6 +40,7 @@ from ..helpers import (
     total_cap_options,
 )
 from ..protocols import Window
+from .people import PeoplePage
 from .sites import SitesPage
 from .widgets import back_button, back_on_keys
 
@@ -87,6 +88,7 @@ PARTS = (
             "data_cap_period",
         ),
     ),
+    Part("people", "People", "Passwords of their own, for guests or devices", "dialog-password-symbolic"),
     Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
@@ -117,6 +119,9 @@ class SettingsPage:
         self.sites = SitesPage(window)
         for group in self.sites.groups:
             self.pages["sites"].add(group)
+        self.people = PeoplePage(window)
+        for group in self.people.groups:
+            self.pages["people"].add(group)
         self._build_profiles()
         self._build_schedule()
         self._build_startup()
@@ -526,6 +531,7 @@ class SettingsPage:
         finally:
             self._updating = False
         self.sites.show(data)
+        self.people.show(data)
         self._offer_save()
 
     def _sync_data_cap(self, mb: Optional[int]) -> None:

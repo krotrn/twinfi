@@ -19,6 +19,7 @@ PASSWORD_READERS = {
     "cmd/hotspot.py",  # shows it after start, on a terminal
     "cmd/qr.py",  # the QR code phones scan
     "config/store.py",  # keeps it in the secrets file
+    "services/live.py",  # hands it to hostapd again with people's own
     "services/lifecycle.py",  # a profile without one cannot start
     "services/overview.py",  # what phones join
     "services/starting.py",  # hands it to hostapd or NetworkManager

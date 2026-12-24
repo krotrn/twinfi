@@ -52,6 +52,7 @@ class Station(TypedDict, total=False):
     tx_bytes: int  # sent to the device
     rx_bytes: int  # received from it
     signal: int  # dBm
+    keyid: str  # the key it joined with, if hostapd has a name for it
 
 
 class NmConnection(TypedDict):
@@ -359,7 +360,12 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
         enabled = entry.get("ssid") if entry else None
         return f"state={'ENABLED' if enabled else 'DISABLED'}\nphy=phy0"
     if cmd == ["all_sta"]:
-        return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]" for s in w["stations"])
+        keys = (f"\nkeyid={s['keyid']}" if "keyid" in s else "" for s in w["stations"])
+        return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]{key}" for s, key in zip(w["stations"], keys, strict=True))
+    if cmd == ["reload_wpa_psk"]:
+        keys_left = Path(ROOT / "run" / "hostapd.psks").read_text()
+        w["stations"] = [s for s in w["stations"] if "keyid" not in s or f"keyid={s['keyid']} " in keys_left]
+        return "OK"
     if cmd[0] == "deauthenticate":
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[1]]
         return "OK"

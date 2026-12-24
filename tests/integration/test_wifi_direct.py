@@ -57,6 +57,13 @@ class WifiDirectWorld(FakeWorldTestCase):
 class WifiDirectTests(WifiDirectWorld):
     """Real case: Intel card on a campus network's DFS channel 128; the hotspot gets a channel of its own."""
 
+    def test_people_need_hostapd(self) -> None:
+        self.twinfi("people", "add", "Ana")
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertIn("they need hostapd", "".join(self.running().notes))
+        self.assertIn("they need hostapd", json.loads(self.twinfi("people", "show", "Ana", "--json")[1])["problem"])
+        self.assertIn("they need hostapd", self.twinfi("people", "add", "Bo")[1])
+
     def test_hotspot_runs_on_its_own_channel(self) -> None:
         self.twinfi("config", "--set", "band=bg")
         code, out, err = self.twinfi("start")

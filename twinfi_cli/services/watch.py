@@ -520,6 +520,7 @@ class Watcher:
                 self._end_passes(st, mem)
                 self._follow_downtime(st, mem)
                 self._keep_out(st)
+                self._note_people(st)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
                 return
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -704,6 +705,12 @@ class Watcher:
                 output.dbg("Sent a blocked device away", mac=mac)
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("keeping blocked devices out", exc)
+
+    def _note_people(self, st: HotspotState) -> None:
+        try:
+            hotspot.note_people(st)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("noting whose password devices use", exc)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

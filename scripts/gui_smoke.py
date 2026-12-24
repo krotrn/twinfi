@@ -28,6 +28,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -238,6 +239,9 @@ class FakeBackend(TwinfiBackend):
             return Result(False, self.fail_start)
         if args[:3] == ("config", "--json", "--show-password"):
             return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
+        if args[:2] in (("people", "add"), ("people", "show")):
+            join = {"ssid": "HomeSpot", "password": "Rk4mPz8wXc2nVb7T", "hidden": False}
+            return Result(True, success, json.dumps({"join": join, "problem": None}))
         return Result(True, success)
 
     def ran(self, *prefix: str) -> Optional[Tuple[str, ...]]:
@@ -1312,6 +1316,56 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
         find(page.pages[name], Gtk.Button).emit("clicked")
         assert page.widget.get_visible_child_name() == "list", page.widget.get_visible_child_name()
     check_sites(win, page, out)
+    check_people(win, page, out)
+
+
+def check_people(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Giving people passwords of their own, showing one again and taking it away."""
+    backend, people, data = win.backend, page.people, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    page.open("people")
+    assert not people.list.get_visible() and not people.add.get_sensitive()
+    before = data["hotspot"]
+    hotspot = data["hotspot"] = smoke_hotspot()
+    data["config"]["people"] = ["Ana", "TV & console"]
+    data["clients"].append(documents.client("aa:bb:cc:dd:ee:01", name="Ana's phone", person="Ana"))
+    win.refresh()
+    pump(0.3)
+    assert list(people.rows) == ["Ana", "TV & console"], list(people.rows)
+    assert people.rows["Ana"].get_subtitle() in ("Ana's phone", compat.esc("Ana's phone")), people.rows[
+        "Ana"
+    ].get_subtitle()
+    assert people.rows["TV & console"].get_subtitle() == "", people.rows["TV & console"].get_subtitle()
+    assert not people.note.get_visible(), people.note.get_subtitle()
+    screenshot(win, out / "people.png")
+    shown: List[Tuple[str, str]] = []
+    with mock.patch.object(win, "show_join", side_effect=lambda join, title, note: shown.append((title, note))):
+        people.codes["Ana"].emit("clicked")
+        pump(0.5)
+        assert backend.ran("people") == ("people", "show", "--json", "--", "Ana"), backend.commands
+        people.name.set_text(" Bo ")
+        people.add.emit("clicked")
+        pump(0.5)
+        assert backend.ran("people") == ("people", "add", "--json", "--", "Bo"), backend.commands
+    assert shown == [("For Ana", ""), ("For Bo", "")], shown
+    assert not people.name.get_text(), "the name stays typed once added"
+    people.removes["TV & console"].emit("clicked")
+    pump(0.3)
+    assert backend.ran("people", "remove") is None, "removed without a second click"
+    people.removes["Ana"].emit("clicked")
+    assert people.removes["TV & console"].get_label() == "Remove", "two rows ask for a second click"
+    people.removes["Ana"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("people") == ("people", "remove", "--", "Ana"), backend.commands
+    hotspot["security"] = "wpa2/wpa3"
+    win.refresh()
+    pump(0.3)
+    assert people.note.get_visible() and "Restart" in (people.note.get_subtitle() or "")
+    data["hotspot"], data["config"]["people"] = before, None
+    data["clients"].pop()
+    win.refresh()
+    pump(0.3)
+    page.show_list()
 
 
 def check_sites_of_another_profile(win: TwinfiWindow, page: SettingsPage) -> None:

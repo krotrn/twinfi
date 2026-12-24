@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, Dict, Iterable, List, Mapping, Optional
 
 from ..core import fsutil, paths, shell
 from .channels import Channel
@@ -25,6 +26,7 @@ class HostapdConfig:
     mode: RadioMode = BASIC
     wpa3: bool = False  # also offer WPA3 (SAE) next to WPA2, for devices that support it
     isolate: bool = False  # don't pass frames between devices
+    psk_file: Optional[str] = None  # people's own keys (write_psks); not with wpa3, which can't tell them apart
 
 
 def can_offer_wpa3(password: str) -> bool:
@@ -86,6 +88,8 @@ def render(cfg: HostapdConfig) -> str:
     if cfg.deny_file:
         lines.append(f"deny_mac_file={cfg.deny_file}")
     lines += ["wpa=2", "rsn_pairwise=CCMP", psk_line]
+    if cfg.psk_file:
+        lines.append(f"wpa_psk_file={cfg.psk_file}")
     if cfg.wpa3 and can_offer_wpa3(cfg.password):
         # WPA2/WPA3 transition mode: WPA3 devices use SAE with protected management
         # frames, which it requires; older devices keep using WPA2 and may skip them.
@@ -93,6 +97,52 @@ def render(cfg: HostapdConfig) -> str:
     else:
         lines.append("wpa_key_mgmt=WPA-PSK")
     return "\n".join(lines) + "\n"
+
+
+def _key(ssid: str, password: str) -> str:
+    """The WPA2 key of a password: in hostapd's file, unlike a password, it needs no escaping."""
+    if len(password) == 64:
+        return password.lower()
+    return hashlib.pbkdf2_hmac("sha1", password.encode(), ssid.encode(), 4096, 32).hex()
+
+
+def _key_id(name: str) -> str:
+    """What hostapd calls the key of ``name``: one short word, whatever the name."""
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def write_psks(ssid: str, password: str, people: Mapping[str, str]) -> None:
+    """The keys of ``people`` (name -> password), for any device; hostapd says which one a device used."""
+    lines = [f"keyid={_key_id(name)} 00:00:00:00:00:00 {_key(ssid, own)}" for name, own in people.items()]
+    if len(password) == 64:  # hostapd forgets a raw key of its config when it reads this file again
+        lines.append(f"00:00:00:00:00:00 {password.lower()}")
+    fsutil.atomic_write(paths.HOSTAPD_PSKS, "".join(f"{line}\n" for line in lines), mode=0o600)
+
+
+def takes_people() -> bool:
+    """Does the running hostapd read :data:`paths.HOSTAPD_PSKS`?"""
+    try:
+        return "\nwpa_psk_file=" in paths.HOSTAPD_CONF.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def reload_psks(ap_iface: str) -> bool:
+    """Read the keys again; hostapd disconnects the devices whose key is gone, and only those."""
+    return _ok(_cli(ap_iface, "reload_wpa_psk"))
+
+
+def people_connected(ap_iface: str, names: Iterable[str]) -> Dict[str, str]:
+    """MAC -> whose password it joined with, of those who used one of ``names``."""
+    owners = {_key_id(name): name for name in names}
+    found: Dict[str, str] = {}
+    mac = ""
+    for line in _cli(ap_iface, "all_sta").stdout.splitlines():
+        if len(line.strip()) == 17 and line.count(":") == 5:
+            mac = line.strip().lower()
+        elif line.startswith("keyid=") and line[6:].strip() in owners:
+            found[mac] = owners[line[6:].strip()]
+    return found
 
 
 def _cli(ap_iface: str, *args: str) -> shell.Result:

@@ -478,6 +478,35 @@ class ModelTests(unittest.TestCase):
                 call()
 
 
+class PeopleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        isolate_paths(self)
+
+    def test_names(self) -> None:
+        config = model.normalize({"people": ["bo", "Ana", "ANA", "", 3]})
+        self.assertEqual(config["people"], ["3", "Ana", "bo"])
+        self.assertIsNone(model.normalize({"people": "Ana"})["people"])
+        model.set_person(config, "ana", False)
+        self.assertEqual(model.person_named(config, " BO "), "bo")
+        with self.assertRaisesRegex(UsageError, "Nobody"):
+            model.person_named(config, "Ana")
+        with self.assertRaisesRegex(UsageError, "already"):
+            model.set_person(config, "BO", True)
+        model.create_profile(config, "travel")
+        self.assertIsNone(config["profiles"]["travel"]["people"])  # their passwords are the other profile's
+
+    def test_passwords_of_deleted_profiles_are_forgotten(self) -> None:
+        config = model.normalize({"profiles": {"default": {}, "old": {}}})
+        store.save_person(config, "old", "Ana", "anas password")
+        store.save_person(config, "default", "Bo", "bos password")
+        self.assertEqual(store.load_people("old"), {"Ana": "anas password"})
+        del config["profiles"]["old"]
+        store.save_person(config, "default", "Bo", None)
+        self.assertEqual(paths.PEOPLE_PATH.read_text(), '{\n  "default": {}\n}\n')
+        paths.PEOPLE_PATH.write_text("{")
+        self.assertEqual(store.load_people("default"), {})
+
+
 class StoreTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate_paths(self)

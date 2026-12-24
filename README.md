@@ -357,6 +357,20 @@ every mode; the kernel needs `tc` with `cls_flower`, as speed limits do. The
 watcher begins and ends downtime and counts screen time, so both need the
 service or systemd.
 
+Give people passwords of their own, instead of telling everyone the same one:
+
+```bash
+sudo twinfi people add Ana        # a random password, with a QR code to scan
+sudo twinfi people show Ana       # show it again
+twinfi people                     # who has one, and their devices now
+sudo twinfi people remove Ana     # it stops working; only Ana's devices are disconnected
+```
+
+The hotspot's own password keeps working. This needs hostapd, and WPA2: a WPA3
+hotspot can't tell which of several passwords a device uses, so with people in
+the profile twinfi doesn't offer WPA3. Adding the first one while the hotspot
+offers WPA3 waits for a restart; after that, changes apply at once.
+
 Block ads, sites and apps, for everyone or for one device:
 
 ```bash

@@ -13,6 +13,7 @@ fake internet behind a veth pair. CI runs them on every pull request
 | `HotspotTest` | A phone joins (WPA2), gets an address and DNS from the hotspot, pings it and reaches the fake internet, which sees this computer's address (NAT); `status` and `clients` list it; `stop` leaves no rule, process, interface, address or changed sysctl. With the iptables and the nftables backend. |
 | `SecurityTest` | WPA3 (SAE) and WPA2 phones join the default hotspot; with `security=wpa2`, a WPA3-only phone can't. |
 | `BlockTest` | `clients disconnect --block` drops a phone, which can't rejoin, even after the hotspot restarts, until `clients unblock`. |
+| `PeopleTest` | `people add` gives someone a password that works at once; `people remove` disconnects their phone and keeps it out, and leaves the other phone alone. |
 | `IsolationTest` | Two phones reach each other, but not with `isolate=yes`; both reach the internet either way. |
 | `Ipv6Test` | `ipv6=yes`: a phone gets an fd00::/8 address and reaches the fake IPv6 internet through NAT66; stop puts forwarding and accept_ra back. |
 | `CrashTest` | A start killed with `kill -9` part-way: the next start works and its stop leaves nothing behind. |

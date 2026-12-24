@@ -277,6 +277,8 @@ class DevicePage:
         given = (config["device_names"] or {}).get(self.mac, "")  # also when it isn't connected
         self.title.set_label(given or client_title({**client, "name": ""}))
         address = client_address(client)
+        if client.get("person"):
+            address += f" · joined with {client['person']}'s password"
         self.address.set_label(f"{address} · {client['hostname']}" if given and client["hostname"] else address)
         passes = guest_passes(data)
         ends = passes.get(self.mac) if passes else None

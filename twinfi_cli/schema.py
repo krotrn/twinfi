@@ -45,6 +45,7 @@ class Settings(TypedDict):
     port_forwards: Optional[Dict[str, str]]  # "8080/tcp" (this computer's port) -> "MAC/80" (the device's)
     block_ads: bool  # answer no for the names on the ad list
     blocked_sites: Optional[List[str]]  # sites ("example.com") and services ("tiktok") no device reaches
+    people: Optional[List[str]]  # who has a password of their own (people.json, root only)
     client_blocked_sites: Optional[Dict[str, List[str]]]  # MAC -> the sites blocked for it alone
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
@@ -148,6 +149,13 @@ class Join(TypedDict):
     hidden: bool
 
 
+class PersonJson(TypedDict):
+    """``people add --json`` and ``people show --json`` (root)."""
+
+    join: Join
+    problem: Optional[str]  # why the running hotspot doesn't take the password now; None: it does, or none runs
+
+
 class JoinStatus(Join):
     restart_needed: bool  # the saved profile differs from the network on the air
 
@@ -247,6 +255,7 @@ class ClientJson(TypedDict):
     ip: str
     hostname: str  # what the device calls itself (DHCP)
     name: str  # what you call it (twinfi clients name); "" if you haven't named it
+    person: Optional[str]  # whose own password it joined with (twinfi people); None: the hotspot's, or not known
     limit_kbps: Optional[int]
     blocked: bool
     # From the device's side, for this connection; None where the driver doesn't say.

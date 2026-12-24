@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Protocol, TypeVar
 
-from twinfi_cli.schema import Status, UsageDays
+from twinfi_cli.schema import Join, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .helpers import SpeedTracker
@@ -77,6 +77,9 @@ class Window(Protocol):
 
     def show_page(self, name: str) -> None:
         """Switch to the tab called ``name``."""
+
+    def show_join(self, join: Join, title: str, note: str = "") -> None:
+        """A dialog with the QR code and password of a network."""
 
     def share(self) -> None:
         """Open the Share dialog."""

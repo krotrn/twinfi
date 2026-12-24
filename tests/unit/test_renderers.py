@@ -2,9 +2,11 @@
 
 import ipaddress
 import unittest
+from dataclasses import replace
 from typing import Optional
 
-from tests.support import FakeShell
+from tests.support import FakeShell, isolate_paths
+from twinfi_cli.core import paths
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import dnsmasq, hostapd, nm, subnet
 from twinfi_cli.net.channels import Channel
@@ -106,6 +108,18 @@ class HostapdTests(unittest.TestCase):
         self.assertIn("macaddr_acl=0\n", text)
         self.assertNotIn("accept_mac_file", text)
         self.assertNotIn("deny_mac_file", text)
+
+    def test_peoples_keys(self) -> None:
+        self.assertIn("wpa_psk_file=/run/x\n", hostapd.render(replace(conf(), psk_file="/run/x")))
+        self.assertNotIn("wpa_psk_file", hostapd.render(conf()))
+        isolate_paths(self)
+        paths.ensure_run_dir()
+        hostapd.write_psks("IEEE", "x" * 8, {"Ana": "password"})  # IEEE 802.11's test vector
+        key = "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e"
+        self.assertEqual(paths.HOSTAPD_PSKS.read_text(), f"keyid={hostapd._key_id('Ana')} 00:00:00:00:00:00 {key}\n")
+        hostapd.write_psks("IEEE", "AB" * 32, {})  # reading the file again would forget a raw key
+        self.assertEqual(paths.HOSTAPD_PSKS.read_text(), f"00:00:00:00:00:00 {'ab' * 32}\n")
+        self.assertFalse(hostapd.takes_people())  # nothing runs
 
     def test_hidden_and_allowlist(self) -> None:
         text = hostapd.render(conf(hidden=True, accept_file="/run/twinfi/hostapd.accept"))

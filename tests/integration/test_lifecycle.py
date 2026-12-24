@@ -18,6 +18,7 @@ from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import adlist, dnsmasq, forwards, hostapd, nm, sitefilter, supervisor
 from twinfi_cli.net.strategies import sharing
 from twinfi_cli.net.transaction import Transaction
+from twinfi_cli.schema import PersonJson, conforms
 from twinfi_cli.services import hotspot
 
 TABLET = "11:22:33:44:55:66"
@@ -350,6 +351,72 @@ class HostapdLifecycleTests(FakeWorldTestCase):
             self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 1)
         self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
         self.assertEqual(self.world["iptables"], before)
+
+    def test_people_with_passwords_of_their_own(self) -> None:
+        self.assertIn("Everyone uses", self.twinfi("people")[1])
+        self.assertEqual(self.twinfi("start")[0], 0)  # with WPA3, which can't tell passwords apart
+        code, out, err = self.twinfi("people", "add", "Ana")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Restart the hotspot to apply", out)
+        self.assertEqual(self.twinfi("people", "remove", "ana")[0], 0)
+        self.assertNotIn("Restart", self.twinfi("config", "--set", "security=auto")[1])
+
+        document = json.loads(self.twinfi("people", "add", "Ana", "--json")[1])
+        self.assertTrue(conforms(document, PersonJson), document)
+        self.assertIn("Restart", document["problem"])
+        self.assertIn("doesn't work yet", self.twinfi("people", "show", "Ana")[2])
+        with mock.patch("os.geteuid", return_value=1000):
+            self.assertIn("sudo twinfi people", self.twinfi("people")[2])
+        password = document["join"]["password"]
+        self.assertNotIn(password, paths.CONFIG_PATH.read_text())
+        self.assertEqual(paths.PEOPLE_PATH.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.twinfi("restart")[0], 0)
+        self.assertIn(f"wpa_psk_file={paths.HOSTAPD_PSKS}", paths.HOSTAPD_CONF.read_text())
+        self.assertNotIn("SAE", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(paths.HOSTAPD_PSKS.stat().st_mode & 0o777, 0o600)
+
+        # Now at once.
+        self.assertIn(
+            "Applied to the running", self.twinfi("people", "add", "Bo B.", "--password-stdin", stdin="bobobobo\n")[1]
+        )
+        self.assertIn("bobobobo", self.twinfi("people", "show", "BO b.")[1])
+        self.assertIn(hostapd._key(self.running().ssid, "bobobobo"), paths.HOSTAPD_PSKS.read_text())
+        self.update_world(stations=[{"mac": PHONE, "keyid": hostapd._key_id("Ana")}, {"mac": TABLET}])
+        state = state_store.load()
+        assert state is not None
+        hotspot.note_people(state)
+        self.assertEqual([c["person"] for c in self.status_json()["clients"]], ["Ana", None])
+        shown = self.twinfi("people")[1]
+        self.assertIn(f"Ana  {PHONE}", shown)
+        self.assertIn("Bo B.\n", shown)
+        code, _out, err = self.twinfi(
+            "config", "--password-stdin", stdin="bobobobo\n"
+        )  # then removing Bo wouldn't help
+        self.assertEqual(code, 2)
+        self.assertIn("as their own", err)
+
+        for args, stdin, code in (
+            (("add", "ana"), "", 2),  # there is one
+            (("add", "Cy", "--password-stdin"), "bobobobo\n", 2),  # Bo's
+            (("add", "Cy", "--password-stdin"), "short\n", 2),
+            (("show", "Cy"), "", 2),
+            (("remove", "Cy"), "", 2),
+        ):
+            with self.subTest(args):
+                self.assertEqual(self.twinfi("people", *args, stdin=stdin)[0], code)
+        self.assertEqual(self.twinfi("people", "remove", "ANA")[0], 0)
+        self.assertEqual([s["mac"] for s in self.world["stations"]], [TABLET])  # only the device that used it
+        self.assertEqual(self.status_json()["config"]["people"], ["Bo B."])
+        self.assertNotIn("Ana", paths.PEOPLE_PATH.read_text())
+
+        with mock.patch.object(hostapd, "reload_psks", return_value=False):
+            code, _out, err = self.twinfi("people", "remove", "Bo B.")
+        self.assertEqual(code, 1)
+        self.assertIn("still work", err)
+        self.assertEqual(self.twinfi("people", "remove", "Bo B.")[0], 2)  # says there is none, but hostapd knows now
+        self.assertEqual(paths.HOSTAPD_PSKS.read_text(), "")
+        self.twinfi("stop")
+        self.assertFalse(paths.HOSTAPD_PSKS.exists() or paths.PEOPLE_SEEN.exists())
 
     def test_blocked_sites(self) -> None:
         self.assertIn("No sites are blocked", self.twinfi("sites")[1])

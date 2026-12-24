@@ -156,11 +156,20 @@ MAX_KBPS = 10_000_000  # 10 Gbps: more than any WiFi link
 
 def device_name(value: str) -> str:
     """A name you give a device ("Mom's phone"): 1–40 characters, one line."""
+    return _name("A device name", value)
+
+
+def person(value: str) -> str:
+    """Who a password is for ("Ana", "TV"), as a device name."""
+    return _name("A person's name", value)
+
+
+def _name(what: str, value: str) -> str:
     value = value.strip()
     if not 1 <= len(value) <= DEVICE_NAME_MAX:
-        raise UsageError(f"A device name needs 1–{DEVICE_NAME_MAX} characters.")
+        raise UsageError(f"{what} needs 1–{DEVICE_NAME_MAX} characters.")
     if any(not ch.isprintable() for ch in value):
-        raise UsageError("A device name can't contain line breaks or control characters.")
+        raise UsageError(f"{what} can't contain line breaks or control characters.")
     return value
 
 

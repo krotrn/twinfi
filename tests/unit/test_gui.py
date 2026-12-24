@@ -726,9 +726,9 @@ class BackendTests(unittest.TestCase):
         self.assertIn("hostapd or Wi-Fi Direct", helpers.sites_problem(data) or "")
         hotspot["profile"] = "travel"
         self.assertIn("another profile (travel)", helpers.sites_problem(data) or "")
-        self.assertEqual((helpers.sites_locked(data), helpers.sites_saved(data)), (True, {}))
+        self.assertEqual((helpers.other_profile_runs(data), helpers.sites_saved(data)), (True, {}))
         hotspot["profile"] = "default"
-        self.assertEqual((helpers.sites_locked(data), helpers.sites_saved(data)), (False, {"aa": ["tiktok"]}))
+        self.assertEqual((helpers.other_profile_runs(data), helpers.sites_saved(data)), (False, {"aa": ["tiktok"]}))
         self.assertEqual(helpers.site_titles(["tiktok", "a.com"]), "TikTok, a.com")
         self.assertEqual(helpers.site_options([]).values[0], "")
         self.assertNotIn("tiktok", helpers.site_options(["tiktok"]).values)
@@ -739,6 +739,25 @@ class BackendTests(unittest.TestCase):
         self.assertIn("Not downloaded", helpers.ad_list_text(None))
         found = helpers.ad_list_text({"names": 91974, "updated_at": "2026-12-18T12:00:00+00:00"})
         self.assertEqual(found, "91,974 sites, downloaded 2026-12-18")
+
+    def test_people(self) -> None:
+        phone = documents.client("aa", hostname="pixel", person="Ana")
+        named = documents.client("bb", hostname="ipad", person="Ana")
+        config = documents.status_config(
+            people=["Ana", "Bo"], profiles=["default", "travel"], device_names={"bb": "Tablet"}
+        )
+        hotspot = documents.hotspot()
+        data = documents.status(hotspot=hotspot, clients=[phone, named, documents.client("cc")], config=config)
+        self.assertEqual(helpers.people_devices(data), {"Ana": "pixel, Tablet", "Bo": ""})
+        hotspot["security"] = "wpa2"
+        self.assertIsNone(helpers.people_problem(data))
+        self.assertIsNone(helpers.people_problem(documents.status()))
+        hotspot["security"] = "wpa2/wpa3"
+        self.assertIn("Restart", str(helpers.people_problem(data)))
+        hotspot["method"] = "p2p"
+        self.assertIn("hostapd method", str(helpers.people_problem(data)))
+        hotspot["profile"] = "travel"
+        self.assertIn("another profile", str(helpers.people_problem(data)))
 
     def test_blocking_sites_through_the_cli(self) -> None:
         calls: List[Tuple[Callable[[backend.TwinfiBackend], backend.Result], Tuple[str, ...]]] = [
@@ -1292,6 +1311,36 @@ class BackendTests(unittest.TestCase):
         for out in ("not json", "[1]", json.dumps(partial)):
             with mock.patch.object(subprocess, "run", return_value=completed(out=out)):
                 self.assertFalse(self.b.secrets().ok)
+
+    def test_people_commands(self) -> None:
+        join = {"ssid": "S", "password": "p4ssword", "hidden": False}
+        waits = "Restart the hotspot to apply: sudo twinfi restart"
+        for act, argv in (
+            (self.b.add_person, ["people", "add", "--json", "--", "-Ana"]),
+            (self.b.show_person, ["people", "show", "--json", "--", "-Ana"]),
+        ):
+            out = json.dumps({"join": join, "problem": None})
+            with self.subTest(argv), mock.patch.object(subprocess, "run", return_value=completed(out=out)) as run:
+                result = act("-Ana")
+                self.assertEqual((result.ok, result.join, result.restart), (True, join, False))
+                self.assertEqual(run.call_args[0][0][2:], argv)
+        with mock.patch.object(
+            subprocess, "run", return_value=completed(out=json.dumps({"join": join, "problem": waits}))
+        ):
+            result = self.b.add_person("Ana")
+        self.assertTrue(result.restart)
+        self.assertIn("once the hotspot is restarted", result.message)
+        needs = json.dumps({"join": join, "problem": "It needs hostapd."})
+        with mock.patch.object(subprocess, "run", return_value=completed(out=needs)):
+            self.assertEqual(self.b.add_person("Ana").message, "It needs hostapd.")
+        for out in ("no", '{"join": 1}'):
+            with mock.patch.object(subprocess, "run", return_value=completed(out=out)):
+                self.assertFalse(self.b.show_person("Ana").ok)
+        with mock.patch.object(subprocess, "run", return_value=completed(1, err="no")):
+            self.assertEqual(self.b.show_person("Ana").message, "no")
+        with mock.patch.object(subprocess, "run", return_value=completed()) as run:
+            self.assertTrue(self.b.remove_person("Ana").ok)
+        self.assertEqual(run.call_args[0][0][2:], ["people", "remove", "--", "Ana"])
 
     def test_unprivileged_reads(self) -> None:
         status, detect = documents.status(), documents.detect()

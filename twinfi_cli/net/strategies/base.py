@@ -67,6 +67,7 @@ class StartContext:
     isolate: bool = False  # keep devices from reaching each other
     ipv6: bool = False  # give devices IPv6 too (hostapd and p2p; NetworkManager notes it can't)
     rules: DeviceRules = field(default_factory=DeviceRules)  # addresses, ports and sites (likewise)
+    people: Mapping[str, str] = field(default_factory=dict)  # name -> password of their own (hostapd)
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:

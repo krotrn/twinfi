@@ -40,7 +40,7 @@ from tests.runtime.lab import (
     twinfi_processes,
     wait_until,
 )
-from twinfi_cli.schema import ClientJson, HotspotJson, StartJson, Status
+from twinfi_cli.schema import ClientJson, HotspotJson, PersonJson, StartJson, Status
 
 RUNTIME = os.environ.get("TWINFI_RUNTIME") == "1"
 SKIP_REASON = "runtime tests: set TWINFI_RUNTIME=1 and run as root in the lab of tests/runtime/setup.sh"
@@ -352,6 +352,34 @@ class PauseTest(RuntimeCase):
 
         self.twinfi("clients", "resume", mac)
         self.assertEqual(self.phone.fetch(url), self.lab.up_v4)
+        self.stop_and_check()
+
+
+@unittest.skipUnless(RUNTIME, SKIP_REASON)
+class PeopleTest(RuntimeCase):
+    """People's own passwords: added while the hotspot runs, and taken away without troubling the others."""
+
+    def person(self, name: str) -> str:
+        added = json_document(self.twinfi("people", "add", name, "--json").stdout)
+        return cast(PersonJson, added)["join"]["password"]
+
+    def test_a_password_taken_away_disconnects_only_its_devices(self) -> None:
+        ana, other = self.phones
+        anas = self.person("Ana")  # before the start: with someone there, it offers WPA2 only
+        hotspot = self.start()
+        self.assertEqual(hotspot["security"], "wpa2")
+        self.online(other, hotspot)  # with the hotspot's password
+        bos = self.person("Bo")
+        self.assertTrue(other.connected(), "adding a password disconnected a phone")
+        ana.join(password=bos)
+        ana.leave()
+        ana.join(password=anas)
+        self.addressed(ana, hotspot)
+
+        self.twinfi("people", "remove", "Ana")
+        wait_until(lambda: not ana.connected(), 15, "Ana's phone to be disconnected")
+        self.assertTrue(stays_false(ana.connected, 10), "Ana's phone joined with a password that was taken away")
+        self.assertTrue(other.connected(), "taking Ana's password away disconnected another phone")
         self.stop_and_check()
 
 

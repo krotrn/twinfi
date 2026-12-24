@@ -8,8 +8,8 @@ from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
-from ..core.errors import TwinfiError, UsageError
-from ..net import clients, forwards, subnet
+from ..core.errors import SetupError, TwinfiError, UsageError
+from ..net import clients, forwards, hostapd, subnet
 from ..net.strategies import sharing
 from ..net.strategies.base import DeviceRules
 from ..schema import Config, Settings
@@ -219,6 +219,71 @@ def apply_device_rules() -> Optional[str]:
     finally:  # the ports don't depend on it
         forwards.apply(st.ap_interface, ports)
     return " ".join(["Applied to the running hotspot.", *notes])
+
+
+PEOPLE_NEED_HOSTAPD = "People's own passwords don't work on this hotspot: they need hostapd (method)."
+
+
+def remember_person(name: str, password: Optional[str], profile: Optional[str] = None) -> None:
+    """Give ``name`` a password of their own, or (None) take it away, as remember_paused."""
+    config = store.load()
+    profile = profile if profile in config["profiles"] else model.active_name(config)
+    if password is not None:
+        join = state_store.load_join() if lifecycle.current() else None
+        shared = (config["profiles"][profile]["password"], join["password"] if join else None)
+        if password in (*shared, *store.load_people(profile).values()):
+            raise UsageError("That password is in use already: taking it away wouldn't keep anyone out.")
+        model.set_person(config, name, True, profile)
+        store.save_person(config, profile, name, password)  # first: a name must not be without one
+        store.save(config)
+    else:
+        model.set_person(config, name, False, profile)
+        store.save(config)
+        store.save_person(config, profile, name, None)
+
+
+def people_problem() -> Optional[str]:
+    """Why the running hotspot doesn't take people's own passwords, if it doesn't."""
+    st = lifecycle.current()
+    if st is not None and st.method != "hostapd":
+        return PEOPLE_NEED_HOSTAPD
+    if st is not None and not hostapd.takes_people():  # it offers WPA3, which can't tell several passwords apart
+        return "Restart the hotspot to apply: sudo twinfi restart"
+    return None
+
+
+def apply_people() -> Optional[str]:
+    """Bring the passwords the running hotspot takes in line with its profile's people. What
+    happened, as apply_device_rules; those whose password is gone are disconnected."""
+    st = lifecycle.current()
+    if st is None:
+        return None
+    config, join = store.load(), state_store.load_join()
+    known = store.load_people(st.profile or model.active_name(config))
+    people = {
+        name: known[name] for name in model.profile_or_active(config, st.profile)["people"] or [] if name in known
+    }
+    problem = people_problem()
+    if problem is not None or join is None:
+        return problem if people else None
+    hostapd.write_psks(join["ssid"], join["password"], people)
+    if not hostapd.reload_psks(st.ap_interface):
+        raise SetupError(
+            "hostapd didn't read the passwords again, so the old ones still work.",
+            hints=["Restart the hotspot: sudo twinfi restart"],
+        )
+    note_people(st)
+    return "Applied to the running hotspot."
+
+
+def note_people(st: HotspotState) -> None:
+    """Record whose password each connected device joined with, for `twinfi status` without root."""
+    if st.method != "hostapd" or not hostapd.takes_people():
+        return
+    names = model.profile_or_active(store.load(), st.profile)["people"] or []
+    seen = hostapd.people_connected(st.ap_interface, names) if names else {}
+    if seen != state_store.load_people_seen():  # None before the first time
+        state_store.save_people_seen(seen)
 
 
 def _renew(st: HotspotState, connected: List[clients.Client], addresses: Mapping[str, int]) -> None:

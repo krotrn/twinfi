@@ -219,7 +219,13 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         isolate=bool(config.get("isolate")),
         ipv6=bool(config.get("ipv6")),
         rules=DeviceRules.of(config),
+        people=_people(config),
     )
+
+
+def _people(config: Config) -> Dict[str, str]:
+    known = store.load_people(model.active_name(config))
+    return {name: known[name] for name in config["people"] or [] if name in known}
 
 
 def _end_passes(profile: str) -> None:
@@ -265,6 +271,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
             _pause_offline(result.state, config)
+            if ctx.people and result.state.method != "hostapd":
+                result.state.notes.append(live.PEOPLE_NEED_HOSTAPD)
             state_store.save(result.state)
             state_store.save_join(result.state.ssid, ctx.password, ctx.hidden)
             return result
