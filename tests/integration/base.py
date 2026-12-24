@@ -63,6 +63,9 @@ class FakeWorldTestCase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        fakes = mock.patch("twinfi_cli.core.shell.subprocess.run", fakeworld.run_tool)
+        fakes.start()
+        self.addCleanup(fakes.stop)
         self.addCleanup(self._kill_daemons)
 
     def _kill_daemons(self) -> None:

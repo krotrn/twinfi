@@ -10,7 +10,6 @@ import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from tests.integration import fakeworld
 from tests.integration.base import PHONE, FakeWorldTestCase, alive, alive_pid
 from twinfi_cli import state as state_store
 from twinfi_cli.config import store
@@ -757,7 +756,6 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         # Simulate a crash: daemons and interface vanish, state file remains.
         self._kill_daemons()
         data = self.world
-        fakeworld.SYSFS = self.root / "sys" / "class" / "net"
         del data["ifaces"]["wlo1_ap"]
         (self.root / "world.json").write_text(__import__("json").dumps(data))
         for child in (paths.SYSFS_NET / "wlo1_ap").glob("*"):
