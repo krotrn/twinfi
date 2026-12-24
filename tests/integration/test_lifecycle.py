@@ -19,7 +19,7 @@ from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import adlist, dnsmasq, forwards, hostapd, nm, sitefilter, supervisor
 from twinfi_cli.net.strategies import sharing
 from twinfi_cli.net.transaction import Transaction
-from twinfi_cli.schema import PersonJson, conforms
+from twinfi_cli.schema import PersonJson, SlowJson, conforms
 from twinfi_cli.services import hotspot, live
 
 TABLET = "11:22:33:44:55:66"
@@ -354,6 +354,24 @@ class HostapdLifecycleTests(FakeWorldTestCase):
             self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 1)
         self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
         self.assertEqual(self.world["iptables"], before)
+
+    def test_why_is_it_slow(self) -> None:
+        self.assertEqual(self.twinfi("why-slow")[0], 3)
+        self.assertEqual(json.loads(self.twinfi("why-slow", "--json")[1]), {"active": False, "findings": []})
+        self.twinfi("start")
+        self.update_world(stations=[{"mac": PHONE, "signal": -82}])
+        self.twinfi("clients", "limit", PHONE, "500")
+        code, out, _err = self.twinfi("why-slow")
+        self.assertEqual(code, 0)
+        for text in ("has a speed limit", "own Wi-Fi is weak", "barely reaches", "One Wi-Fi card does two jobs"):
+            self.assertIn(text, out)
+        self.twinfi("clients", "name", PHONE, "Ana's phone")
+        document = json.loads(self.twinfi("why-slow", "Ana's phone", "--json")[1])
+        self.assertTrue(conforms(document, SlowJson))
+        self.assertEqual((document["findings"][0]["cause"], document["findings"][0]["device"]), ("limit", PHONE))
+        self.assertNotEqual(self.twinfi("why-slow", "nobody")[0], 0)
+        with mock.patch("twinfi_cli.services.slow.findings", return_value=[]):
+            self.assertIn("Nothing in the hotspot", self.twinfi("why-slow")[1])
 
     def test_the_network_changes_without_a_restart(self) -> None:
         self.assertEqual(self.twinfi("config", "--password-stdin", stdin="oldpassword\n")[0], 0)

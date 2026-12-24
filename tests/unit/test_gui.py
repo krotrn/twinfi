@@ -29,7 +29,7 @@ from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import adlist
-from twinfi_cli.schema import Status
+from twinfi_cli.schema import Finding, Status
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
@@ -410,6 +410,27 @@ class HelperTests(unittest.TestCase):
         )
         self.assertFalse(six[-1][2])
         self.assertEqual(helpers.band_label("a"), "5 GHz")
+
+
+class SlowTests(unittest.TestCase):
+    def test_what_a_finding_offers(self) -> None:
+        def finding(cause: str, device: Optional[str] = None, **settings: str) -> Finding:
+            return {"cause": cause, "title": "", "detail": "", "fix": "", "device": device, "settings": settings}
+
+        self.assertEqual(helpers.finding_button(finding("band", band="a")), "Use 5 GHz")
+        self.assertEqual(helpers.finding_button(finding("new", x="y")), "Change")  # one of a newer CLI
+        self.assertEqual(helpers.finding_button(finding("limit", "aa:bb:cc:dd:ee:ff")), "Show Device")
+        self.assertEqual(helpers.finding_button(finding("shared-radio")), "")
+        self.assertNotEqual(helpers.finding_icon(finding("weak-wifi")), helpers.finding_icon(finding("new")))
+
+    def test_the_answer(self) -> None:
+        client = backend.TwinfiBackend("/usr/bin/twinfi")
+        for text, answer in (
+            ('{"active": true, "findings": []}', {"active": True, "findings": []}),
+            ('{"active": true}', None),
+        ):
+            with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, "")):
+                self.assertEqual(client.why_slow(), answer)
 
 
 class BackendTests(unittest.TestCase):

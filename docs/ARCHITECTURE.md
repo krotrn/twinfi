@@ -10,7 +10,7 @@ flowchart TD
     CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
@@ -459,6 +459,7 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows that open the device's page, blocked list, what is saved for devices not connected (SavedGroup)
   device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, screen time, downtime, guest pass, disconnect, block
+  slow.py       why the hotspot is slow, in place of the Hotspot tab, with buttons to fix it
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button

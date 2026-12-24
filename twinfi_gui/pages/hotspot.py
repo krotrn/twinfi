@@ -13,6 +13,7 @@ from ..compat import copy_to_clipboard, describe, esc, switch_row
 from ..helpers import addresses, format_speed, speed_summary, stat_tiles, status_card, total_cap_usage, uplink
 from ..protocols import Window
 from .charts import ChartCard
+from .slow import SlowPage
 from .widgets import CapCard, Tiles, clear
 
 
@@ -21,7 +22,11 @@ class HotspotPage:
         self.window = window
         self._updating = False
         self._profiles: List[str] = []
-        self.widget = Adw.PreferencesPage()
+        self.widget = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.page = Adw.PreferencesPage()
+        self.widget.add_named(self.page, "hotspot")
+        self.slow = SlowPage(window, lambda: self.widget.set_visible_child_name("hotspot"))
+        self.widget.add_named(self.slow.widget, "slow")
         self._build_card()
         self._build_details()
         self._build_why()
@@ -52,20 +57,20 @@ class HotspotPage:
             self.card.append(part)
         group = Adw.PreferencesGroup()
         group.add(self.card)
-        self.widget.add(group)
+        self.page.add(group)
 
         self.tiles = Tiles()
         self.tile_group = Adw.PreferencesGroup()
         self.tile_group.add(self.tiles.widget)
-        self.widget.add(self.tile_group)
+        self.page.add(self.tile_group)
         self.cap_use = CapCard()
-        self.widget.add(self.cap_use.group)
+        self.page.add(self.cap_use.group)
         self.speed = ChartCard()
         self.speed.start.set_label("5 min ago")
         self.speed.end.set_label("Now")
         self.speed_group = Adw.PreferencesGroup(title="Speed now")
         self.speed_group.add(self.speed.widget)
-        self.widget.add(self.speed_group)
+        self.page.add(self.speed_group)
 
     def _build_details(self) -> None:
         """Joining and the technical details, shown while the hotspot runs."""
@@ -81,6 +86,12 @@ class HotspotPage:
         share_btn.connect("clicked", lambda *_: self.window.share())
         self.share_row.add_suffix(share_btn)
         self.share_row.set_activatable_widget(share_btn)
+        self.slow_row = Adw.ActionRow(title="Is it slow?", subtitle="Find out why, and what to do about it")
+        slow_btn = Gtk.Button(label="Check", valign=Gtk.Align.CENTER)
+        describe(slow_btn, "Check why it is slow")
+        slow_btn.connect("clicked", lambda *_: self.show_slow())
+        self.slow_row.add_suffix(slow_btn)
+        self.slow_row.set_activatable_widget(slow_btn)
         technical = Adw.ExpanderRow(title="Technical details")
         self.channel_row = Adw.ActionRow(title="Channel")
         self.iface_row = Adw.ActionRow(title="Interface")
@@ -88,9 +99,9 @@ class HotspotPage:
         technical.add_row(self.channel_row)
         technical.add_row(self.iface_row)
         technical.add_row(self.addr_row)
-        for row in (self.ssid_row, self.share_row, technical):
+        for row in (self.ssid_row, self.share_row, self.slow_row, technical):
             self.details.add(row)
-        self.widget.add(self.details)
+        self.page.add(self.details)
 
     def _build_why(self) -> None:
         """Why it runs this way, shown while the hotspot runs."""
@@ -100,7 +111,7 @@ class HotspotPage:
         )
         self.why_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6)
         self.why.add(self.why_box)
-        self.widget.add(self.why)
+        self.page.add(self.why)
         self._notes: List[str] = []
 
     def _build_options(self) -> None:
@@ -116,7 +127,7 @@ class HotspotPage:
         )
         self.options.add(self.profile_row)
         self.options.add(self.allow_row)
-        self.widget.add(self.options)
+        self.page.add(self.options)
 
     # ── updates ───────────────────────────────────────────────────────────────
 
@@ -128,6 +139,8 @@ class HotspotPage:
         self._update_note(data, detect)
         self._update_why((hotspot.get("notes") if hotspot else None) or [])
         self.details.set_visible(bool(hotspot))
+        if not hotspot:
+            self.widget.set_visible_child_name("hotspot")
         self.options.set_visible(bool(data) and not hotspot)
         if hotspot:
             self.ssid_row.set_subtitle(esc(hotspot["ssid"]))
@@ -227,6 +240,10 @@ class HotspotPage:
             self._updating = False
 
     # ── actions ───────────────────────────────────────────────────────────────
+
+    def show_slow(self) -> None:
+        self.widget.set_visible_child_name("slow")
+        self.slow.open()
 
     def toggle_hotspot(self) -> None:
         data = self.window.data

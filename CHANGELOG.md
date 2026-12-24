@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `twinfi why-slow`, and *Is it slow?* in the app: what slows the hotspot, or one
+  device, and what to do about it. It looks at speed limits and data caps, how
+  well this computer hears your WiFi and the devices, the band, the channel's
+  width and how crowded it is.
 - Fewer restarts: with hostapd, a new network name, password, security (except
   turning WPA3 on), hidden name or list of allowed devices applies to the running
   hotspot in a second. So does `metered`, also with Wi-Fi Direct, and when this

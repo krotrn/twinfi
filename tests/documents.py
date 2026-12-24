@@ -39,6 +39,9 @@ def hotspot(
     notes: Sequence[str] = (),
     capped: Sequence[str] = (),
     paused: Sequence[str] = (),
+    tied: bool = True,
+    width: Optional[int] = None,
+    profile: Optional[str] = None,
 ) -> HotspotJson:
     """``status.hotspot`` of a hotspot on ``base_interface``."""
     return HotspotState(
@@ -48,7 +51,9 @@ def hotspot(
         ssid=ssid,
         channel=channel,
         band=band,
-        same_channel_required=True,
+        same_channel_required=tied,
+        width=width,
+        profile=profile,
         subnet=subnet,
         gateway=gateway,
         blocked=list(blocked),
@@ -123,6 +128,7 @@ def status_config(
     ssid: str = "twinfi",
     band: str = "auto",
     channel: str = "auto",
+    width: str = "auto",
     method: str = "auto",
     security: str = "auto",
     metered: str = "auto",
@@ -157,7 +163,7 @@ def status_config(
         "ssid": ssid,
         "band": band,
         "channel": channel,
-        "width": "auto",
+        "width": width,
         "security": security,
         "metered": metered,
         "method": method,

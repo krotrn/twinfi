@@ -344,6 +344,10 @@ class TwinfiWindow(Adw.ApplicationWindow):
     def show_page(self, name: str) -> None:
         self.stack.set_visible_child_name(name)
 
+    def show_device(self, mac: str) -> None:
+        self.show_page("clients")
+        self.clients_page.open_device(mac)
+
     def save_file(self, name: str, text: str) -> None:
         """Ask where to save ``text``, suggesting ``name``, and save it there."""
         ask_where_to_save(self, name, lambda file: self.write_file(file, text))

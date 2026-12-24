@@ -37,6 +37,13 @@ def to_json(iface: WifiInterface) -> InterfaceJson:
 class StaLink:
     ssid: Optional[str]
     freq: int
+    signal_dbm: Optional[int] = None  # how well this computer hears it
+
+
+def _name(printed: str) -> str:
+    r"""A network's name as iw prints it: anything but plain ASCII, and a "\", as \xNN."""
+    raw = re.sub(rb"\\x([0-9a-f]{2})", lambda m: bytes([int(m[1], 16)]), printed.encode())
+    return raw.decode(errors="replace")
 
 
 def _operstate(name: str) -> str:
@@ -67,7 +74,7 @@ def parse_iw_dev(text: str) -> List[WifiInterface]:
             elif key == "type":
                 current.iftype = value
             elif key == "ssid":
-                current.connected_ssid = value
+                current.connected_ssid = _name(value)
     return ifaces
 
 
@@ -104,7 +111,10 @@ def parse_link(text: str) -> Optional[StaLink]:
     ssid = re.search(r"SSID:\s*(.+)", text)
     if not freq:
         return None
-    return StaLink(ssid.group(1).strip() if ssid else None, int(freq.group(1)))
+    signal = re.search(r"signal:\s*(-\d+)", text)
+    return StaLink(
+        _name(ssid.group(1).strip()) if ssid else None, int(freq.group(1)), int(signal.group(1)) if signal else None
+    )
 
 
 def sta_link(iface: str) -> Optional[StaLink]:

@@ -86,6 +86,11 @@ def least_congested(
     return min(scores, key=crowding)
 
 
+def disturbs(neighbour: Channel, channel: Channel) -> bool:
+    """Is a network on ``neighbour`` near enough to ``channel`` to take turns with one there?"""
+    return neighbour.band == channel.band and _overlap(channel.band, neighbour.number, channel.number) >= 0.4
+
+
 def _overlap(band: str, a: int, b: int) -> float:
     """How much a neighbour on channel ``a`` interferes with channel ``b`` (0 to 1).
 

@@ -65,7 +65,19 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from tests import documents  # noqa: E402
-from twinfi_cli.schema import ClientJson, Detect, HotspotJson, Status, StatusConfig, UsageDays  # noqa: E402
+from twinfi_cli.hw.capability import HardwareCapability  # noqa: E402
+from twinfi_cli.hw.interfaces import StaLink  # noqa: E402
+from twinfi_cli.net.channels import Channel  # noqa: E402
+from twinfi_cli.schema import (  # noqa: E402
+    ClientJson,
+    Detect,
+    HotspotJson,
+    SlowJson,
+    Status,
+    StatusConfig,
+    UsageDays,
+)
+from twinfi_cli.services.slow import Facts, Neighbour, findings  # noqa: E402
 from twinfi_gui import compat  # noqa: E402
 
 # PyGObject < 3.44 can't return GskRenderNode from Gtk.Snapshot.to_node()
@@ -80,6 +92,7 @@ from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
+from twinfi_gui.pages.slow import NOTHING  # noqa: E402
 from twinfi_gui.pages.usage import UsagePage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
@@ -208,6 +221,7 @@ class FakeBackend(TwinfiBackend):
         self.commands: List[Tuple[str, ...]] = []
         self.history: UsageDays = {}
         self.csv: Optional[str] = "date,device,mac,bytes\n"
+        self.slow: Optional[SlowJson] = None
         self.fail_start = ""  # what a start says when it fails
         self.restart_needed = False  # does the CLI say that what is saved waits for a restart?
 
@@ -219,6 +233,9 @@ class FakeBackend(TwinfiBackend):
 
     def detect(self) -> Optional[Detect]:
         return self._detect
+
+    def why_slow(self) -> Optional[SlowJson]:
+        return self.slow
 
     def usage(self) -> Optional[UsageDays]:
         return self.history
@@ -1469,7 +1486,7 @@ def check_widths(app: Adw.Application, out: Path) -> None:
         win.set_default_size(width, 700)
         win.present()
         pump(0.8)
-        needed = win.hotspot_page.widget.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        needed = win.hotspot_page.page.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
         assert needed <= win.stack.get_width(), f"{width}px: the page needs {needed}, has {win.stack.get_width()}"
         assert win.get_width() <= width, f"{width}px: the window grew to {win.get_width()}"
         screenshot(win, out / f"width-{width}.png")
@@ -1600,6 +1617,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("settings saved elsewhere", lambda: check_saved_elsewhere(app)),
         ("narrow window", lambda: check_narrow(app, out)),
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
+        ("why it is slow", lambda: check_slow(app, out)),
         ("settings", lambda: check_settings(app, out)),
         ("usage", lambda: check_usage(app, out)),
         ("device page", lambda: check_device_page(app, out)),
@@ -1852,6 +1870,58 @@ def check_why(app: Adw.Application, out: Path) -> None:
     assert why.hotspot_page.why.get_visible(), "notes of a running hotspot aren't shown"
     screenshot(why.hotspot_page.why, out / "on-hotspot-why.png")
     why.close()
+
+
+def check_slow(app: Adw.Application, out: Path) -> None:
+    """Why it is slow: each cause with a button that helps."""
+    backend = FakeBackend(*SCENARIOS["on"])
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(1.0)
+    page, slow = win.hotspot_page, win.hotspot_page.slow
+    phone = win.clients_page.device
+    status = win.data
+    assert status is not None
+    facts = Facts(
+        {
+            **status,
+            "clients": [{**status["clients"][0], "signal_dbm": -77, "limit_kbps": 2000}],
+            "config": {**status["config"], "band": "auto"},
+        },
+        documents.hotspot(ssid="HomeSpot", channel=6, tied=False),
+        uplink="wlo1",
+        wifi={"wlo1": StaLink("Tom & Ana", 5180, -73)},
+        neighbours=[Neighbour(f"N{i}", Channel(6, "bg"), 80, False) for i in range(6)],
+        card=HardwareCapability("wlo1", "phy0", True, True, True, False, 2, ap_frequencies=[2412, 2437, 5180]),
+    )
+    backend.slow = {"active": True, "findings": findings(facts)}
+    page.show_slow()
+    pump(0.5)
+    assert len(slow.rows) == 6 and slow.again.get_sensitive(), [row.get_title() for row in slow.rows]
+    screenshot(win, out / "why-slow.png")
+    slow.buttons["band"].emit("clicked")
+    pump(0.3)
+    assert backend.ran("config", "--set") == ("config", "--set", "band=a", "--set", "channel=auto")
+    slow.buttons["limit"].emit("clicked")
+    pump(0.3)
+    assert win.stack.get_visible_child_name() == "clients" and phone.mac == status["clients"][0]["mac"]
+    assert win.clients_page.widget.get_visible_child_name() == "device"
+    win.show_device("no such device")
+    assert win.clients_page.widget.get_visible_child_name() == "list"
+
+    win.show_page("hotspot")
+    backend.slow = {"active": True, "findings": []}
+    slow.again.emit("clicked")
+    pump(0.3)
+    assert [row.get_title() for row in slow.rows] == [NOTHING], "an old cause is still shown"
+    screenshot(win, out / "why-slow-nothing.png")
+    backend.slow = None
+    slow.again.emit("clicked")
+    pump(0.3)
+    assert not slow.rows and "Could not check" in (slow.group.get_description() or "")
+    page.update({**status, "active": False, "hotspot": None, "clients": []}, None)
+    assert page.widget.get_visible_child_name() == "hotspot", "still open once the hotspot is off"
+    win.close()
 
 
 def check_about(app: Adw.Application, out: Path) -> None:

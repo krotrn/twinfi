@@ -16,7 +16,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import List, Mapping, Optional, Sequence
 
-from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, Status, UsageDays, conforms
+from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, SlowJson, Status, UsageDays, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -105,6 +105,10 @@ class TwinfiBackend:
     def detect(self) -> Optional[Detect]:
         data = self._json("detect", "--json")
         return data if conforms(data, Detect) else None
+
+    def why_slow(self) -> Optional[SlowJson]:
+        data = self._json("why-slow", "--json")
+        return data if conforms(data, SlowJson) else None
 
     def usage(self) -> Optional[UsageDays]:
         data = self._json("usage", "--json")
