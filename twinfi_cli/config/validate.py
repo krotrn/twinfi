@@ -164,6 +164,11 @@ def person(value: str) -> str:
     return _name("A person's name", value)
 
 
+def group(value: str) -> str:
+    """What a group of devices is called ("Kids"), as a device name."""
+    return _name("A group's name", value)
+
+
 def _name(what: str, value: str) -> str:
     value = value.strip()
     if not 1 <= len(value) <= DEVICE_NAME_MAX:

@@ -84,6 +84,32 @@ def _people_arguments(p: argparse.ArgumentParser) -> None:
             c.add_argument("--password-stdin", action="store_true", help="Read it from stdin (default: a random one)")
 
 
+def _groups_arguments(p: argparse.ArgumentParser) -> None:
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("list", help="The groups, their devices and limits (default)")
+    for name, text in (
+        ("add", "Put devices in a group, made if there is none; a device is in one at most"),
+        ("remove", "Take devices out of a group; without any, delete it"),
+        ("pause", "Take their internet until resumed; they stay connected"),
+        ("resume", "Give their internet back"),
+        ("downtime", "Set when they have no internet each week"),
+        ("screentime", "Set how long each has internet a day"),
+        ("block", "Block sites for them: a name such as example.com, or a service such as tiktok"),
+        ("unblock", "Stop blocking sites for them (all: every one)"),
+    ):
+        c = actions.add_parser(name, help=text)
+        c.add_argument("name", help="the group, such as Kids")
+        if name in ("add", "remove"):
+            c.add_argument("devices", metavar="device", nargs="*", help="a device's name, MAC or address")
+        elif name == "downtime":
+            c.add_argument("window", metavar="HH:MM-HH:MM", help="such as 21:00-07:00; off: none")
+            c.add_argument("days", nargs="?", help="days it begins, such as mon-fri (default: daily)")
+        elif name == "screentime":
+            c.add_argument("length", help="such as 90m or 2h; off: no limit")
+        elif name in ("block", "unblock"):
+            c.add_argument("sites", metavar="site", nargs="+")
+
+
 def _guest_arguments(p: argparse.ArgumentParser) -> None:
     actions = p.add_subparsers(dest="action")
     actions.add_parser("list", help="The guest network, and the devices on it (default)")
@@ -269,6 +295,7 @@ COMMANDS: Tuple[Command, ...] = (
     Command("status", "Show hotspot status", "status:cmd_status", _status_arguments),
     Command("clients", "List and manage hotspot clients", "clients:cmd_clients", _clients_arguments),
     Command("sites", "Block sites and ads, for everyone or one device", "sites:cmd_sites", _sites_arguments),
+    Command("groups", "Limits for several devices at once", "groups:cmd_groups", _groups_arguments),
     Command("people", "Give people passwords of their own", "people:cmd_people", _people_arguments),
     Command("guest", "A second network for guests, apart from your devices", "guest:cmd_guest", _guest_arguments),
     Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),

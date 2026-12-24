@@ -65,12 +65,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from tests import documents  # noqa: E402
+from twinfi_cli.config import groups  # noqa: E402
 from twinfi_cli.hw.capability import HardwareCapability  # noqa: E402
 from twinfi_cli.hw.interfaces import StaLink  # noqa: E402
 from twinfi_cli.net.channels import Channel  # noqa: E402
 from twinfi_cli.schema import (  # noqa: E402
     ClientJson,
     Detect,
+    DeviceGroup,
     HotspotJson,
     SlowJson,
     Status,
@@ -958,6 +960,7 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     device = open_device(win, phone)
     check_speed_limit(win, backend, config)
     check_pause(win, backend, status, out)
+    check_device_group(win, backend, status, out)
     check_guest_pass(win, backend, config, out)
     check_ports(win, backend, status, out)
     check_device_sites(win, backend, status, out)
@@ -987,27 +990,27 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
 def check_screen_time(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
     """On the open device page: set a screen time, see how much is used, and remove it."""
     page, device, config = win.clients_page, win.clients_page.device, status["config"]
-    tv, client = "12:34:56:78:9a:bc", status["clients"][0]
-    assert device.screen_row.get_subtitle() == "How long it has internet each day", device.screen_row.get_subtitle()
-    device.screen_time.choose("120m")
-    device.screen_time.button.emit("clicked")
+    tv, client, net = "12:34:56:78:9a:bc", status["clients"][0], device.internet
+    assert net.screen_row.get_subtitle() == "How long it has internet each day", net.screen_row.get_subtitle()
+    net.screen_time.choose("120m")
+    net.screen_time.button.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "screentime", device.mac, "120m"), backend.commands
     config["client_screen_time"], client["screen_time_seconds"] = {device.mac: 75, tv: 60}, 1800
     win.refresh()
     pump(0.3)
-    assert device.screen_row.get_subtitle() == "30 min of 1 h 15 min used today", device.screen_row.get_subtitle()
-    screenshot(device.pause_row.get_parent() or device.widget, out / "device-screen-time.png")
-    device.screen_time.choose("75m")  # no edit under way
+    assert net.screen_row.get_subtitle() == "30 min of 1 h 15 min used today", net.screen_row.get_subtitle()
+    screenshot(net.pause_row.get_parent() or device.widget, out / "device-screen-time.png")
+    net.screen_time.choose("75m")  # no edit under way
     config["client_screen_time"] = {device.mac: 100, tv: 60}  # with the CLI, meanwhile
     win.refresh()
     pump(0.3)
-    assert device.screen_time.chosen() == "100m" and not device.screen_time.button.get_sensitive()
+    assert net.screen_time.chosen() == "100m" and not net.screen_time.button.get_sensitive()
     config["client_screen_time"] = {device.mac: 75, tv: 60}
     win.refresh()
     pump(0.3)
-    device.screen_time.choose("off")
-    device.screen_time.button.emit("clicked")
+    net.screen_time.choose("off")
+    net.screen_time.button.emit("clicked")
     pump(0.5)
     press_toast(win, "Undo")
     assert backend.ran("clients") == ("clients", "screentime", device.mac, "75m"), backend.commands
@@ -1021,17 +1024,17 @@ def check_screen_time(win: TwinfiWindow, backend: FakeBackend, status: Status, o
 def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
     """Taking the open device's internet now and at set times, and what the list keeps for others."""
     page, device, config = win.clients_page, win.clients_page.device, status["config"]
-    tv, client = "12:34:56:78:9a:bc", status["clients"][0]
-    assert not device.downtime.get_expanded() and device.set_downtime.get_sensitive(), "a suggestion to set"
-    device.pause.emit("clicked")
+    tv, client, net = "12:34:56:78:9a:bc", status["clients"][0], device.internet
+    assert not net.downtime.get_expanded() and net.set_downtime.get_sensitive(), "a suggestion to set"
+    net.pause.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "pause", device.mac), backend.commands
-    device.down_from.set_text("9 pm")
-    device.set_downtime.emit("clicked")
+    net.down_from.set_text("9 pm")
+    net.set_downtime.emit("clicked")
     assert win.last_toast is not None and "9 pm" in (win.last_toast.get_title() or ""), win.last_toast
-    device.down_from.set_text("21:30")
-    device.down_days.set_selected(device._down_days.index("mon-thu,sun"))
-    device.set_downtime.emit("clicked")
+    net.down_from.set_text("21:30")
+    net.down_days.set_selected(net.days.index("mon-thu,sun"))
+    net.set_downtime.emit("clicked")
     pump(0.5)
     want = ("clients", "downtime", device.mac, "21:30-07:00", "--days", "mon-thu,sun")
     assert backend.ran("clients") == want, backend.commands
@@ -1043,15 +1046,15 @@ def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Pa
     win.refresh()
     pump(0.3)
     assert "No internet" in badge_texts(device.badges), badge_texts(device.badges)
-    assert device.downtime.get_subtitle() == "No internet 21:30–07:00, Sunday to Thursday"
-    assert not device.set_downtime.get_sensitive(), "nothing left to set"
-    device.downtime.set_expanded(True)
+    assert net.downtime.get_subtitle() == "No internet 21:30–07:00, Sunday to Thursday"
+    assert not net.set_downtime.get_sensitive(), "nothing left to set"
+    net.downtime.set_expanded(True)
     pump(0.5)
-    screenshot(device.pause_row.get_parent() or device.widget, out / "device-downtime.png")
-    device.pause.emit("clicked")
+    screenshot(net.pause_row.get_parent() or device.widget, out / "device-downtime.png")
+    net.pause.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "resume", device.mac), backend.commands
-    device.remove_downtime.emit("clicked")
+    net.remove_downtime.emit("clicked")
     pump(0.5)
     assert backend.ran("clients") == ("clients", "downtime", device.mac, "off"), backend.commands
     press_toast(win, "Undo")
@@ -1065,7 +1068,7 @@ def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Pa
     pump(0.5)
     press_toast(win, "Undo")
     assert backend.ran("clients") == ("clients", "downtime", tv, "13:00-14:00", "--days", "tue"), backend.commands
-    device.downtime.set_expanded(False)
+    net.downtime.set_expanded(False)
     config["paused_macs"], config["client_downtime"], client["paused"] = None, None, False
     win.refresh()
     pump(0.3)
@@ -1338,6 +1341,125 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     check_people(win, page, out)
     check_guest_network(win, page, out)
     check_backup(win, page, out)
+    check_groups(win, page, out)
+
+
+def check_groups(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Making a group, choosing its devices and limits, and deleting it; and a device's own page."""
+    backend, shown, data = win.backend, page.device_groups, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    config, tv = data["config"], "12:34:56:78:9a:bc"
+    page.open("groups")
+    assert not shown.choice.get_visible() and not shown.devices.get_visible() and not shown.create.get_sensitive()
+    shown.new_name.set_text(" Kids ")
+    shown.create.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "add", "--", "Kids"), backend.commands
+    assert not shown.new_name.get_text(), "the name stays typed once created"
+    config["device_names"] = {tv: "Mia & Bo's TV", "12:34:56:78:9a:bd": "Tablet"}
+    config["device_groups"] = {"Guests": groups.new(), "Kids": {**groups.new(), "devices": [tv]}}
+    win.refresh()
+    pump(0.3)
+    assert shown.name == "Kids" and shown.choice.get_selected() == 1, "the new group isn't shown"
+    assert list(shown.rows) == [tv] and "Tablet" in shown.newcomers.labels, shown.newcomers.labels
+    shown.newcomer.set_selected(shown.newcomers.index("12:34:56:78:9a:bd"))
+    shown.add.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "add", "--", "Kids", "12:34:56:78:9a:bd"), backend.commands
+    shown.removes[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "remove", "--", "Kids", tv), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("groups") == ("groups", "add", "--", "Kids", tv), backend.commands
+
+    check_group_limits(win, page, out)
+
+    shown.choice.set_selected(0)
+    assert shown.name == "Guests" and not shown.rows and not shown.sites.rows, shown.name
+    shown.delete.emit("clicked")
+    shown.choice.set_selected(1)
+    shown.delete.emit("clicked")
+    pump(0.3)
+    assert backend.ran("groups", "remove") == ("groups", "remove", "--", "Kids", tv), "deleted by one click"
+    shown.delete.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "remove", "--", "Kids"), backend.commands
+    config["device_groups"], config["device_names"] = None, {}
+    win.refresh()
+    pump(0.3)
+    assert not shown.devices.get_visible()
+
+
+def check_group_limits(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    backend, shown, data = win.backend, page.device_groups, win.data
+    assert isinstance(backend, FakeBackend) and data is not None and data["config"]["device_groups"]
+    shown.internet.pause.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "pause", "--", "Kids"), backend.commands
+    shown.internet.screen_time.choose("120m")
+    shown.internet.screen_time.button.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "screentime", "--", "Kids", "120m"), backend.commands
+    shown.internet.set_downtime.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "downtime", "--", "Kids", "21:00-07:00", "daily"), backend.commands
+    shown.sites.choice.set_selected(shown.sites.options.index("tiktok"))
+    shown.sites.add.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "block", "--", "Kids", "tiktok"), backend.commands
+    kids: DeviceGroup = {
+        "devices": data["config"]["device_groups"]["Kids"]["devices"],
+        "paused": True,
+        "screen_time": 120,
+        "downtime": "21:00-07:00 daily",
+        "blocked_sites": ["tiktok"],
+    }
+    data["config"]["device_groups"]["Kids"] = kids
+    win.refresh()
+    pump(0.3)
+    assert shown.internet.pause.get_label() == "Resume" and list(shown.sites.rows) == ["tiktok"]
+    assert shown.internet.screen_row.get_subtitle() == "2 h a day for each device"
+    screenshot(win, out / "groups.png")
+    shown.sites.buttons["tiktok"].emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "unblock", "--", "Kids", "tiktok"), backend.commands
+    shown.internet.remove_downtime.emit("clicked")
+    pump(0.5)
+    press_toast(win, "Undo")
+    assert backend.ran("groups") == ("groups", "downtime", "--", "Kids", "21:00-07:00", "daily"), backend.commands
+
+
+def check_device_group(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
+    """On the open device page: its group, whose limits show, and leaving it."""
+    device, config, client = win.clients_page.device, status["config"], status["clients"][0]
+    assert not device.group_row.get_visible(), "offers a group though there is none"
+    config["device_groups"] = {"Mia & Bo": groups.new()}
+    win.refresh()
+    pump(0.3)
+    device.group.choose("Mia & Bo")
+    device.group.button.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "add", "--", "Mia & Bo", device.mac), backend.commands
+    config["device_groups"] = {
+        "Mia & Bo": {**groups.new(), "devices": [device.mac], "screen_time": 60, "paused": True},
+    }
+    client["screen_time_seconds"], client["paused"] = 600, True
+    win.refresh()
+    pump(0.3)
+    text = device.internet.screen_row.get_subtitle()
+    want = "10 min of 1 h used today (group Mia & Bo)"
+    assert text in (want, compat.esc(want)), text  # some libadwaita versions give it without the markup
+    assert "is paused: no internet" in (device.internet.pause_row.get_subtitle() or "")
+    screenshot(win, out / "device-group.png")
+    device.group.choose("")
+    device.group.button.emit("clicked")
+    pump(0.5)
+    assert backend.ran("groups") == ("groups", "remove", "--", "Mia & Bo", device.mac), backend.commands
+    press_toast(win, "Undo")
+    assert backend.ran("groups") == ("groups", "add", "--", "Mia & Bo", device.mac), backend.commands
+    config["device_groups"], client["screen_time_seconds"], client["paused"] = None, None, False
+    win.refresh()
+    pump(0.3)
 
 
 def check_backup(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:

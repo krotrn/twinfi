@@ -24,12 +24,12 @@ from xml.etree import ElementTree
 from tests import documents
 from twinfi_cli import units
 from twinfi_cli.cmd import config as config_cmd
-from twinfi_cli.config import model, validate
+from twinfi_cli.config import groups, model, validate
 from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import adlist
-from twinfi_cli.schema import ClientJson, Finding, HotspotJson, Status
+from twinfi_cli.schema import ClientJson, DeviceGroup, Finding, HotspotJson, Status
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
@@ -296,6 +296,34 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(
             helpers.new_message([tablet, nameless]), "2 new devices joined the hotspot: d3, aa:00:00:00:00:09"
         )
+
+    def test_groups(self) -> None:
+        phone, tv = "aa:00:00:00:00:01", "aa:00:00:00:00:02"
+        kids: DeviceGroup = {**groups.new(), "devices": [phone], "screen_time": 60, "downtime": "21:00-07:00 daily"}
+        config = documents.status_config(
+            device_groups={"Kids": kids, "Guests": groups.new()}, device_names={phone: "Phone", tv: "TV"}
+        )
+        client = documents.client(phone, screen_time_seconds=3600, paused=True)
+        data = documents.status(hotspot=documents.hotspot(), clients=[client], config=config)
+        self.assertEqual(helpers.device_group(data, phone), ("Kids", kids))
+        self.assertIsNone(helpers.device_group(data, tv))
+        self.assertEqual(helpers.group_newcomers(data, "Kids"), {tv: "TV"})
+        self.assertEqual(helpers.group_newcomers(data, "Guests"), {phone: "Phone (now in Kids)", tv: "TV"})
+        self.assertEqual((helpers.group_options(data) or helpers.NO_GROUP).values, ["", "Kids", "Guests"])
+        self.assertIn("used up", helpers.internet(data, client).text)
+        self.assertIn("(group Kids)", helpers.device_downtime_text(None, ("Kids", kids)))
+        self.assertNotIn("Kids", helpers.device_downtime_text("20:00-08:00 daily", ("Kids", kids)))
+        self.assertNotIn("Kids", helpers.screen_text(30, 60, ("Kids", kids)))
+        kids["paused"] = True
+        self.assertIn("Its group Kids is paused: no", helpers.internet(data, client).text)
+        self.assertIn("still has internet", helpers.internet(data, {**client, "paused": False}).text)
+        self.assertEqual(helpers.group_internet(groups.new())[4], None)
+        times = helpers.ScreenTimeTracker()
+        client["screen_time_seconds"] = 0
+        times.news(data)
+        client["screen_time_seconds"] = 3600
+        self.assertEqual(times.news(data), ["Phone used up its screen time: no internet until midnight"])
+        self.assertIsNone(helpers.group_options(documents.status()))
 
     def test_screen_time_tracker(self) -> None:
         mac = "aa:00:00:00:00:01"
@@ -1450,6 +1478,25 @@ class BackendTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
             self.assertTrue(self.b.remove_person("Ana").ok)
         self.assertEqual(run.call_args[0][0][2:], ["people", "remove", "--", "Ana"])
+
+    def test_group_commands(self) -> None:
+        mac = "aa:00:00:00:00:01"
+        cases: List[Tuple[Callable[[], backend.Result], List[str]]] = [
+            (lambda: self.b.create_group("-Kids"), ["add", "--", "-Kids"]),
+            (lambda: self.b.delete_group("Kids"), ["remove", "--", "Kids"]),
+            (lambda: self.b.add_to_group("Kids", mac), ["add", "--", "Kids", mac]),
+            (lambda: self.b.remove_from_group("Kids", mac), ["remove", "--", "Kids", mac]),
+            (lambda: self.b.pause_group("Kids"), ["pause", "--", "Kids"]),
+            (lambda: self.b.resume_group("Kids"), ["resume", "--", "Kids"]),
+            (lambda: self.b.group_screen_time("Kids", "90m"), ["screentime", "--", "Kids", "90m"]),
+            (lambda: self.b.group_downtime("Kids", "off", ""), ["downtime", "--", "Kids", "off"]),
+            (lambda: self.b.block_group_sites("Kids", ["tiktok", "a.com"]), ["block", "--", "Kids", "tiktok", "a.com"]),
+            (lambda: self.b.unblock_group_site("Kids", "a.com"), ["unblock", "--", "Kids", "a.com"]),
+        ]
+        for work, args in cases:
+            with self.subTest(args), mock.patch.object(subprocess, "run", return_value=completed()) as run:
+                self.assertTrue(work().ok)
+                self.assertEqual(run.call_args[0][0][2:], ["groups", *args])
 
     def test_backup_commands(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed(out="{}")) as run:

@@ -50,6 +50,7 @@ class Args:
     udp: bool = False
     # sites
     sites: Optional[List[str]] = None
+    devices: Optional[List[str]] = None
     device: Optional[str] = None
     switch: Optional[str] = None  # ads: on, off, update
     # schedule, clients downtime
@@ -151,6 +152,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         to_port=_text(values, "to_port"),
         udp=_flag(values, "udp"),
         sites=_texts(values, "sites"),
+        devices=_texts(values, "devices"),
         device=_text(values, "device"),
         switch=_text(values, "switch"),
         window=_text(values, "window"),

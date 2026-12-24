@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Mapping, Optional, Sequence
 
+from ...config.groups import with_groups
 from ...core.errors import HardwareError, SetupError
 from ...hw.capability import HardwareCapability
 from ...hw.interfaces import WifiInterface
@@ -35,6 +36,7 @@ class DeviceRules:
 
     @classmethod
     def of(cls, settings: Settings) -> DeviceRules:
+        settings = with_groups(settings)
         return cls(
             settings["client_addresses"] or {},
             settings["port_forwards"] or {},

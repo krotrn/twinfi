@@ -415,6 +415,22 @@ browser set to its own encrypted DNS, still gets around it. The ad list is
 [StevenBlack/hosts](https://github.com/StevenBlack/hosts), downloaded from GitHub
 only when you ask for it.
 
+Set limits once for several devices, by putting them in a group:
+
+```bash
+sudo twinfi groups add Kids tablet mias-phone     # makes the group; add more later
+sudo twinfi groups screentime Kids 2h             # each device gets 2 hours a day
+sudo twinfi groups downtime Kids 21:00-07:00      # off: none
+sudo twinfi groups block Kids tiktok example.com  # unblock Kids all: none any more
+sudo twinfi groups pause Kids                     # and resume
+twinfi groups                                     # the groups, their devices and limits
+sudo twinfi groups remove Kids tablet             # without a device: delete the group
+```
+
+A device is in one group at most. Its own screen time and downtime go before the
+group's; it is offline while either is paused, and reaches none of the sites
+blocked for either.
+
 To reach a server or a game on a device from the network this computer is on,
 forward a port to it. Others then use this computer's address:
 
@@ -551,7 +567,7 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Devices**: everything connected, with each device's speed now and which one
   uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
-  limit, data cap, pausing its internet, screen time, downtime, blocked sites,
+  limit, data cap, pausing its internet, screen time, downtime, blocked sites, group,
   fixed address, forwarded ports, guest pass, disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
   devices that aren't connected removed. Blocking a device or removing a limit
   offers *Undo*. When a
@@ -563,7 +579,7 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
   only, or nothing. (A phone that changed its private address counts as new.)
 - **Usage**: the data used today, in the last 7 and 30 days, each day as a
   graph, and by device, as `twinfi usage` counts it; *Export…* saves it as CSV.
-- **Settings**, in short pages: network name, password (or a new random one), band,
+- **Settings**, in short pages: groups of devices that share limits, network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, profiles
   (create and delete), notifications, a schedule (start and stop at set

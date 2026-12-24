@@ -7,6 +7,7 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from .. import state as state_store
 from ..config import model, store
+from ..config.groups import with_groups
 from ..hw import interfaces
 from ..net import adlist, clients, usage
 from ..schema import CapDay, ClientJson, Config, Join, JoinStatus, Status
@@ -89,7 +90,7 @@ def count_caps(config: Config, live: HotspotState, connected: Sequence[clients.C
 
 def count_screen_time(config: Config, live: HotspotState, connected: Sequence[clients.Client]) -> None:
     """Fill in how long each device with a screen time used the internet today."""
-    limits = model.profile_or_active(config, live.profile)["client_screen_time"] or {}
+    limits = with_groups(model.profile_or_active(config, live.profile))["client_screen_time"] or {}
     used = state_store.load_screen_time(_now().date()) if limits else {}
     for client in connected:
         if client.mac in limits:

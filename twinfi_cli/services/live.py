@@ -5,16 +5,16 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime
-from typing import Collection, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .. import state as state_store
-from ..config import model, store
+from ..config import groups, model, store
 from ..core import paths
 from ..core.errors import SetupError, TwinfiError, UsageError
 from ..net import clients, forwards, hostapd, nm, subnet
 from ..net.strategies import hostapd_ap, sharing
 from ..net.strategies.base import DeviceRules
-from ..schema import Config, Join, Settings
+from ..schema import Config, DeviceGroup, Join, Settings
 from ..state import HotspotState
 from . import guest, lifecycle
 
@@ -153,6 +153,59 @@ def remember_screen_time(mac: str, minutes: Optional[int], profile: Optional[str
     if changed:
         store.save(config)
     return changed
+
+
+def remember_group(name: str, change: groups.Change, profile: Optional[str] = None) -> str:
+    """Change a group of devices, as remember_paused; its name as saved. apply_groups applies it."""
+    config = store.load()
+    name = model.change_group(config, name, change, profile)
+    store.save(config)
+    return name
+
+
+def remember_group_devices(name: str, macs: Sequence[str], profile: Optional[str] = None) -> Dict[str, str]:
+    """Put devices in a group, made if there is none, as remember_group; the groups they were in."""
+    config = store.load()
+    moved = model.add_to_group(config, name, macs, profile)
+    store.save(config)
+    return moved
+
+
+def forget_group(name: str, macs: Sequence[str], profile: Optional[str] = None) -> Tuple[str, List[str]]:
+    """Take devices out of a group, or without any delete it, as remember_group; its name, and those
+    of the devices that weren't in it."""
+    config = store.load()
+    absent: List[str] = []
+
+    def change(group: DeviceGroup) -> None:
+        absent.extend(mac for mac in macs if mac not in group["devices"])
+        group["devices"] = [mac for mac in group["devices"] if mac not in macs]
+
+    name = model.change_group(config, name, change, profile)
+    if not macs:
+        model.remove_group(config, name, profile)
+    store.save(config)
+    return name, absent
+
+
+def groups_block_sites(profile: Optional[str] = None) -> bool:
+    """Is a site blocked for a group, so that who is in it matters to the hotspot's DNS?"""
+    found = model.profile_or_active(store.load(), profile)["device_groups"] or {}
+    return any(group["blocked_sites"] for group in found.values())
+
+
+def apply_groups(sites: bool) -> List[str]:
+    """Bring the running hotspot in line with the groups; what happened, in words for the user.
+    ``sites``: what is blocked for whom may have changed too."""
+    st = lifecycle.current()
+    if st is None:
+        return []
+    paused, rules = apply_paused(), None
+    if not sites:
+        return [paused] if paused else []
+    if st.subnet is not None or DeviceRules.of(model.profile_or_active(store.load(), st.profile)).client_sites:
+        rules = apply_device_rules()
+    return [message for message in (paused, rules if rules != paused else None) if message]
 
 
 def offline_now(profile: Settings) -> Set[str]:

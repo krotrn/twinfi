@@ -38,6 +38,7 @@ APP_MAY_IMPORT = {
     f"{CLI}.share",
     f"{CLI}.units",
     f"{CLI}.config.sites",
+    f"{CLI}.config.groups",
     f"{CLI}.config.validate",
     f"{CLI}.config.window",
 }

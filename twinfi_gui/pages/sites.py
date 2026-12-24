@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from gi.repository import Adw, Gtk
 
 from twinfi_cli.config import sites
 from twinfi_cli.schema import Status
 
+from ..backend import Result, TwinfiBackend
 from ..compat import EntryField, describe, esc, switch_row
 from ..helpers import ad_list_text, blocked_sites, other_profile_runs, site_options, sites_problem, typed_site
 from ..protocols import Window
@@ -16,11 +17,24 @@ from ..protocols import Window
 ACTIVE = "notify::active"
 
 
-class SiteList:
-    """The sites blocked for ``whose()`` (a MAC; None: everyone), each with a button to remove it."""
+class SiteCalls(NamedTuple):
+    """Blocking sites, and stopping that for one, for whom a list is."""
 
-    def __init__(self, window: Window, title: str, about: str, whose: Callable[[], Optional[str]]):
-        self.window, self._whose = window, whose
+    block: Callable[[List[str]], Result]
+    unblock: Callable[[str], Result]
+
+
+def device_sites(backend: TwinfiBackend, mac: Optional[str]) -> SiteCalls:
+    """For the device ``mac``, or (None) everyone."""
+    return SiteCalls(lambda chosen: backend.block_sites(chosen, mac), lambda site: backend.unblock_site(site, mac))
+
+
+class SiteList:
+    """The sites blocked for a device, a group or everyone, each with a button to remove it; ``calls``
+    gives what changes them for whomever the list shows now."""
+
+    def __init__(self, window: Window, title: str, about: str, calls: Callable[[], SiteCalls]):
+        self.window, self._calls = window, calls
         self.group = Adw.PreferencesGroup(title=title, description=about)
         self.options = site_options([])
         self._model = Gtk.StringList.new(self.options.labels)
@@ -85,20 +99,18 @@ class SiteList:
         except ValueError as exc:
             self.window.toast(str(exc))
             return
-        backend, mac = self.window.backend, self._whose()
+        calls = self._calls()
 
         def done() -> None:
             self.site.set_text("")
             self.choice.set_selected(0)
             self.form.set_expanded(False)
 
-        self.window.run_privileged(lambda: backend.block_sites([site], mac), done)
+        self.window.run_privileged(lambda: calls.block([site]), done)
 
     def _unblock(self, site: str) -> None:
-        backend, mac = self.window.backend, self._whose()
-        self.window.run_privileged(
-            lambda: backend.unblock_site(site, mac), undo=lambda: backend.block_sites([site], mac)
-        )
+        calls = self._calls()
+        self.window.run_privileged(lambda: calls.unblock(site), undo=lambda: calls.block([site]))
 
 
 class SitesPage:
@@ -122,7 +134,7 @@ class SitesPage:
             window,
             "Sites blocked for everyone",
             "To block one for a device alone, open the device's page.",
-            lambda: None,
+            lambda: device_sites(window.backend, None),
         )
         self.groups: List[Adw.PreferencesGroup] = [ads, self.everyone.group]
 
