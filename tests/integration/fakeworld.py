@@ -3,8 +3,12 @@
 Each fake tool (iw, ip, nmcli, hostapd, ...) is a small executable that calls
 ``main(<tool>)`` here. They share state through ``world.json`` in
 ``$TWINFI_FAKE_ROOT`` and mirror interfaces into the fake sysfs that twinfi reads,
-so twinfi runs its real code paths — subprocesses, files, daemons, pidfiles —
-without root or WiFi hardware.
+so twinfi runs its real code paths — files, daemons, pidfiles — without root or
+WiFi hardware.
+
+Starting Python for each command took most of the tests' time, so in the tests
+:func:`run_tool` stands in for ``subprocess.run`` and calls the tool directly. The
+executables are still what twinfi looks for, and daemons run as real processes.
 """
 
 import fcntl
@@ -12,11 +16,12 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, TypedDict, Union
+from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Sequence, Tuple, TypedDict, Union
 
 from twinfi_cli.schema import conforms, problems
 
@@ -35,9 +40,21 @@ TOOLS = (
     "iptables-restore",
 )
 
-ROOT = Path(os.environ.get("TWINFI_FAKE_ROOT", "."))
-WORLD = ROOT / "world.json"
-SYSFS = ROOT / "sys" / "class" / "net"
+
+def root() -> Path:
+    return Path(os.environ["TWINFI_FAKE_ROOT"])
+
+
+def sysfs() -> Path:
+    return root() / "sys" / "class" / "net"
+
+
+class ToolFailed(Exception):
+    """A tool's error message and exit code."""
+
+    def __init__(self, message: str, code: int):
+        super().__init__(message)
+        self.message, self.code = message, code
 
 
 # ── the world ─────────────────────────────────────────────────────────────────
@@ -160,7 +177,7 @@ def load(root: Path) -> World:
 
 @contextmanager
 def world() -> Iterator[World]:
-    with open(WORLD, "r+") as f:
+    with open(root() / "world.json", "r+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         data = _checked(json.load(f))
         yield data
@@ -171,21 +188,20 @@ def world() -> Iterator[World]:
 
 def add_iface(w: World, name: str, iftype: str) -> None:
     w["ifaces"][name] = {"type": iftype, "addr": "02:00:00:00:00:99", "link": None}
-    (SYSFS / name).mkdir(parents=True, exist_ok=True)
-    (SYSFS / name / "operstate").write_text("up\n")
+    (sysfs() / name).mkdir(parents=True, exist_ok=True)
+    (sysfs() / name / "operstate").write_text("up\n")
 
 
 def del_iface(w: World, name: str) -> None:
     w["ifaces"].pop(name, None)
-    for child in (SYSFS / name).glob("*"):
+    for child in (sysfs() / name).glob("*"):
         child.unlink()
-    if (SYSFS / name).exists():
-        (SYSFS / name).rmdir()
+    if (sysfs() / name).exists():
+        (sysfs() / name).rmdir()
 
 
 def fail(msg: str, code: int = 1) -> NoReturn:
-    print(msg, file=sys.stderr)
-    sys.exit(code)
+    raise ToolFailed(msg, code)
 
 
 def setting(name: str, text: str) -> str:
@@ -380,7 +396,7 @@ def hostapd(w: World, a: List[str]) -> Output:
 def dnsmasq(w: World, a: List[str]) -> Output:
     pidfile = next(x.split("=", 1)[1] for x in a if x.startswith("--pid-file="))
     conf = Path(next(x.split("=", 1)[1] for x in a if x.startswith("--conf-file="))).read_text()
-    listening = ROOT / "proc-net" / "udp"
+    listening = root() / "proc-net" / "udp"
     listening.parent.mkdir(exist_ok=True)
     rows = "".join(
         f"0: 00000000:{int(line[5:]):04X} 0:0 07\n" for line in conf.splitlines() if line.startswith("port=")
@@ -401,7 +417,7 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
         keys = (f"\nkeyid={s['keyid']}" if "keyid" in s else "" for s in here)
         return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]{key}" for s, key in zip(here, keys, strict=True))
     if cmd == ["reload_wpa_psk"]:
-        keys_left = Path(ROOT / "run" / "hostapd.psks").read_text()
+        keys_left = (root() / "run" / "hostapd.psks").read_text()
         w["stations"] = [s for s in w["stations"] if "keyid" not in s or f"keyid={s['keyid']} " in keys_left]
         return "OK"
     if cmd[0] == "deauthenticate":
@@ -410,7 +426,7 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
     if cmd[0] in ("deny_acl", "accept_acl"):
         acl = w.setdefault("denied", []) if cmd[0] == "deny_acl" else w.setdefault("accepted", [])
         if cmd[1] == "SHOW":  # what hostapd read, unless it kept its old settings
-            return "" if w.get("hostapd_keeps_config") else (ROOT / "run" / "hostapd.deny").read_text()
+            return "" if w.get("hostapd_keeps_config") else (root() / "run" / "hostapd.deny").read_text()
         if cmd[1] == "ADD_MAC" and cmd[2] not in acl:
             acl.append(cmd[2])
         elif cmd[1] == "DEL_MAC" and cmd[2] in acl:
@@ -435,9 +451,9 @@ def iptables(w: World, a: List[str]) -> Output:
     return _rules(w["iptables"], a)
 
 
-def iptables_restore(w: World, a: List[str]) -> Output:
+def iptables_restore(w: World, a: List[str], stdin: str) -> Output:
     rules, table = list(w["iptables"]), ""
-    for line in sys.stdin.read().splitlines():
+    for line in stdin.splitlines():
         if line.startswith("*"):
             table = line[1:]
         elif line != "COMMIT":
@@ -491,19 +507,43 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
     "hostapd_cli": hostapd_cli,
     "iptables": iptables,
     "ip6tables": ip6tables,
-    "iptables-restore": iptables_restore,
     "tc": tc,
     "lspci": silent,
     "lsusb": silent,
 }
 
 
-def main(tool: str) -> None:
-    args = sys.argv[1:]
+def call(tool: str, args: List[str], stdin: str) -> Output:
     with world() as w:
         w["calls"].append([tool, *args])
-        result = TOOL_HANDLERS[tool](w, args)
-    if isinstance(result, tuple) and result[0] == "daemon":
+        return iptables_restore(w, args, stdin) if tool == "iptables-restore" else TOOL_HANDLERS[tool](w, args)
+
+
+def main(tool: str) -> None:
+    try:
+        result = call(tool, sys.argv[1:], sys.stdin.read() if tool == "iptables-restore" else "")
+    except ToolFailed as exc:
+        print(exc.message, file=sys.stderr)
+        sys.exit(exc.code)
+    if isinstance(result, tuple):
         daemonize(result[1], lambda: None)
     if result:
         print(result)
+
+
+def run_tool(
+    argv: Sequence[str], *, input: Optional[str] = None, capture_output: bool = False, **options: object
+) -> "subprocess.CompletedProcess[str]":
+    """``subprocess.run`` for twinfi_cli.core.shell, without a process of its own for a fake tool."""
+    exe = Path(argv[0])
+    if exe.parent != root() / "bin" or not capture_output:  # a daemon's output goes to files
+        return _run(argv, input=input, capture_output=capture_output, **options)  # type: ignore[call-overload,no-any-return]
+    try:
+        result = call(exe.name, list(argv[1:]), input or "")
+    except ToolFailed as exc:
+        return subprocess.CompletedProcess(argv, exc.code, "", f"{exc.message}\n")
+    assert isinstance(result, str), f"{exe.name} would wait for its daemon: shell.run needs daemonizes=True"
+    return subprocess.CompletedProcess(argv, 0, f"{result}\n" if result else "", "")
+
+
+_run = subprocess.run

@@ -612,8 +612,9 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   stand-in for `core.shell.run`) and isolated paths (`tests/support.py`).
 - `tests/integration/`: the real CLI, in-process, against a simulated
   network stack (`fakeworld.py`). That is fake `iw`, `ip`, `nmcli`, `hostapd`,
-  `dnsmasq`, `iptables`, … executables that share state in a JSON file and a
-  fake sysfs. These tests cover full start → clients → stop lifecycles,
+  `dnsmasq`, `iptables`, … tools that share state in a JSON file and a fake
+  sysfs. They are called directly in place of `subprocess.run`, because starting
+  Python for each took most of the time; daemons are real processes. These tests cover full start → clients → stop lifecycles,
   fallback with rollback, stale-state recovery, DFS refusal and more, with no
   root and no hardware. `test_watcher.py` runs the watcher's real loop there
   on a fake clock (its stop event moves time on by each poll), so idle_stop is

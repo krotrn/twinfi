@@ -103,10 +103,10 @@ class PidfileSupervisor:
         if pid is not None:
             try:
                 os.kill(pid, signal.SIGTERM)
-                for _ in range(30):
+                for _ in range(150):
                     if not _pid_matches(pid, d.name):
                         break
-                    time.sleep(0.1)
+                    time.sleep(0.02)
                 else:
                     os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
