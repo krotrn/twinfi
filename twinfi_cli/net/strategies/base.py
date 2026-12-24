@@ -6,7 +6,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ...core.errors import HardwareError, SetupError
 from ...hw.capability import HardwareCapability
@@ -44,6 +44,8 @@ class StartContext:
     metered: bool = False  # tell Android devices the connection is metered
     isolate: bool = False  # keep devices from reaching each other
     ipv6: bool = False  # give devices IPv6 too (hostapd and p2p; NetworkManager notes it can't)
+    addresses: Dict[str, int] = field(default_factory=dict)  # the profile's client_addresses (likewise)
+    ports: Dict[str, str] = field(default_factory=dict)  # the profile's port_forwards (likewise)
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:

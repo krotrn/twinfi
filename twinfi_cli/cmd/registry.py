@@ -136,6 +136,19 @@ def _clients_arguments(p: argparse.ArgumentParser) -> None:
     c.add_argument("client", nargs="?")
     c.add_argument("window", nargs="?", help="FROM-UNTIL times, such as 21:00-07:00; off: no downtime")
     c.add_argument("--days", help="the days it begins: daily (default), weekdays, or days such as mon-thu,sun")
+    c = actions.add_parser("address", help="Give a client a fixed address (off: any address; no client: list them)")
+    c.add_argument("client", nargs="?")
+    c.add_argument("address", nargs="?", help="its last number, such as 50; without it, the address it has now")
+    c = actions.add_parser(
+        "forward", help="Lead a port of this computer to a client, such as 8080 80 (no client: list the ports)"
+    )
+    c.add_argument("client", nargs="?")
+    c.add_argument("port", nargs="?")
+    c.add_argument("to_port", metavar="client_port", nargs="?", help="the client's port, if it is another one")
+    c.add_argument("--udp", action="store_true", help="UDP instead of TCP")
+    c = actions.add_parser("unforward", help="Stop forwarding a port")
+    c.add_argument("port")
+    c.add_argument("--udp", action="store_true", help="UDP instead of TCP")
     c = actions.add_parser(
         "screentime", help="How long a client has internet each day, such as 2h (off: no limit; no client: list them)"
     )

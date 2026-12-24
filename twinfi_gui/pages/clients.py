@@ -14,6 +14,7 @@ from ..compat import describe, esc
 from ..helpers import (
     Badge,
     Speed,
+    addresses_saved,
     busiest_device,
     client_address,
     client_badges,
@@ -229,7 +230,15 @@ class ClientsPage:
             "Call off",
             lambda mac: backend.guest(mac, "off"),
         )
-        self.saved = (self.paused, self.screen_times, self.downtimes, self.limits, self.caps, self.passes)
+        self.addresses = SavedGroup(
+            self.window,
+            "Fixed addresses and ports",
+            "Of devices that aren't connected.",
+            "Remove",
+            lambda mac: backend.fix_address(mac, False),
+        )
+        times = (self.paused, self.screen_times, self.downtimes)
+        self.saved = (*times, self.limits, self.caps, self.passes, self.addresses)
 
     # ── one device's page ─────────────────────────────────────────────────────
 
@@ -314,6 +323,7 @@ class ClientsPage:
                 self.screen_times,
                 {mac: Saved(f"{units.duration(m * 60)} a day", screen_time_value(m)) for mac, m in lengths.items()},
             ),
+            (self.addresses, {m: Saved(text, "") for m, text in (addresses_saved(data) if data else {}).items()}),
             (self.limits, {mac: Saved(f"Limited to {format_rate(k)}", str(k)) for mac, k in limits.items()}),
             (
                 self.caps,

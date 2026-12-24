@@ -169,6 +169,11 @@ class DnsmasqTests(unittest.TestCase):
         )
         self.assertIn("dhcp-option-force=43,ANDROID_METERED\n", text)
 
+    def test_render_fixed_addresses(self) -> None:
+        cfg = dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l")
+        cfg.fixed = subnet.fixed("10.0.0.0/24", {"aa:bb:cc:dd:ee:ff": 50})
+        self.assertIn("dhcp-host=aa:bb:cc:dd:ee:ff,10.0.0.50\n", dnsmasq.render(cfg))
+
     def test_render_ipv6(self) -> None:
         cfg = dnsmasq.DnsmasqConfig("ap", "10.0.0.1", "10.0.0.10", "10.0.0.200", "/run/l", ["corp.example"])
         self.assertNotIn("enable-ra", dnsmasq.render(cfg))

@@ -404,13 +404,23 @@ class WatcherTests(unittest.TestCase):
         self.assertTrue(watcher.stop_event.is_set())
 
     def test_observe(self) -> None:
+        isolate_paths(self)
         self.assertFalse(watch.observe(None).state_present)
         with (
             mock.patch.object(interfaces, "sta_link", return_value=StaLink("x", 2462)),
             mock.patch.object(hotspot, "is_alive", side_effect=[True, False]),
         ):
             obs = watch.observe(make_state())
+        state_store.save(make_state())
+        with (
+            mock.patch.object(interfaces, "sta_link", return_value=None),
+            mock.patch.object(hotspot, "is_alive", side_effect=[False, False, False, True, False]) as alive,
+        ):
             self.assertFalse(watch.observe(make_state()).alive)
+            self.assertTrue(watch.observe(make_state()).alive)  # a command was restarting one of its daemons
+            with lock.command_lock("test"), mock.patch.object(watch, "RECORD_LOCK_SECONDS", 0.0):
+                self.assertTrue(watch.observe(make_state()).alive)  # still at it: the next look tells
+        self.assertEqual(alive.call_count, 5)
         self.assertTrue(obs.alive)
         self.assertEqual(obs.sta_channel, Channel(11, "bg"))
         self.assertIsInstance(threading.Event(), type(watch.Watcher(hotspot.StartOptions()).stop_event))

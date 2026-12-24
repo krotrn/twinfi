@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from gi.repository import Adw, Gtk, Pango
 
@@ -11,10 +11,11 @@ from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
 
 from ..backend import Result, TwinfiBackend
-from ..compat import EntryField
+from ..compat import EntryField, describe
 from ..helpers import (
     PASS_LENGTHS,
     Badge,
+    Ports,
     StatTile,
     cap_usage,
     client_address,
@@ -25,6 +26,7 @@ from ..helpers import (
     device_caps,
     device_icon,
     device_limit,
+    device_ports,
     device_tiles,
     downtime_day_options,
     downtime_text,
@@ -38,6 +40,7 @@ from ..helpers import (
     screen_time_value,
     screen_times,
     typed_limit,
+    typed_port,
 )
 from ..protocols import Window
 from .widgets import Badges, CapCard, ChoiceSetting, Setting, Tiles, back_button, back_on_keys
@@ -54,6 +57,7 @@ class DevicePage:
         self.close = closed
         self.mac = ""
         self._has_pass = False
+        self._fixed = False
         self._limit_before: Optional[int] = None  # its own limit (kbit/s) and cap (MB) as saved, for Undo
         self._cap_before: Optional[int] = None
         self._downtime_before: Optional[str] = None
@@ -64,6 +68,7 @@ class DevicePage:
         self._build_numbers()
         self._build_settings()
         self._build_internet()
+        self._build_ports()
         self._build_actions()
         back_on_keys(self.widget, closed)
 
@@ -183,6 +188,34 @@ class DevicePage:
         group.add(self.downtime)
         self.widget.add(group)
 
+    def _build_ports(self) -> None:
+        """A fixed address, and ports of this computer that lead to the device."""
+        self.fix_address = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.fix_address.connect("clicked", lambda *_: self._fix_address())
+        self.address_row = Adw.ActionRow(title="Fixed address")
+        self.address_row.add_suffix(self.fix_address)
+
+        self.port, self.to_port = (
+            EntryField("Port on this computer"),
+            EntryField("Port on the device, if another"),
+        )
+        self.protocol = Adw.ComboRow(title="Protocol")
+        self.protocol.set_model(Gtk.StringList.new(["TCP", "UDP"]))
+        self.add_port = Gtk.Button(label="Forward", valign=Gtk.Align.CENTER, sensitive=False)
+        self.add_port.connect("clicked", lambda *_: self._forward())
+        self.port.on_change(lambda: self.add_port.set_sensitive(bool(self.port.get_text().strip())))
+        add = Adw.ActionRow(title="Others reach the device at this computer's address")
+        add.add_suffix(self.add_port)
+        self.port_form = Adw.ExpanderRow(title="Forward a port", subtitle="For a game or a server on the device")
+        for row in (self.port.widget, self.to_port.widget, self.protocol, add):
+            self.port_form.add_row(row)
+        self.port_rows: Dict[str, Adw.ActionRow] = {}  # "8080/tcp" -> its row
+        self.port_buttons: Dict[str, Gtk.Button] = {}
+        self.ports_group = Adw.PreferencesGroup(title="Address and ports")
+        self.ports_group.add(self.address_row)
+        self.ports_group.add(self.port_form)
+        self.widget.add(self.ports_group)
+
     def _build_actions(self) -> None:
         self.disconnect = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER)
         self.disconnect.connect("clicked", lambda *_: self._act(lambda b, mac: b.disconnect(mac)))
@@ -265,6 +298,7 @@ class DevicePage:
         self.cap.show(device_cap_options(own_cap, config["data_cap"]), device_cap_value(own_cap), start)
 
         self._show_internet(client, data, connected, start)
+        self._show_ports(device_ports(data, self.mac), start)
         self.disconnect.set_sensitive(connected)
         running = data["hotspot"] is not None
         self.block.set_sensitive(running)
@@ -290,6 +324,30 @@ class DevicePage:
         self.remove_downtime.set_visible(when is not None)
         self.downtime_setting.show(when or "", start)
 
+    def _show_ports(self, ports: Optional[Ports], start: bool) -> None:
+        self.ports_group.set_visible(ports is not None)
+        if start:
+            self.port_form.set_expanded(False)
+            for field in (self.port, self.to_port):
+                field.set_text("")
+        fixed, about, forwards = ports or Ports(False, "", {})
+        self._fixed = fixed
+        self.address_row.set_subtitle(about)
+        self.fix_address.set_label("Remove" if fixed else "Keep This One")
+        for outside in [each for each in self.port_rows if each not in forwards]:
+            self.ports_group.remove(self.port_rows.pop(outside))
+            self.port_buttons.pop(outside)
+        for outside, text in forwards.items():
+            if outside not in self.port_rows:
+                button = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
+                button.connect("clicked", lambda _button, each=outside: self._unforward(each))
+                row = Adw.ActionRow()
+                row.add_suffix(button)
+                self.port_rows[outside], self.port_buttons[outside] = row, button
+                self.ports_group.add(row)
+            self.port_rows[outside].set_title(text)
+            describe(self.port_buttons[outside], f"Stop forwarding {text}")
+
     # ── its settings ──────────────────────────────────────────────────────────
 
     def _rename(self) -> None:
@@ -313,6 +371,23 @@ class DevicePage:
         before = device_cap_value(self._cap_before)
         removes = value in ("", "off") and self._cap_before
         self._act(lambda b, mac: b.cap(mac, value), undo=(lambda b, mac: b.cap(mac, before)) if removes else None)
+
+    def _fix_address(self) -> None:
+        fixed = self._fixed
+        self._act(lambda b, mac: b.fix_address(mac, not fixed))
+
+    def _forward(self) -> None:
+        try:
+            port = typed_port(self.port.get_text())
+            to_port = typed_port(self.to_port.get_text() or port)
+        except ValueError as exc:
+            self.window.toast(str(exc))
+            return
+        udp = self.protocol.get_selected() == 1
+        self._act(lambda b, mac: b.forward(mac, port, to_port, udp), done=lambda: self.port_form.set_expanded(False))
+
+    def _unforward(self, outside: str) -> None:
+        self._act(lambda b, _mac: b.unforward(outside))
 
     def _pause(self) -> None:
         paused = self._paused

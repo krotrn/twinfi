@@ -14,9 +14,13 @@ from tests.integration.base import PHONE, FakeWorldTestCase, alive, alive_pid
 from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.core import paths
-from twinfi_cli.net import dnsmasq, hostapd, nm
+from twinfi_cli.core.errors import SetupError
+from twinfi_cli.net import dnsmasq, hostapd, nm, supervisor
+from twinfi_cli.net.strategies import sharing
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.services import hotspot
+
+TABLET = "11:22:33:44:55:66"
 
 
 class HostapdLifecycleTests(FakeWorldTestCase):
@@ -275,6 +279,83 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertFalse(paths.JOIN_PATH.exists())
         join = self.join_json()
         self.assertEqual((join["password"], join["restart_needed"]), ("newpassword", False))
+
+    def test_fixed_addresses_and_forwarded_ports(self) -> None:
+        self.assertIn("No ports are forwarded", self.twinfi("clients", "forward")[1])
+        self.assertIn("No device has a fixed address", self.twinfi("clients", "address")[1])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        paths.DNSMASQ_LEASES.write_text(f"1 {PHONE} 192.168.42.50 phone *\n")
+        before = self.world["iptables"]
+        first = paths.DNSMASQ_PID.read_text()
+
+        code, out, err = self.twinfi("clients", "forward", "phone", "8080", "80")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"Port 8080/tcp of this computer leads to port 80 of {PHONE}", out)
+        self.assertEqual(len(self.world["iptables"]), len(before) + 2)
+        self.assertTrue(any("192.168.42.50:80" in rule for rule in self.world["iptables"]))
+        self.assertIn(f"dhcp-host={PHONE},192.168.42.50\n", paths.DNSMASQ_CONF.read_text())  # the address it has
+        self.assertNotEqual(paths.DNSMASQ_PID.read_text(), first)  # which dnsmasq reads when it starts
+        self.assertEqual(len(self.world["stations"]), 1)  # it has that address already: it stays
+        self.assertIn("8080/tcp  to", self.twinfi("clients", "forward")[1])
+        self.assertIn("192.168.42.50", self.twinfi("clients", "address")[1])
+
+        # Another address: it joins again to get it, and the port follows.
+        self.assertEqual(self.twinfi("clients", "address", PHONE, "60")[0], 0)
+        self.assertEqual(self.world["stations"], [])
+        self.assertTrue(any("192.168.42.60:80" in rule for rule in self.world["iptables"]))
+        self.assertEqual(len(self.world["iptables"]), len(before) + 2)
+
+        self.twinfi("stop")
+        self.assertEqual(self.world["iptables"], [])
+        self.assertEqual(self.twinfi("start")[0], 0)  # both are saved
+        self.assertTrue(any("192.168.42.60:80" in rule for rule in self.world["iptables"]))
+        self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
+        self.assertIn("wasn't forwarded", self.twinfi("clients", "unforward", "8080")[1])
+        self.assertEqual(self.world["iptables"], before)
+        self.assertEqual(self.twinfi("clients", "address", PHONE, "off")[0], 0)
+        self.assertNotIn("dhcp-host", paths.DNSMASQ_CONF.read_text())
+        self.assertIn("had no fixed address", self.twinfi("clients", "address", PHONE, "off")[1])
+        self.assertEqual(self.twinfi("clients", "forward", PHONE, "http")[0], 2)
+
+        # As settings: a device that a port leads to gets an address of its own.
+        self.assertEqual(self.twinfi("config", "--set", f"port_forwards=22={PHONE}")[0], 0)
+        self.assertEqual(self.status_json()["config"]["client_addresses"], {PHONE: 201})
+        self.assertTrue(any("192.168.42.201:22" in rule for rule in self.world["iptables"]))
+        self.twinfi("stop")
+        self.assertEqual(self.world["iptables"], [])
+
+    def test_a_fixed_address_another_device_has(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        # The address another device has now: it gives it up, or the port would lead to it.
+        self.update_world(stations=[{"mac": PHONE}, {"mac": TABLET}])
+        paths.DNSMASQ_LEASES.write_text(f"1 {PHONE} 192.168.42.60 phone *\n1 {TABLET} 192.168.42.70 tablet *\n")
+        self.assertEqual(self.twinfi("clients", "address", PHONE, "70")[0], 0)
+        self.assertEqual(self.world["stations"], [])
+        self.assertEqual(paths.DNSMASQ_LEASES.read_text(), f"1 {PHONE} 192.168.42.60 phone *\n")
+
+    def test_applying_ports_failed(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        before = self.world["iptables"]
+        self.assertEqual(self.twinfi("clients", "forward", PHONE, "8080", "80")[0], 0)
+        # dnsmasq doesn't start again: no port is left open, and the next try starts it.
+        with mock.patch.object(supervisor.PidfileSupervisor, "start", side_effect=SetupError("no")):
+            self.assertEqual(self.twinfi("clients", "address", PHONE, "61")[0], 1)
+        self.assertEqual(self.world["iptables"], before)
+        self.assertEqual(self.twinfi("clients", "address", PHONE, "61")[0], 0)
+        self.assertTrue(supervisor.get("pidfile").running(sharing.dnsmasq_daemon()))
+        self.assertTrue(any("192.168.42.61:80" in rule for rule in self.world["iptables"]))
+        # A rule left though the setting is gone (that apply failed): removing it again does it.
+        with mock.patch.object(hotspot, "apply_addresses", side_effect=SetupError("no")):
+            self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 1)
+        self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
+        self.assertEqual(self.world["iptables"], before)
+
+    def test_addresses_while_stopped(self) -> None:
+        self.assertIn("an address ending in .201", self.twinfi("clients", "address", PHONE)[1])
+        self.assertIn("an address ending in .201", self.twinfi("clients", "address", PHONE)[1])  # it keeps it
+        self.assertEqual(self.twinfi("clients", "forward", PHONE, "5000", "--udp")[0], 0)
+        self.assertEqual(self.world["iptables"], [])
 
     def test_unblock_while_stopped(self) -> None:
         self.assertEqual(self.twinfi("config", "--set", f"blocked_macs={PHONE}")[0], 0)
@@ -665,6 +746,8 @@ class FallbackTests(FakeWorldTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual((self.running().blocked, self.running().block_filters), ([], {}))
         self.assertIsNone(self.status_json()["config"]["blocked_macs"])
+        # Fixed addresses and ports need twinfi's own DHCP and sharing, and say so.
+        self.assertIn("need hostapd or Wi-Fi Direct", self.twinfi("clients", "address", PHONE, "50")[1])
         self.update_world(tc=[])
         self.twinfi("stop")
         self.assertTrue(any("filter del" in cmd for cmd in self.world["tc"]), self.world["tc"])

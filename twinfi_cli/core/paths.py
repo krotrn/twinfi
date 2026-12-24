@@ -42,6 +42,7 @@ USAGE = RUN_DIR / "usage.json"  # the watcher: data each device used since the s
 HISTORY_PENDING = RUN_DIR / "history-pending.json"
 IPV6_SHARED = RUN_DIR / "ipv6-shared.json"  # what IPv6 sharing changed, until it's put back (survives a crash)
 FIREWALL_SHARED = RUN_DIR / "firewall-shared.json"  # the same for the IPv4 NAT rules and forwarding
+FORWARDS_SHARED = RUN_DIR / "forwards-shared.json"  # the same for the ports forwarded to devices
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
@@ -71,6 +72,7 @@ LEGACY_RUN_DIR = _env("TWINFI_LEGACY_RUN_DIR", "/run/apsta")
 # Kernel interfaces (overridable so integration tests can run without hardware).
 SYSFS_NET = _env("TWINFI_SYSFS_NET", "/sys/class/net")
 IP_FORWARD = _env("TWINFI_IP_FORWARD", "/proc/sys/net/ipv4/ip_forward")
+PROC_NET = _env("TWINFI_PROC_NET", "/proc/net")  # tcp, udp: the ports in use
 IPV6_CONF = _env("TWINFI_IPV6_CONF", "/proc/sys/net/ipv6/conf")  # <iface>/accept_ra, all/forwarding
 MACHINE_ID = Path("/etc/machine-id")  # the hotspot's IPv6 prefix is made from it, to stay the same
 PACMAN_CONF = Path("/etc/pacman.conf")  # where `update` and `uninstall` find twinfi's repository

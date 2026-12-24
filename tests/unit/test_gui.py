@@ -710,6 +710,52 @@ class BackendTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 helpers.downtime_times(on, off)
 
+    def test_addresses_and_ports(self) -> None:
+        config = documents.status_config(
+            profiles=["default", "travel"],
+            client_addresses={"aa": 17, "bb": 201},
+            port_forwards={"8080/tcp": "aa/80", "53/udp": "aa/53", "22/tcp": "bb/22"},
+        )
+        hotspot = documents.hotspot(subnet="192.168.42.0/24")
+        data = documents.status(hotspot=hotspot, config=config)
+        ports = helpers.device_ports(data, "aa")
+        assert ports is not None
+        self.assertEqual((ports.fixed, ports.about), (True, "Always 192.168.42.17"))
+        self.assertEqual(ports.forwards, {"8080/tcp": "Port 8080 to its port 80 (TCP)", "53/udp": "Port 53 (UDP)"})
+        other = helpers.device_ports(data, "cc")
+        self.assertEqual(other and (other.fixed, other.forwards), (False, {}))
+        self.assertEqual(helpers.addresses_saved(data)["bb"], "Address ending in .201; Port 22 (TCP)")
+        hotspot["profile"] = "travel"  # another profile's aren't in the status
+        self.assertIsNone(helpers.device_ports(data, "aa"))
+        self.assertEqual(helpers.addresses_saved(data), {})
+        for without in (None, documents.hotspot(subnet=None)):  # off, or NetworkManager's
+            self.assertIsNone(helpers.device_ports(documents.status(hotspot=without, config=config), "aa"))
+        self.assertEqual(helpers.typed_port(" 080 "), "80")
+        for bad in ("", "0", "65536", "http", "²"):
+            with self.assertRaisesRegex(ValueError, "isn't a port"):
+                helpers.typed_port(bad)
+
+    def test_forwarding_through_the_cli(self) -> None:
+        calls: List[Tuple[Callable[[backend.TwinfiBackend], backend.Result], Tuple[str, ...]]] = [
+            (lambda b: b.fix_address("aa", True), ("address", "aa")),
+            (lambda b: b.fix_address("aa", False), ("address", "aa", "off")),
+            (lambda b: b.forward("aa", "8080", "80", False), ("forward", "aa", "8080", "80")),
+            (lambda b: b.forward("aa", "53", "53", True), ("forward", "aa", "53", "53", "--udp")),
+            (lambda b: b.unforward("8080/tcp"), ("unforward", "8080")),
+            (lambda b: b.unforward("53/udp"), ("unforward", "53", "--udp")),
+        ]
+        for call, args in calls:
+            result = backend.Result(True, "x")
+            with (
+                self.subTest(args),
+                mock.patch.object(backend.TwinfiBackend, "privileged", return_value=result) as run,
+            ):
+                call(backend.TwinfiBackend())
+                self.assertEqual(run.call_args.args, ("clients", *args))
+        taken = backend.Result(True, "x", stderr="A program on this computer uses port 22 too: others reach")
+        with mock.patch.object(backend.TwinfiBackend, "privileged", return_value=taken):
+            self.assertIn("uses 22 too", backend.TwinfiBackend().forward("aa", "22", "22", False).message)
+
     def test_screen_time(self) -> None:
         for value in helpers.screen_time_options(75).values:  # as the CLI takes them
             self.assertEqual(value == "off" or helpers.screen_time_value(validate.screen_time(value)) == value, True)

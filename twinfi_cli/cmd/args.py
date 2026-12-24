@@ -44,6 +44,10 @@ class Args:
     kbps: Optional[int] = None
     size: Optional[str] = None  # clients cap
     length: Optional[str] = None  # clients guest
+    address: Optional[str] = None  # clients address
+    port: Optional[str] = None  # clients forward, unforward
+    to_port: Optional[str] = None
+    udp: bool = False
     # schedule, clients downtime
     window: Optional[str] = None  # "08:00-23:00" or "off"
     days: Optional[str] = None
@@ -135,6 +139,10 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         kbps=_int(values, "kbps"),
         size=_text(values, "size"),
         length=_text(values, "length"),
+        address=_text(values, "address"),
+        port=_text(values, "port"),
+        to_port=_text(values, "to_port"),
+        udp=_flag(values, "udp"),
         window=_text(values, "window"),
         days=_text(values, "days"),
         assignments=_texts(values, "assignments"),

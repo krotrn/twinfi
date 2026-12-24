@@ -141,6 +141,19 @@ def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory
     return None
 
 
+def _is_back(st: HotspotState) -> bool:
+    """Is the hotspot that looked down up after all? Another command may have been restarting one of
+    its daemons: look again once it is done (still at work: at the next look)."""
+    try:
+        with lock.command_lock("watcher", wait_seconds=RECORD_LOCK_SECONDS):
+            current = state_store.load()
+            if current is None or current.started_at != st.started_at:
+                return True  # stopped, or started again: the next look sees it
+            return hotspot.is_alive(st)
+    except TwinfiError:
+        return True
+
+
 def idle_expired(minutes: Optional[int], anyone: bool, now: float, mem: Memory) -> bool:
     """Has the hotspot had no device for ``minutes``? ``anyone``: whether a device is connected now."""
     if not minutes or anyone:
@@ -220,7 +233,9 @@ def observe(st: Optional[HotspotState]) -> Observation:
     if st is None:
         return Observation(False, False, None)
     link = interfaces.sta_link(st.base_interface)
-    return Observation(True, hotspot.is_alive(st), channels.from_freq(link.freq) if link else None, age(st))
+    return Observation(
+        True, hotspot.is_alive(st) or _is_back(st), channels.from_freq(link.freq) if link else None, age(st)
+    )
 
 
 def _report_unexpected(doing: str, exc: Exception) -> None:

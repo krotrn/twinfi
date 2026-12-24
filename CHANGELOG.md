@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Port forwarding: `twinfi clients forward laptop 8080 80` leads this computer's
+  port 8080 to a server or a game on a device; also on its page in the app.
+- Fixed addresses for devices: `twinfi clients address laptop 50`.
 - Screen time: how long a device has internet each day, such as `twinfi clients
   screentime tablet 2h`; also on its page in the app, which shows how much is
   used. Time counts while the device really uses the internet.

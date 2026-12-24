@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Mapping, Optional
 
 from .. import state as state_store
 from .. import units
 from ..config import model, store, validate, window
 from ..core import lock, output
 from ..core.errors import SetupError, UsageError
-from ..net import clients, usage
+from ..net import clients, forwards, subnet, usage
 from ..schema import ClientJson
 from ..services import hotspot, watch
 from ..state import HotspotState
@@ -48,19 +48,26 @@ def _client_row(c: ClientJson) -> str:
     )
 
 
+# The actions that also list what is saved, or don't name a device.
+_OWN: Dict[str, Callable[[Args], int]] = {
+    "name": lambda args: _name(args.client, args.name),
+    "guest": lambda args: _guest(args.client, args.length),
+    "downtime": lambda args: _downtime(args.client, args.window, args.days),
+    "screentime": lambda args: _screen_time(args.client, args.length),
+    "address": lambda args: _address(args.client, args.address),
+    "forward": lambda args: _forward(args),
+    "unforward": lambda args: _unforward(required(args.port, "the port"), args.udp),
+}
+
+
 def cmd_clients(args: Args) -> int:
     action = args.action or "list"
     if action == "list":
         _list(args.json)
         return 0
-    if action == "name":
-        return _name(args.client, args.name)
-    if action == "guest":
-        return _guest(args.client, args.length)
-    if action == "downtime":
-        return _downtime(args.client, args.window, args.days)
-    if action == "screentime":
-        return _screen_time(args.client, args.length)
+    own = _OWN.get(action)
+    if own is not None:
+        return own(args)
     if action in ("cap", "uncap", "pause", "resume"):
         return _saved_change(action, required(args.client, "the client (MAC, IP or hostname)"), args)
     change = _CHANGES.get(action)
@@ -193,6 +200,106 @@ def _screen_time(client: Optional[str], length: Optional[str]) -> int:
     if message:
         output.info(message)
     config_cmd.warn_unwatched(["client_screen_time"] if minutes else [])
+    return 0
+
+
+def _address(client: Optional[str], address: Optional[str]) -> int:
+    """Give a device a fixed ``address`` ("50"; None: the one it has now; "off": any), or list the devices'."""
+    running = hotspot.current()
+    profile = running.profile if running else None
+    if client is None:
+        found = model.profile_or_active(store.load(), profile)["client_addresses"] or {}
+        for mac, ending in found.items():
+            output.detail(f"{mac}  {_whole_address(running, ending)}")
+        if not found:
+            output.info("No device has a fixed address. Give it one with: sudo twinfi clients address DEVICE")
+        return 0
+    off = address is not None and address.strip().lower() == "off"
+    number = validate.address_number(address) if address is not None and not off else None
+    hotspot.require_root("Setting addresses")
+    with lock.command_lock("clients"):
+        running = hotspot.current()  # under the lock: until then another command may be changing it
+        profile = running.profile if running else None
+        mac = _mac_of(client)
+        if number is None and not off:
+            saved = model.profile_or_active(store.load(), profile)["client_addresses"] or {}
+            number = _address_now(mac, running, saved)
+        changed = hotspot.remember_address(mac, number, profile)
+        message = hotspot.apply_addresses()  # though nothing changed: it may have failed the last time
+    if number is not None:
+        output.ok(f"{mac} always gets {_whole_address(running, number)}")
+    elif changed:
+        output.ok(f"{mac} gets any address again, and no ports lead to it")
+    else:
+        output.info(f"{mac} had no fixed address.")
+    if message:
+        output.info(message)
+    return 0
+
+
+def _address_now(mac: str, running: Optional[HotspotState], saved: Mapping[str, int]) -> int:
+    """The last number of the address ``mac`` has, fixed or for now, if it is free; else a free one."""
+    if mac in saved:
+        return saved[mac]
+    address = next((c.ip for c in clients.list_clients(running) if c.mac == mac), "") if running else ""
+    try:
+        number = validate.address_number(address)
+    except UsageError:
+        return model.free_address(saved)
+    return number if number not in saved.values() else model.free_address(saved)
+
+
+def _whole_address(running: Optional[HotspotState], number: int) -> str:
+    if running is None or running.subnet is None:
+        return f"an address ending in .{number}"
+    return subnet.fixed(running.subnet, {"": number})[""]
+
+
+def _forward(args: Args) -> int:
+    """Lead a port of this computer to a device's, or list the ports."""
+    running = hotspot.current()
+    profile = running.profile if running else None
+    if args.client is None:
+        found = model.profile_or_active(store.load(), profile)["port_forwards"] or {}
+        for outside, inside in found.items():
+            output.detail(f"{outside}  to {inside.replace('/', ' port ')}")
+        if not found:
+            output.info("No ports are forwarded. Forward one with: sudo twinfi clients forward DEVICE PORT")
+        return 0
+    port = validate.port(required(args.port, "the port"))
+    to_port = validate.port(args.to_port) if args.to_port is not None else port
+    protocol = "udp" if args.udp else "tcp"
+    hotspot.require_root("Forwarding ports")
+    with lock.command_lock("clients"):
+        running = hotspot.current()  # under the lock: until then another command may be changing it
+        profile = running.profile if running else None
+        mac = _mac_of(args.client)
+        saved = model.profile_or_active(store.load(), profile)
+        if mac not in (saved["client_addresses"] or {}):  # what the port leads to must stay the same
+            hotspot.remember_address(mac, _address_now(mac, running, saved["client_addresses"] or {}), profile)
+        hotspot.remember_forward(f"{port}/{protocol}", f"{mac}/{to_port}", profile)
+        message = hotspot.apply_addresses()
+    output.ok(f"Port {port}/{protocol} of this computer leads to port {to_port} of {mac}")
+    if message:
+        output.info(message)
+    if forwards.used_here(port, protocol):
+        output.warn(f"A program on this computer uses port {port} too: others reach the device instead of it.")
+    return 0
+
+
+def _unforward(port: str, udp: bool) -> int:
+    outside = f"{validate.port(port)}/{'udp' if udp else 'tcp'}"
+    hotspot.require_root("Forwarding ports")
+    with lock.command_lock("clients"):
+        running = hotspot.current()
+        changed = hotspot.remember_forward(outside, None, running.profile if running else None)
+        message = hotspot.apply_addresses()  # as in _address
+    if changed:
+        output.ok(f"Port {outside} leads to no device any more")
+    else:
+        output.info(f"Port {outside} wasn't forwarded.")
+    if message:
+        output.info(message)
     return 0
 
 

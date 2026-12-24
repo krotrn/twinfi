@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Iterable, List, Tuple
+from typing import Dict, Iterable, List, Mapping, Tuple
 
 from ..core import shell
 from ..core.errors import SetupError
@@ -45,6 +45,15 @@ def networks_in_use() -> List[ipaddress.IPv4Network]:
     addrs = shell.out(["ip", "-4", "-o", "addr", "show"])
     routes = shell.out(["ip", "-4", "route", "show", "table", "all"])
     return parse_networks(addrs + "\n" + routes)
+
+
+FIXED_FIRST, FIXED_LAST = 2, 254  # the last numbers a device's fixed address can have; .1 is this computer
+
+
+def fixed(subnet: str, numbers: Mapping[str, int]) -> Dict[str, str]:
+    """MAC -> its fixed address in ``subnet``, from the last number of each."""
+    network = ipaddress.IPv4Network(subnet)
+    return {mac: str(network.network_address + number) for mac, number in numbers.items()}
 
 
 def addresses(net: ipaddress.IPv4Network) -> Tuple[str, str, str]:

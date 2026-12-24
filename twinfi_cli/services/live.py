@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
 from ..core.errors import TwinfiError, UsageError
-from ..net import clients
+from ..net import clients, forwards, subnet
+from ..net.strategies import sharing
 from ..schema import Config, Settings
 from ..state import HotspotState
 from . import lifecycle
@@ -193,6 +194,59 @@ def apply_paused() -> Optional[str]:
     if failed:
         return " ".join(failed.values())
     return "Applied to the running hotspot." if paused or resumed else None
+
+
+def apply_addresses() -> Optional[str]:
+    """Bring the running hotspot's fixed addresses and forwarded ports in line with its profile's.
+
+    Returns what happened, in words for the user, or None when no hotspot runs. The caller holds
+    the command lock.
+    """
+    st = lifecycle.current()
+    if st is None:
+        return None
+    if st.subnet is None:
+        return f"The running hotspot ({st.method}) can't: fixed addresses and ports need hostapd or Wi-Fi Direct."
+    settings = model.profile_or_active(store.load(), st.profile)
+    addresses = settings["client_addresses"] or {}
+    ports = sharing.forwarded(st, addresses, settings["port_forwards"] or {})
+    forwards.clean_up(kept=ports)  # first: a port must not stay open, or lead elsewhere, if the rest fails
+    connected = clients.list_clients(st)
+    if sharing.update_dnsmasq(st, addresses):
+        _renew(st, connected, addresses)
+    forwards.apply(st.ap_interface, ports)
+    return "Applied to the running hotspot."
+
+
+def _renew(st: HotspotState, connected: List[clients.Client], addresses: Mapping[str, int]) -> None:
+    """Have the devices join again that have another address than their fixed one, or another's fixed one."""
+    fixed = subnet.fixed(st.subnet, addresses) if st.subnet else {}
+    owners = {address: mac for mac, address in fixed.items()}
+    for client in connected:
+        wrong = fixed.get(client.mac, client.ip) != client.ip or owners.get(client.ip, client.mac) != client.mac
+        if client.ip and wrong:
+            try:
+                clients.disconnect(st, client.mac, block=False)
+            except TwinfiError:
+                pass  # it gets the address when its lease is renewed, within hours
+
+
+def remember_address(mac: str, number: Optional[int], profile: Optional[str] = None) -> bool:
+    """Set a device's fixed address (None: any), as remember_paused."""
+    config = store.load()
+    changed = model.set_address(config, mac, number, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def remember_forward(outside: str, inside: Optional[str], profile: Optional[str] = None) -> bool:
+    """Lead a port to a device (None: to none any more), as remember_paused."""
+    config = store.load()
+    changed = model.set_forward(config, outside, inside, profile)
+    if changed:
+        store.save(config)
+    return changed
 
 
 def apply_data_cap(over: Set[str]) -> Tuple[List[str], List[str]]:

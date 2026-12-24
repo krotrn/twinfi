@@ -232,6 +232,7 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
         return ""
     if cmd == ["del"]:
         del_iface(w, name)
+        w["addrs"] = w["addrs"][:1]  # its address goes with it; the WiFi's stays
         return ""
     if cmd == ["station", "dump"]:
         return "\n".join(_station_dump(s, name) for s in w["stations"])
