@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The app announces a device that was never on your hotspot before as new, and says
+  when a device's screen time is almost or all used. *Settings → Startup and
+  notifications* can limit the news to new devices.
 - `twinfi backup` saves every setting to one file, with the passwords, and `twinfi
   restore` puts it back, here or on another computer. `twinfi restore --undo` takes
   that back. In the app: *Settings → Backup*.

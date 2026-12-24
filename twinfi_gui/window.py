@@ -9,7 +9,7 @@ from typing import Callable, List, NamedTuple, Optional, TypeVar
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from twinfi_cli.schema import Detect, Join, Status, UsageDays
+from twinfi_cli.schema import ClientJson, Detect, Join, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
 from .compat import Spinner, app_layout, ask_what_to_open, ask_where_to_save, describe, esc, show_shortcuts_in, toolbar
@@ -20,11 +20,15 @@ from .helpers import (
     USAGE_INTERVAL,
     CapTracker,
     JoinTracker,
+    KnownDevices,
+    ScreenTimeTracker,
     SpeedTracker,
     TotalCapTracker,
     capped_message,
     joined_message,
     load_gui_prefs,
+    new_message,
+    news_choice,
     save_gui_prefs,
     wants_guide,
 )
@@ -64,7 +68,10 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self._joins = JoinTracker()
         self._caps = CapTracker()
         self._total_cap = TotalCapTracker()
-        self.notify_joins = load_gui_prefs().get("notify_joins", True)  # the Settings tab switches it
+        self._screen_times = ScreenTimeTracker()
+        prefs = load_gui_prefs()
+        self._known = KnownDevices(prefs.get("known_devices"))
+        self.news = news_choice(prefs)  # the Settings tab changes it
 
         self.hotspot_page = HotspotPage(self)
         self.clients_page = ClientsPage(self)
@@ -214,7 +221,8 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     def _refresh_usage(self) -> None:
         now = time.monotonic()
-        if self.get_visible() and now - self._usage_read >= USAGE_INTERVAL:
+        wanted = self.get_visible() or self._known.macs is None  # which starts with the devices in it
+        if wanted and now - self._usage_read >= USAGE_INTERVAL:
             self._usage_read = now
             self.run_async(self.backend.usage, self._on_usage, _no_document)
 
@@ -239,17 +247,41 @@ class TwinfiWindow(Adw.ApplicationWindow):
             page.update(self.data, self.detect)
         self.update_tray()
         self._offer_guide()
-        joined = self._joins.joined(data, time.monotonic())
+        self._give_news(data)
+
+    def _give_news(self, data: Optional[Status]) -> None:
+        """Say what happened to the hotspot's devices since the last status."""
+        new = self._new_devices(data)
+        joined = [client for client in self._joins.joined(data, time.monotonic()) if client not in new]
         capped = self._caps.capped(data)
         total = self._total_cap.news(data)
-        if not self.notify_joins or data is None:
+        screen_times = self._screen_times.news(data)
+        if self.news == "none" or data is None:
             return
-        if joined:
+        if new:
+            first = new[0]["mac"]  # an id of their own: the next new device's news doesn't replace this
+            self.tell(new_message(new), f"twinfi-new-{first}", first if len(new) == 1 else None)
+        if joined and self.news == "all":
             self.tell(joined_message(joined), "twinfi-joined")
         if total:
             self.tell(total, "twinfi-total-cap")
         if capped:
             self.tell(capped_message(capped, data), "twinfi-capped")
+        if screen_times:
+            self.tell(". ".join(screen_times), "twinfi-screen-time")
+
+    def _new_devices(self, data: Optional[Status]) -> List[ClientJson]:
+        before = self._known.macs
+        new = self._known.new(data, self.usage)
+        macs = self._known.macs
+        if macs is not None and macs != before:
+            try:
+                save_gui_prefs({**load_gui_prefs(), "known_devices": macs})
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "Could not save the known devices: %s", exc
+                )  # told again after the next start
+        return new
 
     def _offer_guide(self) -> None:
         """Open the setup guide by itself, once, for someone who hasn't set up a hotspot."""
@@ -324,13 +356,14 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.last_toast = toast
         self.toasts.add_toast(toast)
 
-    def tell(self, message: str, notification_id: str) -> None:
+    def tell(self, message: str, notification_id: str, mac: Optional[str] = None) -> None:
         """News about devices the user didn't ask for: a toast if they're looking at the window, else a
-        notification. One of the same ``notification_id`` replaces the last; a click opens the Devices tab."""
+        notification. One of the same ``notification_id`` replaces the last; a click opens the Devices
+        tab, or the page of the device ``mac``."""
         if self.get_visible() and self.is_active():
-            self.toast(message)
+            self.toast(message, ToastButton("Show", lambda: self.show_device(mac)) if mac is not None else None)
         else:
-            self._notify(notification_id, message, action="app.show-devices")
+            self._notify(notification_id, message, "app.show-devices" if mac is None else f"app.show-device::{mac}")
 
     def _notify(self, notification_id: str, message: str, action: Optional[str] = None) -> None:
         notification = Gio.Notification.new("Hotspot")

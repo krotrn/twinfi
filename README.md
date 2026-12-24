@@ -555,9 +555,12 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
   fixed address, forwarded ports, guest pass, disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
   devices that aren't connected removed. Blocking a device or removing a limit
   offers *Undo*. When a
-  device joins, or is slowed for using its data cap, the app says which one,
-  with a desktop notification while it's in the tray (turn it off under
-  *Settings*, *Startup and notifications*).
+  device joins, is slowed for using its data cap, or has 10 minutes of screen
+  time left or none, the app says which one, with a desktop notification while
+  it's in the tray. A device that was never on your hotspot before is announced
+  as new, and a click opens its page, where you can block it. Under *Settings*,
+  *Startup and notifications* you choose to hear about every device, new ones
+  only, or nothing. (A phone that changed its private address counts as new.)
 - **Usage**: the data used today, in the last 7 and 30 days, each day as a
   graph, and by device, as `twinfi usage` counts it; *Export…* saves it as CSV.
 - **Settings**, in short pages: network name, password (or a new random one), band,

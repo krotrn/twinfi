@@ -119,6 +119,9 @@ class TwinfiApp(Adw.Application):
             # A "device joined" notification's click.
             ("show-devices", lambda _action, _parameter: self.show_page("clients")),
         ]
+        device = Gio.SimpleAction.new("show-device", GLib.VariantType.new("s"))  # a new one's notification
+        device.connect("activate", self._on_show_device)
+        self.add_action(device)
         for name, callback in actions:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
@@ -127,11 +130,17 @@ class TwinfiApp(Adw.Application):
             if shortcut.action:
                 self.set_accels_for_action(shortcut.action, list(shortcut.accels))
 
-    def show_page(self, name: str) -> None:
-        """Bring the main window up on the tab called ``name``."""
+    def _on_show_device(self, _action: Gio.SimpleAction, mac: Optional[GLib.Variant]) -> None:
+        if mac is not None:
+            self.show_page("clients", mac.get_string())
+
+    def show_page(self, name: str, mac: Optional[str] = None) -> None:
+        """Bring the main window up on the tab called ``name``, or the page of the device ``mac``."""
         window = next((w for w in self.get_windows() if isinstance(w, TwinfiWindow)), None)
         if window is not None:
             window.show_page(name)
+            if mac is not None:
+                window.show_device(mac)
             window.present()
 
     def do_startup(self) -> None:
