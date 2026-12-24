@@ -86,6 +86,12 @@ Verdict
   join.
 - **Ad and site blocking** for everyone or one device, apps such as TikTok or
   YouTube included.
+- **Guest network** with its own name and password, apart from your devices, and
+  passwords of their own for people.
+- **Groups of devices**, such as *Kids*, that are paused and limited together.
+- **Is it slow?** says why, and measures whether the internet or the hotspot is the
+  slow part.
+- **Backup** of every setting to a file, and back.
 - **Fixed addresses and port forwarding**, to reach a game or a server on a
   device from outside the hotspot.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
@@ -598,8 +604,9 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
   graph, and by device, as `twinfi usage` counts it; *Export…* saves it as CSV.
 - **Settings**, in short pages: groups of devices that share limits, network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
-  interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, profiles
-  (create and delete), notifications, a schedule (start and stop at set
+  interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, passwords
+  for people, a guest network, blocked sites, profiles (create and delete), a backup of
+  every setting, notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi
   card supports. When a change waits for a restart, *Restart Now* does it.
