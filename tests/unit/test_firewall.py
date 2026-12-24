@@ -269,7 +269,7 @@ class FenceTests(unittest.TestCase):
 
     IPTABLES = ["!", "-i", AP, "!", "-o", AP, "-m", "comment", "--comment", firewall.COMMENT, "-j", "DROP"]
     FIREWALLD = ["ipv4", "filter", "FORWARD", "2", "!", "-i", AP, "!", "-o", AP, "-j", "DROP"]
-    NFT = f'iifname != "{AP}" oifname != "{AP}" drop'
+    NFT = f'iifname != {{ "{AP}", "wlo1_gu" }} oifname != {{ "{AP}", "wlo1_gu" }} drop'
 
     def setUp(self) -> None:
         isolate_paths(self)

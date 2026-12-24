@@ -64,6 +64,7 @@ PROFILE_KEYS = (
     "client_blocked_sites",
     "guest_passes",
     "people",
+    "guest_ssid",
 )
 
 DEFAULT_PROFILE: Profile = {
@@ -100,6 +101,7 @@ DEFAULT_PROFILE: Profile = {
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
     "people": None,  # ["Ana"]: who has a password of their own (hostapd); the passwords: store.load_people
+    "guest_ssid": None,  # the guest network's name (hostapd); None: there is none; its password: store.load_guest
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -303,6 +305,13 @@ def _people(val: object) -> Optional[List[str]]:
     return sorted(people.values(), key=str.casefold) or None
 
 
+def _guest_ssid(val: object, ssid: str) -> Optional[str]:
+    try:
+        return validate.ssid(val) if isinstance(val, str) and val != ssid else None
+    except UsageError:
+        return None
+
+
 def _normalize_profile(values: Mapping[str, object]) -> Profile:
     defaults: Mapping[str, object] = DEFAULT_PROFILE
 
@@ -352,6 +361,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "client_blocked_sites": _client_sites(raw("client_blocked_sites")),
         "guest_passes": _passes(raw("guest_passes")),
         "people": _people(raw("people")),
+        "guest_ssid": _guest_ssid(raw("guest_ssid"), _text(raw("ssid"), DEFAULT_PROFILE["ssid"])),
     }
 
 
@@ -445,6 +455,7 @@ def settings_of(profile: Settings) -> Settings:
         "client_blocked_sites": profile["client_blocked_sites"],
         "guest_passes": profile["guest_passes"],
         "people": profile["people"],
+        "guest_ssid": profile["guest_ssid"],
     }
 
 
@@ -496,6 +507,7 @@ def create_profile(config: Config, name: str, from_profile: Optional[str] = None
         raise UsageError(f"Source profile not found: {source}")
     config["profiles"][name] = deepcopy(config["profiles"][source])
     config["profiles"][name]["people"] = None  # their passwords are the other profile's
+    config["profiles"][name]["guest_ssid"] = None
     _resync(config)
 
 
@@ -703,6 +715,15 @@ def set_person(config: Config, name: str, has_password: bool, profile_name: Opti
     if has_password and len(others) != len(profile["people"] or []):
         raise UsageError(f"{name} has a password already.", hints=[f"Show it: sudo twinfi people show '{name}'"])
     profile["people"] = [*others, name] if has_password else others or None
+    _resync(config)
+
+
+def set_guest_ssid(config: Config, ssid: Optional[str], profile_name: Optional[str] = None) -> None:
+    """Name the guest network of a profile (None: it has none), as :func:`set_person`."""
+    profile = _profile_named(config, profile_name)
+    if ssid is not None and validate.ssid(ssid) == profile["ssid"]:
+        raise UsageError("The guest network needs a name of its own, or devices can't tell the two apart.")
+    profile["guest_ssid"] = ssid
     _resync(config)
 
 

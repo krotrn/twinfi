@@ -15,6 +15,7 @@ fake internet behind a veth pair. CI runs them on every pull request
 | `BlockTest` | `clients disconnect --block` drops a phone, which can't rejoin, even after the hotspot restarts, until `clients unblock`. |
 | `LiveSettingsTest` | A new password, name, security and `metered` reach a running hotspot without a restart; the phone gets the same address again. |
 | `PeopleTest` | `people add` gives someone a password that works at once; `people remove` disconnects their phone and keeps it out, and leaves the other phone alone. |
+| `GuestNetworkTest` | `guest on` while a phone is connected leaves it alone; a guest reaches the fake internet, but not this computer by any address, the network next to it or the other phone; pausing and blocking hold there; `guest off` leaves the hotspot up. With iptables and with nftables. |
 | `IsolationTest` | Two phones reach each other, but not with `isolate=yes`; both reach the internet either way. |
 | `Ipv6Test` | `ipv6=yes`: a phone gets an fd00::/8 address and reaches the fake IPv6 internet through NAT66; stop puts forwarding and accept_ra back. |
 | `CrashTest` | A start killed with `kill -9` part-way: the next start works and its stop leaves nothing behind. |

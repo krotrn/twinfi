@@ -29,6 +29,7 @@ AD_LIST = DATA_DIR / "ads.txt"  # the names twinfi sites ads downloaded
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 PEOPLE_PATH = CONFIG_DIR / "people.json"  # people's own passwords, root only
+GUESTS_PATH = CONFIG_DIR / "guests.json"  # the guest networks' names and passwords, root only
 
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")
@@ -46,6 +47,7 @@ IPV6_SHARED = RUN_DIR / "ipv6-shared.json"  # what IPv6 sharing changed, until i
 FIREWALL_SHARED = RUN_DIR / "firewall-shared.json"  # the same for the IPv4 NAT rules and forwarding
 SITES_SHARED = RUN_DIR / "sites-shared.json"  # DNS rules and resolvers of net/sitefilter.py
 FORWARDS_SHARED = RUN_DIR / "forwards-shared.json"  # the same for the ports forwarded to devices
+GUEST_SHARED = RUN_DIR / "guest-shared.json"  # the guest network's interface and rules
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
@@ -59,6 +61,12 @@ HOSTAPD_PID = RUN_DIR / "hostapd.pid"
 DNSMASQ_CONF = RUN_DIR / "dnsmasq.conf"
 DNSMASQ_PID = RUN_DIR / "dnsmasq.pid"
 DNSMASQ_LEASES = RUN_DIR / "dnsmasq.leases"
+# The guest network's own
+GUEST_HOSTAPD_CONF = RUN_DIR / "guest-hostapd.conf"
+GUEST_HOSTAPD_PID = RUN_DIR / "guest-hostapd.pid"
+GUEST_DNSMASQ_CONF = RUN_DIR / "guest-dnsmasq.conf"
+GUEST_DNSMASQ_PID = RUN_DIR / "guest-dnsmasq.pid"
+GUEST_LEASES = RUN_DIR / "guest-dnsmasq.leases"
 
 # wpa_supplicant's control sockets (NetworkManager starts it with -O here).
 WPA_CTRL_DIR = _env("TWINFI_WPA_CTRL_DIR", "/run/wpa_supplicant")

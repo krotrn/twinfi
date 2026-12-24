@@ -153,7 +153,7 @@ and the notes explaining the choices made at start (below).
 `/run` is a tmpfs, so a crash or reboot can't leave a stale "running" record.
 On start, a recorded hotspot that is no longer alive is cleaned up first.
 Configuration (`/etc/twinfi/config.json`, world-readable) and secrets
-(`/etc/twinfi/secrets.json` and, for people with one of their own, `people.json`,
+(`/etc/twinfi/secrets.json` with `people.json` and `guests.json`,
 0600) are separate and written atomically.
 
 ### Processes are supervised
@@ -339,6 +339,14 @@ restarts it. Devices keep their leases and stay connected, and the watcher
 looks twice, under the command lock, before it takes a missing daemon for a
 hotspot that went down.
 
+The guest network (`net/strategies/guest.py`) has an interface, a hostapd, a
+dnsmasq and a subnet of its own next to the hotspot's, on the same channel, so
+`guest.sync()` can bring it up, change it and take it down without touching the
+other. `net/guestwall.py` drops what guests may not reach as it comes in, before
+any accept could count, and is there before the interface is. Its record
+(`guest-shared.json`) is what `clean_up()` takes everything down by. Speed
+limits, pauses and blocks are put on both interfaces (`clients.py`).
+
 The network itself changes on a running hostapd too. `hostapd.render()` writes
 the options of the radio, which only a start can change, and those of the
 network (`hostapd.Network`: name, passwords, security, lists).
@@ -459,6 +467,7 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows that open the device's page, blocked list, what is saved for devices not connected (SavedGroup)
   device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, screen time, downtime, guest pass, disconnect, block
+  people.py, guest.py, sites.py  the Settings pages for people's passwords, the guest network and blocked sites
   slow.py       why the hotspot is slow, in place of the Hotspot tab, with buttons to fix it
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)

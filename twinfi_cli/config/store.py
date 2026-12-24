@@ -3,8 +3,9 @@
 * config.json — world-readable, no secrets.
 * secrets.json — 0600, profile name -> password.
 * people.json — 0600, profile name -> person -> password of their own.
+* guests.json — 0600, profile name -> the guest network's name and password.
 
-Both are written atomically, secrets first, so a crash can lose at most the
+They are written atomically, secrets first, so a crash can lose at most the
 change being made. A corrupt config.json is backed up rather than silently
 replaced with defaults, so profiles are never destroyed by a bad write.
 """
@@ -91,30 +92,47 @@ def load() -> Config:
     return config
 
 
-def _all_people() -> Dict[str, Dict[str, str]]:
+def _by_profile(path: Path) -> Dict[str, Dict[str, str]]:
+    """Profile name -> what a file with secrets has for it; {} if not readable (root only)."""
     try:
-        data = _read_json(paths.PEOPLE_PATH) or {}
+        data = _read_json(path) or {}
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return {}
     return {
-        profile: {str(name): secret for name, secret in people.items() if isinstance(secret, str)}
-        for profile, people in data.items()
-        if isinstance(people, dict)
+        profile: {str(name): secret for name, secret in own.items() if isinstance(secret, str)}
+        for profile, own in data.items()
+        if isinstance(own, dict)
     }
+
+
+def _save_by_profile(path: Path, config: Config, profile: str, own: Dict[str, str]) -> None:
+    """Save ``own`` for ``profile``, and forget the profiles that are gone."""
+    kept = {each: known for each, known in _by_profile(path).items() if each in config["profiles"]}
+    kept[profile] = own
+    paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fsutil.atomic_write(path, json.dumps(kept, indent=2) + "\n", mode=0o600)
 
 
 def load_people(profile: str) -> Dict[str, str]:
     """Name -> password, of the people with one of their own in ``profile``; {} if not readable (root only)."""
-    return _all_people().get(profile, {})
+    return _by_profile(paths.PEOPLE_PATH).get(profile, {})
 
 
 def save_person(config: Config, profile: str, name: str, password: Optional[str]) -> None:
-    """Save the password of ``name`` (None: forget it), and forget those of profiles that are gone."""
-    people = {each: known for each, known in _all_people().items() if each in config["profiles"]}
-    own = {person: known for person, known in people.get(profile, {}).items() if person != name}
-    people[profile] = {**own, name: password} if password is not None else own
-    paths.CONFIG_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
-    fsutil.atomic_write(paths.PEOPLE_PATH, json.dumps(people, indent=2) + "\n", mode=0o600)
+    """Save the password of ``name`` (None: forget it)."""
+    own = {person: known for person, known in load_people(profile).items() if person != name}
+    _save_by_profile(paths.PEOPLE_PATH, config, profile, {**own, name: password} if password is not None else own)
+
+
+def load_guest(profile: str) -> Dict[str, str]:
+    """ "ssid" and "password" of the guest network of ``profile``, also while it is off; {} if it never had
+    one, or if not readable (root only)."""
+    return _by_profile(paths.GUESTS_PATH).get(profile, {})
+
+
+def save_guest(config: Config, profile: str, ssid: str, password: str) -> None:
+    """Save the name and password of the guest network of ``profile``."""
+    _save_by_profile(paths.GUESTS_PATH, config, profile, {"ssid": ssid, "password": password})
 
 
 def configured(config: Config) -> bool:

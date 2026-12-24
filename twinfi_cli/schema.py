@@ -45,6 +45,7 @@ class Settings(TypedDict):
     port_forwards: Optional[Dict[str, str]]  # "8080/tcp" (this computer's port) -> "MAC/80" (the device's)
     block_ads: bool  # answer no for the names on the ad list
     blocked_sites: Optional[List[str]]  # sites ("example.com") and services ("tiktok") no device reaches
+    guest_ssid: Optional[str]  # the guest network's name; None: there is none (its password: guests.json, root only)
     people: Optional[List[str]]  # who has a password of their own (people.json, root only)
     client_blocked_sites: Optional[Dict[str, List[str]]]  # MAC -> the sites blocked for it alone
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
@@ -111,6 +112,17 @@ class ForwardsRecord(TypedDict):
     forwards: List[ForwardJson]
 
 
+class GuestWallRecord(TypedDict):
+    """What :func:`twinfi_cli.net.guestwall.apply` set up, so stop can undo it (paths.GUEST_SHARED)."""
+
+    backend: str  # "iptables", "nftables" or "firewalld"
+    iface: str
+    network: str  # the guests' addresses
+    gateway: str
+    apart: List[str]  # the networks guests don't reach
+    plain_dns: bool  # encrypted DNS is refused: sites are blocked
+
+
 class Ipv6Record(TypedDict, total=False):
     """IPv6 for the hotspot's devices (:func:`twinfi_cli.net.ipv6.share`), so stop can undo it; {} for none."""
 
@@ -150,7 +162,7 @@ class Join(TypedDict):
 
 
 class PersonJson(TypedDict):
-    """``people add --json`` and ``people show --json`` (root)."""
+    """``people add --json``, ``people show --json``, ``guest on --json`` and ``guest show --json`` (root)."""
 
     join: Join
     problem: Optional[str]  # why the running hotspot doesn't take the password now; None: it does, or none runs
@@ -161,6 +173,15 @@ class JoinStatus(Join):
 
 
 # ── `twinfi status --json` ────────────────────────────────────────────────────
+
+
+class GuestJson(TypedDict):
+    """``status.hotspot.guest``: the guest network next to the hotspot's own."""
+
+    interface: str
+    ssid: str
+    subnet: str
+    gateway: str
 
 
 class HotspotJson(TypedDict):
@@ -197,6 +218,7 @@ class HotspotJson(TypedDict):
     capped: List[str]  # devices slowed for passing the data_cap
     paused: Dict[str, int]  # MAC -> the first tc priority of its pause; devices without internet now
     block_filters: Dict[str, int]  # MAC -> the tc priority of its block, where hostapd doesn't keep it out
+    guest: Optional[GuestJson]  # the guest network; None: there is none
 
 
 class UsageRecord(TypedDict):
@@ -255,6 +277,7 @@ class ClientJson(TypedDict):
     ip: str
     hostname: str  # what the device calls itself (DHCP)
     name: str  # what you call it (twinfi clients name); "" if you haven't named it
+    guest: bool  # on the guest network
     person: Optional[str]  # whose own password it joined with (twinfi people); None: the hotspot's, or not known
     limit_kbps: Optional[int]
     blocked: bool
@@ -361,6 +384,7 @@ class CapabilityJson(TypedDict):
     supports_ap: bool
     supports_sta: bool
     ap_sta: bool
+    guest_network: bool  # two hotspot networks at once, next to the Wi-Fi connection
     same_channel_required: bool
     max_channels: int
     supported_modes: List[str]

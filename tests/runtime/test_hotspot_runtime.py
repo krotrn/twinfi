@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -180,12 +181,31 @@ class RuntimeCase(unittest.TestCase):
         addresses = run(["ip", "-o", "addr", "show", "dev", self.lab.ap_if, "scope", "global"]).stdout.strip()
         if addresses:
             left.append(f"addresses on {self.lab.ap_if}: {addresses}")
-        left += [str(path) for path in (RUN_DIR / "state.json", RUN_DIR / "ipv6-shared.json") if path.exists()]
+        left += [i for i in os.listdir("/sys/class/net") if i.endswith("_gu")]
+        left += [str(p) for p in RUN_DIR.glob("*") if p.name in ("state.json", "hostapd.psks") or "shared" in p.name]
         left += self.before.differences(Snapshot.take())
         self.assertEqual(left, [], "the hotspot left these behind")
         status = self.status()
         self.assertFalse(status["active"])
         self.assertIsNone(status["hotspot"])
+
+    def hide_iptables(self) -> None:
+        """twinfi finds nft but no iptables (or firewalld), as on a system with nftables only."""
+        tools = Path(tempfile.mkdtemp(prefix="twinfi-tools-"))
+        self.addCleanup(shutil.rmtree, tools, True)
+        for directory in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"):
+            for program in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
+                hidden = program.name.startswith(("iptables", "ip6tables", "firewall-cmd"))
+                link = tools / program.name
+                if not hidden and not link.is_symlink():  # a link may dangle: is_symlink, not exists
+                    link.symlink_to(program)
+        self.twinfi_env["TWINFI_PATH"] = str(tools)
+        # Docker's iptables policy drops forwarded traffic, and twinfi's nftables table
+        # can't override another table's drop: twinfi says so in a note. Not under test here.
+        policy = run(["iptables", "-S", "FORWARD"]).stdout.splitlines()[0].split()[-1]
+        if policy != "ACCEPT":
+            run(["iptables", "-P", "FORWARD", "ACCEPT"])
+            self.addCleanup(run, ["iptables", "-P", "FORWARD", policy])
 
     # ── phones ────────────────────────────────────────────────────────────────
 
@@ -240,24 +260,6 @@ class HotspotTest(RuntimeCase):
         self.stop_and_check()
         self.assertFalse(self.phone.ping(gateway(hotspot), count=1), "the phone still reaches a stopped hotspot")
         return hotspot
-
-    def hide_iptables(self) -> None:
-        """twinfi finds nft but no iptables (or firewalld), as on a system with nftables only."""
-        tools = Path(tempfile.mkdtemp(prefix="twinfi-tools-"))
-        self.addCleanup(shutil.rmtree, tools, True)
-        for directory in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"):
-            for program in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
-                hidden = program.name.startswith(("iptables", "ip6tables", "firewall-cmd"))
-                link = tools / program.name
-                if not hidden and not link.is_symlink():  # a link may dangle: is_symlink, not exists
-                    link.symlink_to(program)
-        self.twinfi_env["TWINFI_PATH"] = str(tools)
-        # Docker's iptables policy drops forwarded traffic, and twinfi's nftables table
-        # can't override another table's drop: twinfi says so in a note. Not under test here.
-        policy = run(["iptables", "-S", "FORWARD"]).stdout.splitlines()[0].split()[-1]
-        if policy != "ACCEPT":
-            run(["iptables", "-P", "FORWARD", "ACCEPT"])
-            self.addCleanup(run, ["iptables", "-P", "FORWARD", policy])
 
 
 @unittest.skipUnless(RUNTIME, SKIP_REASON)
@@ -408,6 +410,89 @@ class PeopleTest(RuntimeCase):
         self.assertTrue(stays_false(ana.connected, 10), "Ana's phone joined with a password that was taken away")
         self.assertTrue(other.connected(), "taking Ana's password away disconnected another phone")
         self.stop_and_check()
+
+
+@unittest.skipUnless(RUNTIME, SKIP_REASON)
+class GuestNetworkTest(RuntimeCase):
+    """twinfi guest: a network that reaches the internet and nothing else, and comes and goes by itself."""
+
+    def test_guests_reach_only_the_internet_with_iptables(self) -> None:
+        self.visit()
+
+    def test_guests_reach_only_the_internet_with_nftables(self) -> None:
+        self.hide_iptables()
+        self.visit()
+
+    def visit(self) -> None:
+        own, visitor = self.phones
+        hotspot = self.start()
+        lease = self.online(own, hotspot)
+        join = cast(PersonJson, json_document(self.twinfi("guest", "on", "Visitors", "--json").stdout))["join"]
+        self.assertTrue(own.connected(), "the guest network disconnected a device of the hotspot's own")
+        running = self.status()["hotspot"]
+        assert running is not None and running["guest"] is not None, running
+        guest = running["guest"]
+
+        visitor.join("Visitors", password=join["password"])
+        address = visitor.dhcp()
+        self.assertIn(ipaddress.IPv4Address(address.ip), ipaddress.IPv4Network(guest["subnet"]))
+        self.assertEqual(address.dns, [guest["gateway"]])
+        self.assertEqual(visitor.lookup(address.dns[0], "localhost.invalid"), [])
+        self.assertEqual(visitor.fetch(self.lab.url(self.lab.server_v4)), self.lab.up_v4)
+        self.assertTrue(self.client(visitor.mac)["guest"])
+        self.assertFalse(self.client(own.mac)["guest"])
+
+        # This computer, by each of its addresses, what is next to it, and the other devices.
+        run(["ip", "-n", own.ns, "link", "set", "lo", "up"], check=False)
+        server = subprocess.Popen(
+            [sys.executable, "-m", "http.server", "--bind", "::", "8099"], stdout=subprocess.DEVNULL
+        )
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        wait_until(lambda: own.curl(f"http://{gateway(hotspot)}:8099/", max_time=2).returncode == 0, 10, "the server")
+        for there in (gateway(hotspot), guest["gateway"], self.lab.up_v4):
+            self.assertNotEqual(visitor.curl(f"http://{there}:8099/", max_time=3).returncode, 0, there)
+        far = self.lab.up_v4.rsplit(".", 1)[0] + ".2"
+        self.assertTrue(own.ping(far))
+        for there in (far, lease.ip, gateway(hotspot)):
+            self.assertFalse(visitor.ping(there, count=1), f"a guest reached {there}")
+        self.assertFalse(own.ping(address.ip, count=1), "the hotspot's own devices reach a guest")
+        self.check_ipv6(own, visitor, hotspot["ap_interface"], guest["interface"])
+
+        self.twinfi("clients", "limit", visitor.mac, "4000")
+        self.twinfi("clients", "pause", visitor.mac)
+        url = self.lab.url(self.lab.server_v4)
+        self.assertNotEqual(visitor.curl(url, max_time=4).returncode, 0, "a paused guest reached the internet")
+        self.twinfi("clients", "resume", visitor.mac)
+        self.assertEqual(visitor.fetch(url), self.lab.up_v4)
+
+        self.twinfi("clients", "disconnect", visitor.mac, "--block")
+        wait_until(lambda: not visitor.connected(), 15, "the blocked guest to be dropped")
+        self.assertTrue(stays_false(visitor.connected, 8), "the blocked guest joined again")
+        self.twinfi("guest", "off")
+        self.assertTrue(own.connected(), "turning the guest network off disconnected a device of the hotspot's own")
+        self.assertEqual(own.fetch(url), self.lab.up_v4)
+        self.twinfi("guest", "on")
+        self.stop_and_check()
+
+    def check_ipv6(self, own: Phone, visitor: Phone, ap: str, guest_ap: str) -> None:
+        """Guests don't reach this computer by IPv6, even once another program turned it on."""
+        own_url = f"http://[{self.link_local(ap)}%{own.iface}]:8099/"
+        wait_until(lambda: own.curl(own_url, max_time=2).returncode == 0, 10, "the server by IPv6")
+        # As systemd-networkd does, where it is set to configure every interface.
+        Path("/proc/sys/net/ipv6/conf", guest_ap, "disable_ipv6").write_text("0\n")
+        url = f"http://[{self.link_local(guest_ap)}%{visitor.iface}]:8099/"
+        self.assertTrue(stays_false(lambda: visitor.curl(url, max_time=2).returncode == 0, 6), "a guest got in by IPv6")
+
+    def link_local(self, name: str) -> str:
+        """The link-local IPv6 address of an interface of this computer, once it can be used."""
+
+        def usable() -> List[str]:
+            out = run(["ip", "-6", "-o", "addr", "show", "dev", name, "scope", "link", "-tentative"]).stdout
+            return re.findall(r"inet6 ([^/\s]+)", out)
+
+        wait_until(lambda: bool(usable()), 10, f"an IPv6 address on {name}")
+        return usable()[0]
 
 
 @unittest.skipUnless(RUNTIME, SKIP_REASON)

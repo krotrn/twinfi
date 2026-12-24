@@ -61,6 +61,7 @@ RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
+GUEST_MEND_SECONDS = 15.0  # between two tries at putting the guest network right
 ACTIVE_BYTES_PER_SECOND = 3000  # a device moving less than this is only connected, which uses no screen time
 PAUSE_CHECK_SECONDS = 15.0  # how often the devices' downtime is followed
 PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
@@ -92,6 +93,7 @@ class Memory:
     unblocked: Set[str] = dataclasses.field(default_factory=set)  # pass ended, block failed: tried again
     pauses_checked: float = float("-inf")  # when the devices' downtime was last followed
     pause_failed: Set[str] = dataclasses.field(default_factory=set)  # couldn't be paused (said once)
+    guest_mended: float = float("-inf")  # when the guest network was last put right
     pending: Optional[PendingHistory] = None  # counted since the history was saved (None: not kept yet)
     history_lock: Optional[IO[str]] = None  # held while this watcher keeps the history
     history_elsewhere: bool = False  # another watcher keeps it (said once)
@@ -521,6 +523,7 @@ class Watcher:
                 self._follow_downtime(st, mem)
                 self._keep_out(st)
                 self._note_people(st)
+                self._keep_guest_network(st, mem)
             if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
                 return
             idle = self._idle(st, mem) if not action and st is not None else None
@@ -730,6 +733,18 @@ class Watcher:
             hotspot.note_people(st)
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("noting whose password devices use", exc)
+
+    def _keep_guest_network(self, st: HotspotState, mem: Memory) -> None:
+        """Bring the guest network back when it went down, and keep guests off networks this computer joined."""
+        now = time.monotonic()
+        try:
+            if now - mem.guest_mended < GUEST_MEND_SECONDS or hotspot.guest_is_well(st):
+                return
+            mem.guest_mended = now
+            with lock.command_lock("watch"):
+                hotspot.mend_guest()
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("keeping the guest network going", exc)
 
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""

@@ -19,6 +19,11 @@ def ap_name(base_iface: str) -> str:
     return f"{base_iface[:12]}_ap"
 
 
+def guest_name(ap_iface: str) -> str:
+    """The guest network's interface, next to the hotspot's."""
+    return f"{ap_iface[:-3] if ap_iface.endswith('_ap') else ap_iface[:12]}_gu"
+
+
 def random_mac() -> str:
     """Random locally administered, unicast MAC (first octet 0x02)."""
     return "02:" + ":".join(f"{b:02x}" for b in secrets.token_bytes(5))
@@ -34,7 +39,11 @@ def delete(name: str) -> shell.Result:
 
 def create_virtual_ap(base_iface: str) -> Tuple[str, str]:
     """Create ``<base>_ap`` with its own MAC; the base keeps its MAC so NM keeps the STA link."""
-    name = ap_name(base_iface)
+    return create_ap(base_iface, ap_name(base_iface))
+
+
+def create_ap(base_iface: str, name: str) -> Tuple[str, str]:
+    """Create the access point interface ``name`` on the card of ``base_iface``; it and its MAC."""
     if exists(name):
         delete(name)
     shell.run(["iw", "dev", base_iface, "interface", "add", name, "type", "__ap"]).check(
@@ -45,6 +54,14 @@ def create_virtual_ap(base_iface: str) -> Tuple[str, str]:
     if not shell.run(["ip", "link", "set", name, "address", mac]).ok:
         logger.warning("Could not set a separate MAC on %s; some drivers reject duplicate MACs.", name)
     return name, mac
+
+
+def disable_ipv6(name: str) -> None:
+    """No IPv6 on ``name``, not even a link-local address; OSError if that can't be had."""
+    try:
+        paths.IPV6_CONF.joinpath(name, "disable_ipv6").write_text("1\n")
+    except FileNotFoundError:
+        pass  # this kernel has no IPv6
 
 
 def is_broadcasting(name: str) -> bool:

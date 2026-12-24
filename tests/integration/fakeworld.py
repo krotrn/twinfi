@@ -20,7 +20,20 @@ from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple, Ty
 
 from twinfi_cli.schema import conforms, problems
 
-TOOLS = ("iw", "ip", "nmcli", "hostapd", "dnsmasq", "hostapd_cli", "iptables", "ip6tables", "tc", "lspci", "lsusb")
+TOOLS = (
+    "iw",
+    "ip",
+    "nmcli",
+    "hostapd",
+    "dnsmasq",
+    "hostapd_cli",
+    "iptables",
+    "ip6tables",
+    "tc",
+    "lspci",
+    "lsusb",
+    "iptables-restore",
+)
 
 ROOT = Path(os.environ.get("TWINFI_FAKE_ROOT", "."))
 WORLD = ROOT / "world.json"
@@ -54,6 +67,7 @@ class Station(TypedDict, total=False):
     rx_bytes: int  # received from it
     signal: int  # dBm
     keyid: str  # the key it joined with, if hostapd has a name for it
+    guest: bool  # on the guest network's interface
 
 
 class NmConnection(TypedDict):
@@ -76,6 +90,7 @@ class _World(TypedDict):
 
 class World(_World, total=False):
     hostapd_conf: str  # the last config hostapd was started with
+    guest_hostapd_fails: bool  # the driver doesn't start a second network
     hostapd_rejects: List[str]  # options hostapd refuses to start with
     hostapd_never_enables: bool
     denied: List[str]  # hostapd_cli deny_acl
@@ -216,6 +231,14 @@ def iw(w: World, a: List[str]) -> Output:
     fail(f"fake iw: unsupported {a}")
 
 
+def _is_guest(name: str) -> bool:
+    return name.endswith("_gu")
+
+
+def _stations(w: World, name: str) -> List[Station]:
+    return [s for s in w["stations"] if s.get("guest", False) == _is_guest(name)]
+
+
 def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
     """``iw dev NAME ...``."""
     iface = w["ifaces"].get(name)
@@ -238,10 +261,10 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
         return ""
     if cmd == ["del"]:
         del_iface(w, name)
-        w["addrs"] = w["addrs"][:1]  # its address goes with it; the WiFi's stays
+        w["addrs"] = w["addrs"][: 2 if _is_guest(name) else 1]  # its address goes with it; the WiFi's stays
         return ""
     if cmd == ["station", "dump"]:
-        return "\n".join(_station_dump(s, name) for s in w["stations"])
+        return "\n".join(_station_dump(s, name) for s in _stations(w, name))
     if cmd[:2] == ["station", "del"]:
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[2]]
         return ""
@@ -345,7 +368,10 @@ def hostapd(w: World, a: List[str]) -> Output:
     if any(option in conf for option in w.get("hostapd_rejects", [])):
         fail("Line 12: unknown configuration item", 1)
     iface = setting("interface", conf)
-    w["hostapd_conf"] = conf
+    if _is_guest(iface) and w.get("guest_hostapd_fails"):
+        fail("nl80211: Could not set up a second network", 1)
+    if not _is_guest(iface):
+        w["hostapd_conf"] = conf
     if not w.get("hostapd_never_enables"):  # e.g. NetworkManager holding the interface
         w["ifaces"][iface]["ssid"] = bytes.fromhex(setting("ssid2", conf)).decode()
     return ("daemon", a[a.index("-P") + 1])
@@ -371,8 +397,9 @@ def hostapd_cli(w: World, a: List[str]) -> Output:
         enabled = entry.get("ssid") if entry else None
         return f"state={'ENABLED' if enabled else 'DISABLED'}\nphy=phy0"
     if cmd == ["all_sta"]:
-        keys = (f"\nkeyid={s['keyid']}" if "keyid" in s else "" for s in w["stations"])
-        return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]{key}" for s, key in zip(w["stations"], keys, strict=True))
+        here = _stations(w, iface)
+        keys = (f"\nkeyid={s['keyid']}" if "keyid" in s else "" for s in here)
+        return "\n".join(f"{s['mac']}\nflags=[AUTH][ASSOC]{key}" for s, key in zip(here, keys, strict=True))
     if cmd == ["reload_wpa_psk"]:
         keys_left = Path(ROOT / "run" / "hostapd.psks").read_text()
         w["stations"] = [s for s in w["stations"] if "keyid" not in s or f"keyid={s['keyid']} " in keys_left]
@@ -406,6 +433,17 @@ def _station_dump(station: Station, iface: str) -> str:
 
 def iptables(w: World, a: List[str]) -> Output:
     return _rules(w["iptables"], a)
+
+
+def iptables_restore(w: World, a: List[str]) -> Output:
+    rules, table = list(w["iptables"]), ""
+    for line in sys.stdin.read().splitlines():
+        if line.startswith("*"):
+            table = line[1:]
+        elif line != "COMMIT":
+            _rules(rules, ["-w", "-t", table, *line.split()])
+    w["iptables"] = rules
+    return ""
 
 
 def ip6tables(w: World, a: List[str]) -> Output:
@@ -453,6 +491,7 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
     "hostapd_cli": hostapd_cli,
     "iptables": iptables,
     "ip6tables": ip6tables,
+    "iptables-restore": iptables_restore,
     "tc": tc,
     "lspci": silent,
     "lsusb": silent,

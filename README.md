@@ -36,6 +36,7 @@ Capability report for wlo1
      ✔  AP mode (hotspot)                    yes
      ✔  STA mode (WiFi client)               yes
      ✔  AP + STA at the same time            yes
+     ✘  Guest network next to them           no
      ✘  AP on a different channel than STA   no
 
 Methods
@@ -376,6 +377,22 @@ sudo twinfi people remove Ana     # it stops working; only Ana's devices are dis
 The hotspot's own password keeps working. This needs hostapd, and WPA2: a WPA3
 hotspot can't tell which of several passwords a device uses, so with people in
 the profile twinfi doesn't offer WPA3. Changes apply at once, without a restart.
+
+Give guests a network of their own, apart from your devices:
+
+```bash
+sudo twinfi guest on Visitors     # a random password, with a QR code to scan
+sudo twinfi guest show            # show it again
+twinfi guest                      # who is on it
+sudo twinfi guest off             # the name and password are kept for the next time
+```
+
+Guests reach the internet, but not your devices, this computer, the networks it
+is on, or each other. The guest network comes and goes while your own stays up.
+It needs hostapd and a card that can run two hotspot networks next to its WiFi
+connection, which many (most Intel ones among them) can't: `twinfi detect` says
+whether yours can. Guests get plain 20 MHz speed and IPv4, sites blocked for
+everyone are blocked for them, and a blocked device can't join it either.
 
 Block ads, sites and apps, for everyone or for one device:
 

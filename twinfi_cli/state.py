@@ -20,6 +20,7 @@ from .core import fsutil, paths
 from .schema import (
     CapDay,
     FirewallRecord,
+    GuestJson,
     HistoryFile,
     HotspotJson,
     Ipv6Record,
@@ -85,6 +86,8 @@ class HotspotState:
     paused: Dict[str, int] = field(default_factory=dict)
     # Blocked devices -> the tc priority of their filters, without hostapd (see net.clients.block).
     block_filters: Dict[str, int] = field(default_factory=dict)
+    # The guest network next to this one (net.strategies.guest).
+    guest: Optional[GuestJson] = None
 
     def to_dict(self) -> HotspotJson:
         """A copy as a document; tests/unit/test_schema.py checks every field is here."""
@@ -120,6 +123,7 @@ class HotspotState:
             "capped": self.capped,
             "paused": self.paused,
             "block_filters": self.block_filters,
+            "guest": self.guest,
         }
         return copy.deepcopy(document)
 

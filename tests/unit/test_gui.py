@@ -393,14 +393,14 @@ class HelperTests(unittest.TestCase):
     def test_capability_rows(self) -> None:
         self.assertEqual(helpers.capability_rows(None), [])
         rows = helpers.capability_rows(documents.detect(methods={"hostapd": "needs hostapd", "nmcli": "ready"}))
-        # AP mode, AP+STA, independent channel, 5 GHz, then each method.
-        self.assertEqual([r[2] for r in rows], [True, True, False, False, False, True])
-        self.assertEqual(rows[4][1], "Needs hostapd")
+        # AP mode, AP+STA, independent channel, guest network, 5 GHz, then each method.
+        self.assertEqual([r[2] for r in rows], [True, True, False, True, False, False, True])
+        self.assertEqual(rows[5][1], "Needs hostapd")
         p2p = helpers.capability_rows(documents.detect(methods={"p2p": "ready"}))
         self.assertEqual(
             p2p[2][1:], ("Hotspot may use a different channel than your Wi-Fi (as a Wi-Fi Direct group)", True)
         )
-        self.assertEqual(p2p[4][0], "Wi-Fi Direct (own channel)")
+        self.assertEqual(p2p[5][0], "Wi-Fi Direct (own channel)")
         five = helpers.capability_rows(documents.detect(documents.capability(ap_frequencies=[2437, 5745]), methods={}))
         self.assertEqual(five[-1][0], "Hotspot on 5 GHz")
         self.assertTrue(five[-1][2])
@@ -779,6 +779,27 @@ class BackendTests(unittest.TestCase):
         self.assertIn("hostapd method", str(helpers.people_problem(data)))
         hotspot["profile"] = "travel"
         self.assertIn("another profile", str(helpers.people_problem(data)))
+
+    def test_guest_network(self) -> None:
+        off = documents.status()
+        self.assertEqual((helpers.guest_state(off), helpers.guest_problem(off, None)), ("Off", None))
+        one_network = documents.detect(documents.capability(guest_network=False))
+        self.assertIn("card", str(helpers.guest_problem(off, one_network)))
+        config = documents.status_config(guest_ssid="Visitors", profiles=["default", "travel"])
+        self.assertIn("Starts with", helpers.guest_state(documents.status(config=config)))
+        hotspot = documents.hotspot()
+        data = documents.status(hotspot=hotspot, clients=[documents.client("aa", guest=True)], config=config)
+        self.assertIn("Restart", str(helpers.guest_problem(data, documents.detect())))
+        self.assertIn("Not on", helpers.guest_state(data))
+        hotspot["notes"].append("No guest network: the driver said no.")
+        self.assertIn("the driver said no", str(helpers.guest_problem(data, None)))
+        hotspot["method"] = "p2p"
+        self.assertIn("hostapd method", str(helpers.guest_problem(data, None)))
+        hotspot["guest"] = {"interface": "g", "ssid": "Visitors", "subnet": "10.42.42.0/24", "gateway": "10.42.42.1"}
+        self.assertIsNone(helpers.guest_problem(data, documents.detect()))
+        self.assertEqual(helpers.guest_state(data), "On · 1 device")
+        hotspot["profile"] = "travel"
+        self.assertIn("another profile", str(helpers.guest_problem(data, None)))
 
     def test_blocking_sites_through_the_cli(self) -> None:
         calls: List[Tuple[Callable[[backend.TwinfiBackend], backend.Result], Tuple[str, ...]]] = [
@@ -1368,6 +1389,22 @@ class BackendTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
             self.assertTrue(self.b.remove_person("Ana").ok)
         self.assertEqual(run.call_args[0][0][2:], ["people", "remove", "--", "Ana"])
+
+    def test_guest_network_commands(self) -> None:
+        join = {"ssid": "S", "password": "p4ssword", "hidden": False}
+        out = json.dumps({"join": join, "problem": None})
+        with mock.patch.object(subprocess, "run", return_value=completed(out=out)) as run:
+            self.assertEqual(self.b.turn_on_guest("-S", "p4ssword").join, join)
+            self.assertEqual(run.call_args[0][0][2:], ["guest", "on", "--json", "--password-stdin", "--", "-S"])
+            self.assertEqual(run.call_args[1]["input"], "p4ssword\n")
+            self.b.turn_on_guest("", "")
+            self.assertEqual(run.call_args[0][0][2:], ["guest", "on", "--json"])
+            self.assertEqual(self.b.show_guest().join, join)
+            self.assertTrue(self.b.turn_off_guest().ok)
+            self.assertEqual(run.call_args[0][0][2:], ["guest", "off"])
+        needs = json.dumps({"join": join, "problem": "It needs hostapd."})
+        with mock.patch.object(subprocess, "run", return_value=completed(out=needs)):
+            self.assertEqual(self.b.turn_on_guest("", "").message, "It needs hostapd.")
 
     def test_unprivileged_reads(self) -> None:
         status, detect = documents.status(), documents.detect()

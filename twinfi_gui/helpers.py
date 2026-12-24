@@ -459,6 +459,35 @@ def people_problem(data: Status) -> Optional[Problem]:
     return None
 
 
+def guest_problem(data: Status, detect: Optional[Detect]) -> Optional[Problem]:
+    """Why there is no guest network on the air, or can't be, if so."""
+    hotspot, ssid = data["hotspot"], data["config"].get("guest_ssid")
+    cap = detect["capability"] if detect else None
+    if hotspot is not None and other_profile_runs(data):
+        about = f"It runs another profile ({hotspot['profile']}). Switch to that one on the Hotspot tab to change this."
+        return Problem("Not on this hotspot", about)
+    if cap is not None and not cap.get("guest_network", True):
+        return Problem("Not with this card", "Your Wi-Fi card can't run a second network next to its connection.")
+    if hotspot is None or ssid is None or hotspot.get("guest"):
+        return None
+    if hotspot["method"] != "hostapd":
+        return Problem("Not on this hotspot", "A guest network needs the hostapd method.")
+    failed = next((note for note in hotspot["notes"] if note.startswith("No guest network: ")), None)
+    return Problem("Not on the air", failed.partition(": ")[2] if failed else "Restart the hotspot to start it.")
+
+
+def guest_state(data: Status) -> str:
+    """The guest network in a few words, under its switch."""
+    if data["config"].get("guest_ssid") is None or other_profile_runs(data):
+        return "Off"
+    if not data["hotspot"]:
+        return "Starts with the hotspot"
+    if not data["hotspot"].get("guest"):
+        return "Not on the air"
+    guests = sum(1 for client in data["clients"] if client.get("guest"))
+    return f"On · {guests} {'device' if guests == 1 else 'devices'}"
+
+
 def people_devices(data: Status) -> Dict[str, str]:
     """Name -> the connected devices that joined with their password, as far as known: only a watcher sees it."""
     names = data["config"]["device_names"]
@@ -784,6 +813,8 @@ def client_badges(client: ClientJson, own_cap: Optional[int] = None, pass_ends: 
     """The device's limits (``own_cap``: its own data cap in MB; 0: none; None: the profile's) and
     guest pass (``pass_ends``: when, if it has one)."""
     limit, badges = client["limit_kbps"], []
+    if client.get("guest"):
+        badges.append(Badge("Guest network"))
     if client["paused"]:
         badges.append(Badge("No internet", "warning"))
     if client["capped"]:
@@ -1273,6 +1304,8 @@ def capability_rows(detect: Optional[Detect]) -> List[Tuple[str, str, bool]]:
         if cap.get("same_channel_required") and own_channel:
             subtitle += " (as a Wi-Fi Direct group)"
         rows.append(("Independent channel", subtitle, bool(own_channel)))
+    if "guest_network" in cap:
+        rows.append(("Guest network", "A second hotspot network, apart from yours", bool(cap["guest_network"])))
     if "ap_frequencies" in cap:
         # 6 GHz (from 5925 MHz) doesn't count: Linux drivers don't host there.
         five_ghz = any(5150 <= f < 5925 for f in cap["ap_frequencies"])

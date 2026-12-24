@@ -51,6 +51,7 @@ def _show_capability(target: WifiInterface, cap: HardwareCapability) -> None:
     _row("AP mode (hotspot)", cap.supports_ap)
     _row("STA mode (WiFi client)", cap.supports_sta)
     _row("AP + STA at the same time", cap.ap_sta)
+    _row("Guest network next to them", cap.guest_network)
     if cap.ap_sta:
         _row("AP on a different channel than STA", not cap.same_channel_required)
         if cap.same_channel_required:

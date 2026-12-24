@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence
 
+from twinfi_cli.net import iface
+
 HERE = Path(__file__).resolve().parent
 LAB_DIR = Path("/run/twinfi-runtime")
 ENV_FILE = LAB_DIR / "env"
@@ -330,7 +332,13 @@ def json_document(text: str) -> object:
 # ── the computer twinfi runs on ───────────────────────────────────────────────
 
 RUN_DIR = Path("/run/twinfi")
-UNITS = ("twinfi-hostapd.service", "twinfi-dnsmasq.service", "twinfi-watch.service")
+UNITS = (
+    "twinfi-hostapd.service",
+    "twinfi-dnsmasq.service",
+    "twinfi-hostapd-guest.service",
+    "twinfi-dnsmasq-guest.service",
+    "twinfi-watch.service",
+)
 # A developer's own settings and history, moved aside while the tests run.
 BACKUPS = {
     Path("/etc/twinfi"): Path("/etc/twinfi.runtime-backup"),
@@ -469,9 +477,11 @@ def scrub(lab: Lab, snapshot: Snapshot) -> None:
         except ProcessLookupError:
             pass  # it exited meanwhile
     for family in ("ip", "ip6"):
-        run(["nft", "delete", "table", family, "twinfi"], check=False)
+        for table in ("twinfi", "twinfi_guest"):
+            run(["nft", "delete", "table", family, table], check=False)
     _remove_iptables_rules()
-    run(["iw", "dev", ap_interface(lab), "del"], check=False)
+    for name in (ap_interface(lab), iface.guest_name(ap_interface(lab))):
+        run(["iw", "dev", name, "del"], check=False)
     run(["ip", "addr", "flush", "dev", lab.ap_if], check=False)
     shutil.rmtree(RUN_DIR, ignore_errors=True)
     snapshot.restore()

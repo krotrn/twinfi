@@ -45,6 +45,7 @@ def _client_row(c: ClientJson) -> str:
         f"{units.signal_quality(c['signal_dbm']) or '-':<7} {units.duration(c['connected_seconds']) or '-':<10} {limit}"
         + (" (data cap)" if c["capped"] else "")
         + (" (paused)" if c["paused"] else "")
+        + (" (guest network)" if c["guest"] else "")
     )
 
 

@@ -40,6 +40,7 @@ from ..helpers import (
     total_cap_options,
 )
 from ..protocols import Window
+from .guest import GuestPage
 from .people import PeoplePage
 from .sites import SitesPage
 from .widgets import back_button, back_on_keys
@@ -88,7 +89,8 @@ PARTS = (
             "data_cap_period",
         ),
     ),
-    Part("people", "People", "Passwords of their own, for guests or devices", "dialog-password-symbolic"),
+    Part("people", "People", "A password of their own for each person", "dialog-password-symbolic"),
+    Part("guest", "Guest network", "A second network, apart from your devices", "security-high-symbolic"),
     Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
@@ -122,6 +124,9 @@ class SettingsPage:
         self.people = PeoplePage(window)
         for group in self.people.groups:
             self.pages["people"].add(group)
+        self.guest = GuestPage(window)
+        for group in self.guest.groups:
+            self.pages["guest"].add(group)
         self._build_profiles()
         self._build_schedule()
         self._build_startup()
@@ -530,8 +535,8 @@ class SettingsPage:
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
-        self.sites.show(data)
-        self.people.show(data)
+        for part in (self.sites, self.people, self.guest):
+            part.show(data)
         self._offer_save()
 
     def _sync_data_cap(self, mb: Optional[int]) -> None:
@@ -582,6 +587,7 @@ class SettingsPage:
         for row in self._hw_rows:
             self.hardware.remove(row)
         self._hw_rows = []
+        self.guest.update_hardware(detect)
         cap = detect.get("capability") if detect else None
         if not cap:
             self.card_row.set_subtitle("No Wi-Fi card found" if detect else "Could not run detection")

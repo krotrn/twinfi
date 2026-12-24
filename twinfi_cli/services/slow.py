@@ -257,9 +257,10 @@ def _held_back(facts: Facts) -> Optional[Finding]:
 
 def _crowding(facts: Facts, channel: Channel) -> int:
     """How many loud networks of others are on ``channel``, or too near it."""
-    ours = facts.hotspot["ssid"]
+    guest = facts.hotspot.get("guest")
+    ours = (facts.hotspot["ssid"], guest["ssid"] if guest else None)
     return sum(
-        n.signal >= LOUD and not n.joined and n.ssid != ours and channels.disturbs(n.channel, channel)
+        n.signal >= LOUD and not n.joined and n.ssid not in ours and channels.disturbs(n.channel, channel)
         for n in facts.neighbours
     )
 

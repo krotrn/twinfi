@@ -16,7 +16,7 @@ from ..net.strategies import hostapd_ap, sharing
 from ..net.strategies.base import DeviceRules
 from ..schema import Config, Join, Settings
 from ..state import HotspotState
-from . import lifecycle
+from . import guest, lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +220,13 @@ def apply_device_rules() -> Optional[str]:
         _renew(st, connected, rules.addresses)
     try:
         notes = sharing.block_sites(st, rules)
-    finally:  # the ports don't depend on it
-        forwards.apply(st.ap_interface, ports)
+    finally:  # neither the ports nor the guest network depend on it
+        try:
+            forwards.apply(st.ap_interface, ports)
+        finally:
+            guest_notes = guest.follow_guest(st)
+            state_store.save(st)
+    notes += guest_notes
     return " ".join(["Applied to the running hotspot.", *notes])
 
 
@@ -238,6 +243,8 @@ def remember_person(name: str, password: Optional[str], profile: Optional[str] =
         shared = (config["profiles"][profile]["password"], join["password"] if join else None)
         if password in (*shared, *store.load_people(profile).values()):
             raise UsageError("That password is in use already: taking it away wouldn't keep anyone out.")
+        if guest.guest_has_password(config, password, profile):
+            raise UsageError("The guest network has that password: its guests could join yours. Choose another.")
         model.set_person(config, name, True, profile)
         store.save_person(config, profile, name, password)  # first: a name must not be without one
         store.save(config)
@@ -328,7 +335,7 @@ def apply_network(keys: Collection[str]) -> Optional[str]:
         return None
     applied, metered = "Applied to the running hotspot.", nm.announce_metered(config["metered"])
     if not set(keys) - {"metered"}:
-        return applied if set_metered(st, metered) else None
+        return applied if set_metered(st, metered) and _follow_guest(st) else None
     if st.method != "hostapd":
         return None
     people = _own_passwords(st, config)
@@ -345,11 +352,19 @@ def apply_network(keys: Collection[str]) -> Optional[str]:
     except SetupError as exc:
         logger.warning("%s", exc.message)
         return None
+    _follow_guest(st)
     if changed and (join["ssid"], join["password"]) != (running["ssid"], running["password"]):
         applied = f"{applied} Devices need the new name or password to join it."
     elif changed:
         applied = f"{applied} The devices join again by themselves."
     return applied
+
+
+def _follow_guest(st: HotspotState) -> bool:
+    """The guest network, after a change of the hotspot's own."""
+    guest.follow_guest(st)
+    state_store.save(st)
+    return True
 
 
 def set_metered(st: HotspotState, metered: bool) -> bool:
@@ -369,6 +384,7 @@ def set_metered(st: HotspotState, metered: bool) -> bool:
         sharing.update_dnsmasq(st, rules)  # as it was: without dnsmasq, devices have no DNS
         return False
     st.notes = [note for note in st.notes if note != METERED_NOTE] + ([METERED_NOTE] if metered else [])
+    guest.follow_guest(st)  # before guests join again
     state_store.save(st)
     for client in clients.list_clients(st):
         try:
@@ -394,7 +410,7 @@ def _renew(st: HotspotState, connected: List[clients.Client], addresses: Mapping
     owners = {address: mac for mac, address in fixed.items()}
     for client in connected:
         wrong = fixed.get(client.mac, client.ip) != client.ip or owners.get(client.ip, client.mac) != client.mac
-        if client.ip and wrong:
+        if client.ip and wrong and not client.guest:  # guests have none
             try:
                 clients.disconnect(st, client.mac, block=False)
             except TwinfiError:
