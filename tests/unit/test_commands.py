@@ -186,6 +186,7 @@ class RestartHintTests(unittest.TestCase):
             ("data_cap_period", "daily"),
             ("paused_macs", "aa:bb:cc:dd:ee:ff"),
             ("client_downtime", "aa:bb:cc:dd:ee:ff=21:00-07:00"),
+            ("client_screen_time", "aa:bb:cc:dd:ee:ff=2h"),
             ("client_caps", "aa:bb:cc:dd:ee:ff=1GB"),
         ):
             self.assertFalse(self.changed(key, value), key)
@@ -266,6 +267,9 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(
             config_cmd.display("client_downtime", {"aa:bb:cc:dd:ee:ff": "21:00-07:00 daily"}),
             "aa:bb:cc:dd:ee:ff: no internet 21:00-07:00 daily",
+        )
+        self.assertEqual(
+            config_cmd.display("client_screen_time", {"aa:bb:cc:dd:ee:ff": 90}), "aa:bb:cc:dd:ee:ff: 1 h 30 min a day"
         )
 
 

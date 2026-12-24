@@ -62,6 +62,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "HISTORY_LOCK": run / "history.lock",
         "DATA_DIR": root / "lib",
         "HISTORY": root / "lib" / "history.json",
+        "SCREEN_TIME": root / "lib" / "screen-time.json",
         "SYSTEMD_UNIT_DIR": root / "systemd",
         "LOCK_PATH": run / "lock",
         "RESUME_MARKER": run / "resume-pending",

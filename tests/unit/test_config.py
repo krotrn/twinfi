@@ -193,6 +193,32 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(model.normalize({"client_downtime": value})["client_downtime"], value)
         self.assertIsNone(model.normalize({"client_downtime": 5})["client_downtime"])
 
+    def test_client_screen_time(self) -> None:
+        a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
+        value = validate.profile_value("client_screen_time", f"{a.upper()}=2h, {b}=1h30m")
+        self.assertEqual(value, {a: 120, b: 90})
+        self.assertIsNone(validate.profile_value("client_screen_time", ""))
+        for bad in ("2h", f"{a}=", f"{a}=0", f"{a}=1d", f"{a}=24h", f"{a}=long"):
+            with self.assertRaises(UsageError, msg=bad):
+                validate.profile_value("client_screen_time", bad)
+        stored = model.normalize({"client_screen_time": {a: 120, b: 0, "bad": 5}})["client_screen_time"]
+        self.assertEqual(stored, {a: 120})
+        self.assertEqual(model.normalize({"client_screen_time": f"{a}=2h"})["client_screen_time"], {a: 120})
+        for junk in ("x", 5):
+            self.assertIsNone(model.normalize({"client_screen_time": junk})["client_screen_time"])
+
+    def test_no_internet_past_the_screen_time(self) -> None:
+        a = "aa:bb:cc:dd:ee:ff"
+        config = model.normalize({})
+        self.assertTrue(model.set_screen_time(config, a, 60))
+        self.assertFalse(model.set_screen_time(config, a, 60))
+        profile, noon = config["profiles"]["default"], datetime(2026, 1, 1, 12, 0)
+        self.assertEqual(model.offline(profile, noon), set())
+        self.assertEqual(model.offline(profile, noon, {a: 3599}), set())
+        self.assertEqual(model.offline(profile, noon, {a: 3600}), {a})
+        self.assertTrue(model.set_screen_time(config, a, None))
+        self.assertIsNone(config["client_screen_time"])
+
     def test_who_has_no_internet_now(self) -> None:
         a, b = "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"
         config = model.normalize({})

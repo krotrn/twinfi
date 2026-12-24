@@ -33,10 +33,14 @@ from ..helpers import (
     guest_passes,
     internet,
     period_tiles,
+    screen_time_options,
+    screen_time_used,
+    screen_time_value,
+    screen_times,
     typed_limit,
 )
 from ..protocols import Window
-from .widgets import Badges, CapCard, Setting, Tiles, back_button, back_on_keys
+from .widgets import Badges, CapCard, ChoiceSetting, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
 Action = Callable[[TwinfiBackend, str], Result]  # on a device, by its MAC
@@ -53,6 +57,7 @@ class DevicePage:
         self._limit_before: Optional[int] = None  # its own limit (kbit/s) and cap (MB) as saved, for Undo
         self._cap_before: Optional[int] = None
         self._downtime_before: Optional[str] = None
+        self._screen_before: Optional[int] = None
         self._client: Optional[ClientJson] = None  # as last seen: it may leave while the page is open
         self.widget = Adw.PreferencesPage()
         self._build_header()
@@ -121,16 +126,11 @@ class DevicePage:
         self.rate.connect("changed", lambda *_: self.limit_setting.offer())
         self.limit_row = Adw.ActionRow(title="Speed limit", subtitle="In Mbit/s; 0 for none")
 
-        self.cap_choices = device_cap_options(None, None)
-        self._cap_model = Gtk.StringList.new(self.cap_choices.labels)
-        self.cap = Gtk.DropDown(model=self._cap_model, valign=Gtk.Align.CENTER)
-        self.apply_cap = self._apply(self._set_cap)
-        self.cap_setting = Setting(self.apply_cap, self._chosen_cap, self._choose_cap)
-        self.cap.connect("notify::selected", lambda *_: self.cap_setting.offer())
+        self.cap = ChoiceSetting(device_cap_options(None, None), self._set_cap)
         self.cap_row = Adw.ActionRow(title="Data cap", subtitle="Slowed once it used this much")
         for row, field, button in (
             (self.limit_row, self.rate, self.apply_limit),
-            (self.cap_row, self.cap, self.apply_cap),
+            (self.cap_row, self.cap.field, self.cap.button),
         ):
             row.add_suffix(field)
             row.add_suffix(button)
@@ -151,6 +151,11 @@ class DevicePage:
         self.pause.connect("clicked", lambda *_: self._pause())
         self.pause_row = Adw.ActionRow(title="Pause internet")
         self.pause_row.add_suffix(self.pause)
+
+        self.screen_time = ChoiceSetting(screen_time_options(None), self._set_screen_time)
+        self.screen_row = Adw.ActionRow(title="Screen time")
+        self.screen_row.add_suffix(self.screen_time.field)
+        self.screen_row.add_suffix(self.screen_time.button)
 
         self.downtime = Adw.ExpanderRow(title="Downtime")
         self.down_from = EntryField("No internet from (HH:MM)")
@@ -174,6 +179,7 @@ class DevicePage:
             self.downtime.add_row(row)
         group = Adw.PreferencesGroup(title="Internet")
         group.add(self.pause_row)
+        group.add(self.screen_row)
         group.add(self.downtime)
         self.widget.add(group)
 
@@ -256,8 +262,7 @@ class DevicePage:
         if limit is not None:
             self.limit_setting.show(str(max(round(limit / 100), 1) * 100) if limit else NO_LIMIT, start)
         self.cap_row.set_visible(caps is not None)
-        self._offer_caps(own_cap, config["data_cap"])
-        self.cap_setting.show(device_cap_value(own_cap), start)
+        self.cap.show(device_cap_options(own_cap, config["data_cap"]), device_cap_value(own_cap), start)
 
         self._show_internet(client, data, connected, start)
         self.disconnect.set_sensitive(connected)
@@ -271,6 +276,12 @@ class DevicePage:
         self._paused = state.paused
         self.pause.set_label("Resume" if state.paused else "Pause")
         self.pause_row.set_subtitle(state.text)
+        limits = screen_times(data)
+        self.screen_row.set_visible(limits is not None)
+        minutes = limits.get(self.mac) if limits else None
+        self._screen_before = minutes
+        self.screen_row.set_subtitle(screen_time_used(minutes, client["screen_time_seconds"]))
+        self.screen_time.show(screen_time_options(minutes), screen_time_value(minutes), start)
         times = downtimes(data)
         self.downtime.set_visible(times is not None)
         when = times.get(self.mac) if times else None
@@ -280,22 +291,6 @@ class DevicePage:
         self.downtime_setting.show(when or "", start)
 
     # ── its settings ──────────────────────────────────────────────────────────
-
-    def _offer_caps(self, own: Optional[int], profile: Optional[int]) -> None:
-        """The caps to choose from, keeping the one chosen."""
-        choices = device_cap_options(own, profile)
-        if choices.labels == self.cap_choices.labels:
-            return
-        chosen = self._chosen_cap()
-        self.cap_choices = choices
-        self._cap_model.splice(0, self._cap_model.get_n_items(), choices.labels)
-        self._choose_cap(chosen)
-
-    def _chosen_cap(self) -> str:
-        return self.cap_choices.at(self.cap.get_selected()).value
-
-    def _choose_cap(self, value: str) -> None:
-        self.cap.set_selected(self.cap_choices.index(value))
 
     def _rename(self) -> None:
         name = self.name_setting.read()
@@ -314,7 +309,7 @@ class DevicePage:
         )
 
     def _set_cap(self) -> None:
-        value = self._chosen_cap()
+        value = self.cap.chosen()
         before = device_cap_value(self._cap_before)
         removes = value in ("", "off") and self._cap_before
         self._act(lambda b, mac: b.cap(mac, value), undo=(lambda b, mac: b.cap(mac, before)) if removes else None)
@@ -322,6 +317,13 @@ class DevicePage:
     def _pause(self) -> None:
         paused = self._paused
         self._act(lambda b, mac: b.resume(mac) if paused else b.pause(mac))
+
+    def _set_screen_time(self) -> None:
+        value, before = self.screen_time.chosen(), self._screen_before
+        undo: Optional[Action] = None
+        if value == "off" and before is not None:
+            undo = lambda b, mac: b.screen_time(mac, screen_time_value(before))  # noqa: E731
+        self._act(lambda b, mac: b.screen_time(mac, value), undo=undo)
 
     def _typed_downtime(self) -> str:
         days = self._down_days.at(self.down_days.get_selected()).value

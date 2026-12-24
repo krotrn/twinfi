@@ -718,17 +718,17 @@ def badge_texts(badges: Badges) -> List[str]:
 def check_device_cap(win: TwinfiWindow, backend: FakeBackend, mac: str, out: Path) -> None:
     """Setting the device's cap on its page: another size, none, and the profile's again."""
     device = open_device(win, mac)
-    assert device.cap_choices.at(device.cap.get_selected()).label == "750 MB", device.cap_choices.labels
-    assert device.cap_choices.at(0).label == "Profile's (1.5 GB)", device.cap_choices.labels
+    assert device.cap.choices.at(device.cap.field.get_selected()).label == "750 MB", device.cap.choices.labels
+    assert device.cap.choices.at(0).label == "Profile's (1.5 GB)", device.cap.choices.labels
     assert device.cap_use.used.get_label() == "510 MB of 750 MB used today", device.cap_use.used.get_label()
-    assert not device.apply_cap.get_sensitive(), "Apply offered with nothing changed"
+    assert not device.cap.button.get_sensitive(), "Apply offered with nothing changed"
     screenshot(win, out / "device.png")
     for value, command in (("2000", ("cap", mac, "2000")), ("off", ("cap", mac, "off")), ("", ("uncap", mac))):
-        device.cap.set_selected(device.cap_choices.index(value))
+        device.cap.choose(value)
         win.refresh()  # a refresh keeps the choice
         pump(0.3)
-        assert device.apply_cap.get_sensitive(), "Apply not offered after a change"
-        device.apply_cap.emit("clicked")
+        assert device.cap.button.get_sensitive(), "Apply not offered after a change"
+        device.cap.button.emit("clicked")
         pump(0.5)
         assert backend.ran("clients") == ("clients", *command), backend.commands
     device.back.emit("clicked")
@@ -952,6 +952,40 @@ def check_device_page(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_screen_time(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
+    """On the open device page: set a screen time, see how much is used, and remove it."""
+    page, device, config = win.clients_page, win.clients_page.device, status["config"]
+    tv, client = "12:34:56:78:9a:bc", status["clients"][0]
+    assert device.screen_row.get_subtitle() == "How long it has internet each day", device.screen_row.get_subtitle()
+    device.screen_time.choose("120m")
+    device.screen_time.button.emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "screentime", device.mac, "120m"), backend.commands
+    config["client_screen_time"], client["screen_time_seconds"] = {device.mac: 75, tv: 60}, 1800
+    win.refresh()
+    pump(0.3)
+    assert device.screen_row.get_subtitle() == "30 min of 1 h 15 min used today", device.screen_row.get_subtitle()
+    screenshot(device.pause_row.get_parent() or device.widget, out / "device-screen-time.png")
+    device.screen_time.choose("75m")  # no edit under way
+    config["client_screen_time"] = {device.mac: 100, tv: 60}  # with the CLI, meanwhile
+    win.refresh()
+    pump(0.3)
+    assert device.screen_time.chosen() == "100m" and not device.screen_time.button.get_sensitive()
+    config["client_screen_time"] = {device.mac: 75, tv: 60}
+    win.refresh()
+    pump(0.3)
+    device.screen_time.choose("off")
+    device.screen_time.button.emit("clicked")
+    pump(0.5)
+    press_toast(win, "Undo")
+    assert backend.ran("clients") == ("clients", "screentime", device.mac, "75m"), backend.commands
+    assert set(page.screen_times.rows) == {tv}, "that of a connected device shows on its page"
+    page.screen_times.buttons[tv].emit("clicked")
+    pump(0.5)
+    assert backend.ran("clients") == ("clients", "screentime", tv, "off"), backend.commands
+    config["client_screen_time"], client["screen_time_seconds"] = None, None
+
+
 def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Path) -> None:
     """Taking the open device's internet now and at set times, and what the list keeps for others."""
     page, device, config = win.clients_page, win.clients_page.device, status["config"]
@@ -969,6 +1003,8 @@ def check_pause(win: TwinfiWindow, backend: FakeBackend, status: Status, out: Pa
     pump(0.5)
     want = ("clients", "downtime", device.mac, "21:30-07:00", "--days", "mon-thu,sun")
     assert backend.ran("clients") == want, backend.commands
+
+    check_screen_time(win, backend, status, out)
 
     config["paused_macs"], client["paused"] = [device.mac, tv], True
     config["client_downtime"] = {device.mac: "21:30-07:00 mon-thu,sun", tv: "13:00-14:00 tue"}

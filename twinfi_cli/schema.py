@@ -40,6 +40,7 @@ class Settings(TypedDict):
     client_limits: Optional[Dict[str, int]]  # MAC -> kbit/s
     paused_macs: Optional[List[str]]  # devices without internet until resumed
     client_downtime: Optional[Dict[str, str]]  # MAC -> when it has no internet: "21:00-07:00 daily"
+    client_screen_time: Optional[Dict[str, int]]  # MAC -> minutes of internet it has a day
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
@@ -156,6 +157,12 @@ class UsageRecord(TypedDict):
     seconds: Optional[int]  # how long that connection had lasted then; None if the driver doesn't say
 
 
+class ScreenTimeFile(TypedDict):
+    """How long devices with a screen time used the internet each day (the watcher's paths.SCREEN_TIME)."""
+
+    days: Dict[str, Dict[str, int]]  # local date (YYYY-MM-DD) -> MAC -> seconds that day
+
+
 class HistoryFile(TypedDict):
     """What each device used, day by day (the watcher's paths.HISTORY)."""
 
@@ -209,7 +216,8 @@ class ClientJson(TypedDict):
     # this connection's download + upload without one); None where the driver doesn't say.
     used_bytes: Optional[int]
     capped: bool  # slowed for passing the data_cap or the total_cap
-    paused: bool  # has no internet now: paused, or in its downtime
+    paused: bool  # has no internet now: paused, in its downtime, or its screen time is used up
+    screen_time_seconds: Optional[int]  # how long it used the internet today; None without a screen time
     cap_bytes: Optional[int]  # its data cap: its own, else the profile's; None: none
     cap_used_bytes: Optional[int]  # what counts against it; None without a cap, or if not known
 

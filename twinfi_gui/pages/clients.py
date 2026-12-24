@@ -29,6 +29,8 @@ from ..helpers import (
     guest_passes,
     paused_devices,
     saved_device,
+    screen_time_value,
+    screen_times,
     signal_icon,
 )
 from ..protocols import Window
@@ -196,6 +198,14 @@ class ClientsPage:
             lambda mac: backend.downtime(mac, "off", ""),
             lambda mac, when: backend.downtime(mac, *when.split(" ", 1)),
         )
+        self.screen_times = SavedGroup(
+            self.window,
+            "Screen time",
+            "Devices that aren't connected, and how long they have internet each day.",
+            "Remove screen time",
+            lambda mac: backend.screen_time(mac, "off"),
+            backend.screen_time,
+        )
         self.limits = SavedGroup(
             self.window,
             "Speed limits",
@@ -219,7 +229,7 @@ class ClientsPage:
             "Call off",
             lambda mac: backend.guest(mac, "off"),
         )
-        self.saved = (self.paused, self.downtimes, self.limits, self.caps, self.passes)
+        self.saved = (self.paused, self.screen_times, self.downtimes, self.limits, self.caps, self.passes)
 
     # ── one device's page ─────────────────────────────────────────────────────
 
@@ -296,9 +306,14 @@ class ClientsPage:
         limits = (data["config"]["client_limits"] if data else None) or {}
         paused = (paused_devices(data) if data else None) or []
         times = (downtimes(data) if data else None) or {}
+        lengths = (screen_times(data) if data else None) or {}
         for group, saved in (
             (self.paused, {mac: Saved("Paused", "") for mac in paused}),
             (self.downtimes, {mac: Saved(downtime_text(when), when) for mac, when in times.items()}),
+            (
+                self.screen_times,
+                {mac: Saved(f"{units.duration(m * 60)} a day", screen_time_value(m)) for mac, m in lengths.items()},
+            ),
             (self.limits, {mac: Saved(f"Limited to {format_rate(k)}", str(k)) for mac, k in limits.items()}),
             (
                 self.caps,

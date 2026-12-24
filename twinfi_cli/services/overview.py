@@ -87,6 +87,15 @@ def count_caps(config: Config, live: HotspotState, connected: Sequence[clients.C
         client.cap_used_bytes = _used_today(used, day) if daily else client.used_bytes
 
 
+def count_screen_time(config: Config, live: HotspotState, connected: Sequence[clients.Client]) -> None:
+    """Fill in how long each device with a screen time used the internet today."""
+    limits = model.profile_or_active(config, live.profile)["client_screen_time"] or {}
+    used = state_store.load_screen_time(_now().date()) if limits else {}
+    for client in connected:
+        if client.mac in limits:
+            client.screen_time_seconds = used.get(client.mac, 0)
+
+
 def total_cap(
     config: Config, live: HotspotState, counted: Mapping[str, int], connected: Sequence[ClientJson]
 ) -> Tuple[Optional[int], Optional[int]]:
@@ -109,6 +118,7 @@ def status() -> Status:
     found = clients.list_clients(live, config["device_names"], counted) if live else []
     if live:
         count_caps(config, live, found)
+        count_screen_time(config, live, found)
     connected = [client.to_dict() for client in found]
     cap, cap_used = total_cap(config, live, counted, connected) if live else (None, None)
     return {

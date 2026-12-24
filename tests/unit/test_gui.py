@@ -710,6 +710,21 @@ class BackendTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 helpers.downtime_times(on, off)
 
+    def test_screen_time(self) -> None:
+        for value in helpers.screen_time_options(75).values:  # as the CLI takes them
+            self.assertEqual(value == "off" or helpers.screen_time_value(validate.screen_time(value)) == value, True)
+        self.assertIn("1 h 15 min a day", helpers.screen_time_options(75).labels)
+        self.assertEqual(helpers.screen_time_value(None), "off")
+        self.assertEqual(helpers.screen_time_used(None, None), "How long it has internet each day")
+        self.assertEqual(helpers.screen_time_used(60, None), "Then no internet until midnight")
+        self.assertEqual(helpers.screen_time_used(60, 1500), "25 min of 1 h used today")
+        self.assertEqual(helpers.screen_time_used(60, 3600), "Used up: no internet until midnight")
+        config = documents.status_config(client_screen_time={"aa": 60}, client_downtime={"aa": "21:00-07:00 daily"})
+        data = documents.status(hotspot=documents.hotspot(), config=config)
+        for used, why in ((3600, "screen time is used up"), (60, "In its downtime")):
+            client = documents.client("aa", paused=True, screen_time_seconds=used)
+            self.assertIn(why, helpers.internet(data, client).text)
+
     def test_whether_a_device_has_internet(self) -> None:
         def of(
             paused: bool,
@@ -748,6 +763,8 @@ class BackendTests(unittest.TestCase):
                 "Downtime set.",
             ),
             (lambda b: b.downtime("aa", "off", ""), ("downtime", "aa", "off"), "Downtime removed."),
+            (lambda b: b.screen_time("aa", "2h"), ("screentime", "aa", "2h"), "Screen time set."),
+            (lambda b: b.screen_time("aa", "off"), ("screentime", "aa", "off"), "Screen time removed."),
         ]
         for call, args, message in calls:
             with self.subTest(args), mock.patch.object(backend.TwinfiBackend, "privileged") as run:
@@ -756,6 +773,9 @@ class BackendTests(unittest.TestCase):
         still = backend.Result(True, "x", stdout="It still has downtime: no internet 21:00-07:00 daily.")
         with mock.patch.object(backend.TwinfiBackend, "privileged", return_value=still):
             self.assertIn("downtime", backend.TwinfiBackend().resume("aa").message)
+        still = backend.Result(True, "x", stdout="Its screen time for today is used up: no internet until midnight.")
+        with mock.patch.object(backend.TwinfiBackend, "privileged", return_value=still):
+            self.assertIn("until midnight", backend.TwinfiBackend().resume("aa").message)
 
     def test_guest_passes(self) -> None:
         ends = "2030-01-02T18:00:00+00:00"

@@ -222,14 +222,41 @@ def downtime(value: str) -> str:
     return str(window.parse(times, days or None))
 
 
-def pass_length(value: str) -> int:
-    """How long a guest pass lasts, in minutes: "90m", "3h", "1h30m", "2d"; a bare number is minutes."""
+def _length(value: str) -> int:
+    """A length of time in minutes, as :func:`pass_length` takes it; 0 if it isn't one."""
     text = re.sub(r"\s+", "", value.lower())
     if text.isascii() and text.isdigit():
         text += "m"
     match = _PASS_RE.match(text) if text.isascii() else None
     days, hours, mins = (int(part or 0) for part in match.groups()) if match else (0, 0, 0)
-    minutes = days * 24 * 60 + hours * 60 + mins
+    return days * 24 * 60 + hours * 60 + mins
+
+
+def screen_time(value: str) -> int:
+    """How long a device has internet each day, in minutes: "90m", "2h", "1h30m"; a bare number is minutes."""
+    minutes = _length(value)
+    if not 1 <= minutes < 24 * 60:
+        raise UsageError(f"A screen time is from 1 minute to less than a day, such as 45m, 2h or 1h30m, not {value!r}.")
+    return minutes
+
+
+def screen_time_map(value: str) -> Optional[Dict[str, int]]:
+    """``MAC=LENGTH`` pairs separated by commas or spaces, each device's minutes of internet a day;
+    empty means none."""
+    found: Dict[str, int] = {}
+    for item in (part.strip() for part in re.split(r",|\s+(?=\S+=)", value.strip())):
+        if not item:
+            continue
+        address, sep, length = item.partition("=")
+        if not sep:
+            raise UsageError(f"Expected MAC=LENGTH, got {item!r}.", hints=["For example: aa:bb:cc:dd:ee:ff=2h"])
+        found[mac(address)] = screen_time(length)
+    return found or None
+
+
+def pass_length(value: str) -> int:
+    """How long a guest pass lasts, in minutes: "90m", "3h", "1h30m", "2d"; a bare number is minutes."""
+    minutes = _length(value)
     if not 1 <= minutes <= PASS_MAX_MINUTES:
         raise UsageError(f"A guest pass lasts from 1 minute to 30 days, such as 90m, 3h or 2d, not {value!r}.")
     return minutes
@@ -349,6 +376,7 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "client_caps": cap_map,
     "paused_macs": mac_list,
     "client_downtime": downtime_map,
+    "client_screen_time": screen_time_map,
     "guest_passes": pass_map,
 }
 

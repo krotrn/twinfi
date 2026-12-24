@@ -865,6 +865,92 @@ class DowntimeTests(unittest.TestCase):
         self.sync.assert_not_called()
 
 
+class ScreenTimeTests(unittest.TestCase):
+    """Time counts while a device really uses the internet, up to its screen time."""
+
+    TV, PHONE = "11:22:33:44:55:66", "aa:bb:cc:dd:ee:ff"
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        paths.RUN_DIR.mkdir(exist_ok=True)
+        self.addCleanup(mock.patch.stopall)
+        mock.patch("sys.stdout").start()
+        self.watcher, self.mem, self.st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state()
+        self.addCleanup(lambda: watch.release_history(self.mem))
+        state_store.save(self.st)
+        config = store.load()
+        model.set_screen_time(config, self.TV, 1)
+        store.save(config)
+        self.day = date(2026, 1, 1)
+
+    def look(self, tv: int, phone: int = 0, ago: float = 30.0) -> Dict[str, int]:
+        """A count ``ago`` seconds after the last, with the bytes each device has used; today's record."""
+        self.mem.usage_checked = time.monotonic() - ago
+        radio = {
+            mac: clients.StationStats(download_bytes=used, upload_bytes=0)
+            for mac, used in ((self.TV, tv), (self.PHONE, phone))
+        }
+        with (
+            mock.patch.object(clients, "stations", return_value=radio),
+            mock.patch.object(watch, "today", side_effect=lambda: self.day),
+        ):
+            self.watcher._count_usage(self.st, self.mem)
+        return state_store.load_screen_time(self.day)
+
+    def test_only_use_counts_and_only_of_devices_with_a_screen_time(self) -> None:
+        self.assertEqual(self.look(50_000_000), {})  # the first look: used when isn't known
+        self.assertEqual(self.look(50_001_000), {})  # connected, but nobody uses it
+        self.assertEqual(self.look(60_000_000, phone=9_000_000), {self.TV: 30})
+        self.assertEqual(self.look(70_000_000), {self.TV: 60})
+
+    def test_a_gap_isnt_time_used(self) -> None:
+        self.look(1)
+        self.assertEqual(self.look(90_000_000, ago=3600), {})  # the computer slept
+
+    def test_a_paused_device_uses_none(self) -> None:
+        self.look(1)
+        self.st.paused = {self.TV: 45056}
+        self.assertEqual(self.look(90_000_000), {})
+
+    def test_a_new_day_starts_again(self) -> None:
+        self.look(1)
+        self.look(10_000_000)
+        self.day = date(2026, 1, 2)
+        self.assertEqual(state_store.load_screen_time(self.day), {})
+        self.assertEqual(self.look(20_000_000), {self.TV: 30})
+
+    def test_a_wrong_clock_doesnt_lose_the_day(self) -> None:
+        self.look(1)
+        self.look(10_000_000)
+        for wrong in (date(1970, 1, 1), date(2025, 12, 30), date(2030, 1, 1), date(1970, 1, 1)):  # until NTP answers
+            self.day = wrong
+            self.look(20_000_000)
+            self.look(30_000_000 + wrong.year * 1_000_000)
+        self.day = date(2026, 1, 1)
+        self.assertEqual(state_store.load_screen_time(self.day), {self.TV: 30})
+
+    def test_a_full_disk_leaves_the_data_caps_working(self) -> None:
+        self.look(1)
+        with (
+            mock.patch.object(state_store, "save_screen_time", side_effect=OSError("No space left")),
+            mock.patch.object(output, "warn") as warned,
+        ):
+            self.look(10_000_000)
+        self.assertIn("No space left", warned.call_args.args[0])
+        self.assertEqual(state_store.load_usage()[self.TV]["last"], 10_000_000)
+
+    def test_then_it_has_no_internet(self) -> None:
+        self.look(1)
+        self.look(10_000_000)
+        self.look(20_000_000)
+        with (
+            mock.patch.object(live, "local_now", return_value=datetime(2026, 1, 1, 20, 0)),
+            mock.patch.object(hotspot, "sync_paused", return_value=([self.TV], [], {})) as sync,
+        ):
+            self.watcher._follow_downtime(self.st, self.mem)
+        sync.assert_called_once_with()
+
+
 class DataCapTests(unittest.TestCase):
     PHONE = "aa:bb:cc:dd:ee:ff"
 

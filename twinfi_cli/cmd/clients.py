@@ -59,6 +59,8 @@ def cmd_clients(args: Args) -> int:
         return _guest(args.client, args.length)
     if action == "downtime":
         return _downtime(args.client, args.window, args.days)
+    if action == "screentime":
+        return _screen_time(args.client, args.length)
     if action in ("cap", "uncap", "pause", "resume"):
         return _saved_change(action, required(args.client, "the client (MAC, IP or hostname)"), args)
     change = _CHANGES.get(action)
@@ -114,7 +116,10 @@ def _pause(client: str, pause: bool) -> int:
         failed = hotspot.sync_paused()[2].get(mac)
         if pause and failed and changed:  # don't claim, now or at the next start, what can't be done
             hotspot.remember_paused(mac, False, profile)
-        when = (model.profile_or_active(store.load(), profile)["client_downtime"] or {}).get(mac)
+        settings = model.profile_or_active(store.load(), profile)
+        when = (settings["client_downtime"] or {}).get(mac)
+        minutes = (settings["client_screen_time"] or {}).get(mac)
+        spent = hotspot.screen_time_today().get(mac, 0)
     if pause and failed:
         raise SetupError(failed, hints=["Needs tc flower support in the kernel (cls_flower, act_police)."])
     if pause:
@@ -125,6 +130,8 @@ def _pause(client: str, pause: bool) -> int:
         output.info(f"{mac} wasn't paused.")
     if not pause and when:
         output.info(f"It still has downtime: no internet {when}.")
+    if not pause and minutes is not None and spent >= minutes * 60:
+        output.info("Its screen time for today is used up: no internet until midnight.")
     return 0
 
 
@@ -155,6 +162,37 @@ def _downtime(client: Optional[str], times: Optional[str], days: Optional[str]) 
     if message:
         output.info(message)
     config_cmd.warn_unwatched(["client_downtime"] if when else [])
+    return 0
+
+
+def _screen_time(client: Optional[str], length: Optional[str]) -> int:
+    """Set how long a device has internet each day (``length`` "2h"; "off": no limit), or list the devices'."""
+    if client is None:
+        running = hotspot.current()
+        settings = model.profile_or_active(store.load(), running.profile if running else None)
+        found, spent = settings["client_screen_time"] or {}, hotspot.screen_time_today()
+        for mac, limit in found.items():
+            output.detail(f"{mac}  {units.duration(limit * 60)} a day, {units.duration(spent.get(mac, 0))} used today")
+        if not found:
+            output.info("No device has a screen time. Set it with: sudo twinfi clients screentime DEVICE 2h")
+        return 0
+    text = required(length, "how long a day, such as 2h (or off)")
+    minutes = None if text.strip().lower() == "off" else validate.screen_time(text)
+    hotspot.require_root("Setting screen time")
+    with lock.command_lock("clients"):
+        mac = _mac_of(client)
+        running = hotspot.current()
+        changed = hotspot.remember_screen_time(mac, minutes, running.profile if running else None)
+        message = hotspot.apply_paused()
+    if minutes is not None:
+        output.ok(f"{mac} has {units.duration(minutes * 60)} of internet a day, then none until midnight")
+    elif changed:
+        output.ok(f"{mac} has no screen time any more")
+    else:
+        output.info(f"{mac} had no screen time.")
+    if message:
+        output.info(message)
+    config_cmd.warn_unwatched(["client_screen_time"] if minutes else [])
     return 0
 
 

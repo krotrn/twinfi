@@ -233,7 +233,10 @@ IPv6 is dropped, and what isn't IP (the WPA handshake, ARP) isn't touched, so
 the device stays connected. Their priorities (`PAUSE_BASE`) come before the
 speed limits', whose filters end the lookup. `model.offline()` says who should
 have none now: `paused_macs`, and the devices in their `client_downtime`
-(`config/window.py`, which the schedule uses too). `live.sync_paused()` brings
+(`config/window.py`, which the schedule uses too) or past their
+`client_screen_time`. The watcher counts that (`watch._count_screen_time()`): a
+look at which a device moved more than background traffic adds the time since the
+last one to `paths.SCREEN_TIME`, today's record, kept across reboots. `live.sync_paused()` brings
 the hotspot in line with it: after a change, and every
 `watch.PAUSE_CHECK_SECONDS` in the watcher when something differs. A start
 pauses them before it reports the hotspot as up.
@@ -422,7 +425,7 @@ tray/         system tray icon over Gio D-Bus (no GTK): item.py the
 pages/        one class per tab, each builds its widgets and exposes update(data)
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows that open the device's page, blocked list, what is saved for devices not connected (SavedGroup)
-  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, downtime, guest pass, disconnect, block
+  device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, screen time, downtime, guest pass, disconnect, block
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button

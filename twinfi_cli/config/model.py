@@ -10,7 +10,8 @@ Shape on disk (config.json, world-readable)::
                                "data_cap_period": "session", "total_cap": null, "total_cap_action": "slow",
                                "allowed_macs": null, "blocked_macs": null,
                                "client_limits": null, "client_caps": null, "guest_passes": null,
-                               "paused_macs": null, "client_downtime": null}},
+                               "paused_macs": null, "client_downtime": null,
+                               "client_screen_time": null}},
       "device_names": {"aa:bb:cc:dd:ee:ff": "Mom's phone"}
     }
 
@@ -54,6 +55,7 @@ PROFILE_KEYS = (
     "client_caps",
     "paused_macs",
     "client_downtime",
+    "client_screen_time",
     "guest_passes",
 )
 
@@ -78,10 +80,11 @@ DEFAULT_PROFILE: Profile = {
     "total_cap": None,  # MB all devices may use together, in the same period; None: no cap
     "total_cap_action": "slow",  # past total_cap the watcher slows every device; "stop": it stops the hotspot
     "allowed_macs": None,  # None: anyone with the password; else only these devices
-    "blocked_macs": None,  # devices refused even with the password (hostapd)
+    "blocked_macs": None,  # devices kept out even with the password
     "client_limits": None,  # {mac: kbps}: speed limits, upload and download
     "paused_macs": None,  # devices without internet until resumed; they stay connected
     "client_downtime": None,  # {mac: "21:00-07:00 daily"}: when a device has no internet, local time
+    "client_screen_time": None,  # {mac: minutes}: how long a device has internet each day
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
 }
@@ -182,6 +185,22 @@ def _downtime(val: object) -> Optional[Dict[str, str]]:
     return found or None
 
 
+def _screen_time(val: object) -> Optional[Dict[str, int]]:
+    """MAC -> minutes a day, without the entries that aren't valid."""
+    if isinstance(val, str):
+        try:
+            return validate.screen_time_map(val)
+        except UsageError:
+            return None
+    found: Dict[str, int] = {}
+    for mac, minutes in val.items() if isinstance(val, dict) else ():
+        try:
+            found[validate.mac(str(mac))] = validate.screen_time(str(minutes))
+        except UsageError:
+            continue
+    return found or None
+
+
 def _caps(val: object) -> Optional[Dict[str, int]]:
     if isinstance(val, dict):
         val = ",".join(f"{mac}={size or 'off'}" for mac, size in val.items())
@@ -247,6 +266,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "client_caps": _caps(raw("client_caps")),
         "paused_macs": _mac_list(raw("paused_macs")),
         "client_downtime": _downtime(raw("client_downtime")),
+        "client_screen_time": _screen_time(raw("client_screen_time")),
         "guest_passes": _passes(raw("guest_passes")),
     }
 
@@ -333,6 +353,7 @@ def settings_of(profile: Settings) -> Settings:
         "client_caps": profile["client_caps"],
         "paused_macs": profile["paused_macs"],
         "client_downtime": profile["client_downtime"],
+        "client_screen_time": profile["client_screen_time"],
         "guest_passes": profile["guest_passes"],
     }
 
@@ -482,11 +503,32 @@ def set_downtime(config: Config, mac: str, when: Optional[str], profile_name: Op
     return True
 
 
-def offline(profile: Settings, now: datetime) -> Set[str]:
-    """The devices without internet at ``now`` (local time): paused, or in their downtime."""
-    return set(profile["paused_macs"] or []) | {
-        mac for mac, when in (profile["client_downtime"] or {}).items() if window.parse(*when.split(" ", 1)).covers(now)
-    }
+def set_screen_time(config: Config, mac: str, minutes: Optional[int], profile_name: Optional[str] = None) -> bool:
+    """How many minutes a day a device has internet (None: no limit), in ``profile_name`` if it
+    exists, else the active profile; True if that changed it."""
+    mac = validate.mac(mac)
+    profile = _profile_named(config, profile_name)
+    current = dict(profile.get("client_screen_time") or {})
+    if current.get(mac) == minutes:
+        return False
+    if minutes is None:
+        current.pop(mac, None)
+    else:
+        current[mac] = minutes
+    profile["client_screen_time"] = current or None
+    _resync(config)
+    return True
+
+
+def offline(profile: Settings, now: datetime, used: Optional[Mapping[str, int]] = None) -> Set[str]:
+    """The devices without internet at ``now`` (local time): paused, in their downtime, or past their
+    screen time, by the seconds they ``used`` that day."""
+    downtime, screen_time = profile["client_downtime"] or {}, profile["client_screen_time"] or {}
+    return (
+        set(profile["paused_macs"] or [])
+        | {mac for mac, when in downtime.items() if window.parse(*when.split(" ", 1)).covers(now)}
+        | {mac for mac, minutes in screen_time.items() if (used or {}).get(mac, 0) >= minutes * 60}
+    )
 
 
 def set_pass(config: Config, mac: str, until: Optional[datetime], profile_name: Optional[str] = None) -> bool:

@@ -80,8 +80,8 @@ Verdict
   them: automatic for Wi-Fi Direct on Intel cards, `width=wide` elsewhere. It
   steps down when the driver refuses.
 - **Client management**: list, disconnect, pause and speed-limit devices in
-  any mode, and give them downtime (no internet after 21:00, say) or a data
-  cap, or block them; in hostapd mode, let only the devices you list
+  any mode, and give them a daily screen time, downtime (no internet after
+  21:00, say) or a data cap, or block them; in hostapd mode, let only the devices you list
   join.
 - **Hidden network** option, and a QR code to join (`twinfi qr` or the app).
 - **Safe by default**: a random password on first start (never a shared
@@ -213,6 +213,7 @@ Settings:
 | `guest_passes` | `MAC=TIME` list | Devices that may join until a time, then are blocked; easier with `twinfi clients guest` (see below) |
 | `paused_macs` | MAC list | Devices without internet until resumed; easier with `twinfi clients pause` (see below) |
 | `client_downtime` | `MAC=FROM-UNTIL [DAYS]` list | When a device has no internet, such as `aa:bb:cc:dd:ee:ff=21:00-07:00 mon-fri`; easier with `twinfi clients downtime` (see below) |
+| `client_screen_time` | `MAC=LENGTH` list | How long a device has internet each day, such as `aa:bb:cc:dd:ee:ff=2h`; easier with `twinfi clients screentime` (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -328,10 +329,24 @@ twinfi clients downtime                           # who has downtime
 sudo twinfi clients downtime tablet off
 ```
 
+Or give it a screen time, so many hours of internet a day. Once they are used,
+it has none until midnight (this computer's time):
+
+```bash
+sudo twinfi clients screentime tablet 2h          # also 45m, 1h30m
+twinfi clients screentime                         # who has one, and how much is used
+sudo twinfi clients screentime tablet off
+```
+
+Time counts only while the device really uses the internet: a phone in a pocket
+that checks for messages uses none. It is kept across restarts of the hotspot
+and the computer. A device that changes its MAC address counts as a new one.
+
 The device stays connected and keeps its address, so it doesn't look for
 another network, but nothing it sends or receives gets through. This works in
 every mode; the kernel needs `tc` with `cls_flower`, as speed limits do. The
-watcher begins and ends downtime, so it needs the service or systemd.
+watcher begins and ends downtime and counts screen time, so both need the
+service or systemd.
 
 Phones often use a random MAC per network: look up the one they use for your
 hotspot (Android: *Wi-Fi → your hotspot → Privacy*, or set it to the device
@@ -418,8 +433,8 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Devices**: everything connected, with each device's speed now and which one
   uses the most. Choose a device for its own page: its
   signal and data, how much of its data cap it used, and its name, speed
-  limit, data cap, pausing its internet, downtime, guest pass, disconnecting
-  and blocking. Blocked devices can be unblocked here, and what is saved for
+  limit, data cap, pausing its internet, screen time, downtime, guest pass,
+  disconnecting and blocking. Blocked devices can be unblocked here, and what is saved for
   devices that aren't connected removed. Blocking a device or removing a limit
   offers *Undo*. When a
   device joins, or is slowed for using its data cap, the app says which one,

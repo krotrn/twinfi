@@ -351,6 +351,38 @@ def downtimes(data: Status) -> Optional[Dict[str, str]]:
     return None if _other_profile_runs(data) else data["config"]["client_downtime"] or {}
 
 
+SCREEN_TIME_PRESETS = (30, 60, 90, 120, 180, 240, 360)  # minutes
+
+
+def screen_time_value(minutes: Optional[int]) -> str:
+    """A device's screen time as a choice, and as the CLI takes it: "off", or minutes."""
+    return "off" if minutes is None else f"{minutes}m"
+
+
+def screen_time_options(minutes: Optional[int]) -> Choices:
+    """A device's screen time; one set with the CLI (``minutes``) is kept as a choice."""
+    lengths = sorted(set(SCREEN_TIME_PRESETS) | ({minutes} if minutes else set()))
+    return Choices(
+        [Choice("off", "No limit"), *(Choice(screen_time_value(m), f"{units.duration(m * 60)} a day") for m in lengths)]
+    )
+
+
+def screen_times(data: Status) -> Optional[Dict[str, int]]:
+    """MAC -> its minutes of internet a day, in the running profile; None if they aren't known."""
+    return None if _other_profile_runs(data) else data["config"]["client_screen_time"] or {}
+
+
+def screen_time_used(minutes: Optional[int], used: Optional[int]) -> str:
+    """How much of its ``minutes`` a day the device ``used`` today (seconds), in a line."""
+    if minutes is None:
+        return "How long it has internet each day"
+    if used is None:
+        return "Then no internet until midnight"
+    if used >= minutes * 60:
+        return "Used up: no internet until midnight"
+    return f"{units.duration(used)} of {units.duration(minutes * 60)} used today"
+
+
 def paused_devices(data: Status) -> Optional[List[str]]:
     """The devices you paused, in the running profile; None if they aren't known."""
     return None if _other_profile_runs(data) else data["config"]["paused_macs"] or []
@@ -371,6 +403,9 @@ def internet(data: Status, client: ClientJson, connected: bool = True) -> Intern
     if client["mac"] in paused:
         return Internet(True, "No internet until you resume it")
     when = (downtimes(data) or {}).get(client["mac"])
+    minutes, used = (screen_times(data) or {}).get(client["mac"]), client["screen_time_seconds"]
+    if client["paused"] and minutes and used is not None and used >= minutes * 60:
+        return Internet(False, "Its screen time is used up: no internet until midnight")
     if client["paused"] and when:
         return Internet(False, f"In its downtime: no internet until {when.split()[0].split('-')[1]}")
     return Internet(False, _PAUSE_TEXT)

@@ -215,6 +215,31 @@ class StatusOutputTests(FakeWorldTestCase):
         with mock.patch("os.access", return_value=False):  # another user: one is there, whoever's
             self.assertTrue(self.status_json()["config"]["configured"])
 
+    def test_device_screen_time(self) -> None:
+        self.assertIn("No device has a screen time", self.twinfi("clients", "screentime")[1])
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.update_world(stations=[{"mac": PHONE}])
+        code, out, err = self.twinfi("clients", "screentime", PHONE, "2h")
+        self.assertEqual(code, 0, err)
+        self.assertIn("2 h of internet a day", out)
+        client = self.status_json()["clients"][0]
+        self.assertEqual((client["paused"], client["screen_time_seconds"]), (False, 0))
+        state_store.save_screen_time(datetime.now().date(), {PHONE: 7200})
+        self.assertIn("2 h used today", self.twinfi("clients", "screentime")[1])
+        self.twinfi("stop")
+        self.twinfi("start")  # which gives no new time
+        client = self.status_json()["clients"][0]
+        self.assertEqual((client["paused"], client["screen_time_seconds"]), (True, 7200))
+        self.assertIn("used up", self.twinfi("clients", "resume", PHONE)[1])  # why it still has none
+        self.twinfi("clients", "screentime", PHONE, "3h")
+        self.assertFalse(self.status_json()["clients"][0]["paused"])
+        self.assertEqual(self.twinfi("clients", "screentime", PHONE, "off")[0], 0)
+        self.assertIsNone(self.status_json()["clients"][0]["screen_time_seconds"])
+        self.assertIn("had no screen time", self.twinfi("clients", "screentime", PHONE, "off")[1])
+        self.assertEqual(self.twinfi("clients", "screentime", PHONE)[0], 2)
+        self.assertEqual(self.twinfi("clients", "screentime", PHONE, "2d")[0], 2)
+        self.twinfi("stop")
+
     def test_device_downtime(self) -> None:
         self.assertIn("No device has downtime", self.twinfi("clients", "downtime")[1])
         self.assertEqual(self.twinfi("start")[0], 0)

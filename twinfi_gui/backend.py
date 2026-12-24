@@ -252,7 +252,15 @@ class TwinfiBackend:
         result = self.privileged("clients", "resume", client, success="The device has internet again.")
         if result.ok and "still has downtime" in result.stdout:
             result.message = "Resumed. The device still has no internet in its downtime."
+        elif result.ok and "screen time for today is used up" in result.stdout:
+            result.message = "Resumed. Its screen time is used up, so it has no internet until midnight."
         return result
+
+    def screen_time(self, client: str, length: str) -> Result:
+        """How long a device has internet each day ("120m"; "off": no limit)."""
+        success = "Screen time removed." if length == "off" else "Screen time set."
+        result = self.privileged("clients", "screentime", client, length, success=success)
+        return result if length == "off" else self._watched(result)
 
     def downtime(self, client: str, times: str, days: str) -> Result:
         """A device has no internet at ``times`` ("21:00-07:00"; "off": it always has it) on ``days``."""

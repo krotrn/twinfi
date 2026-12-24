@@ -287,7 +287,7 @@ def _restore_limits(st: HotspotState, limits: Dict[str, int]) -> None:
 
 def _pause_offline(st: HotspotState, config: Config) -> None:
     """Take the internet from the devices that shouldn't have it now; say where that failed."""
-    for mac in sorted(model.offline(config, live.local_now())):
+    for mac in sorted(live.offline_now(config)):
         try:
             clients.pause(st, mac)
         except TwinfiError as exc:

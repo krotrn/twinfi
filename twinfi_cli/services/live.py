@@ -10,7 +10,7 @@ from .. import state as state_store
 from ..config import model, store
 from ..core.errors import TwinfiError, UsageError
 from ..net import clients
-from ..schema import Config
+from ..schema import Config, Settings
 from ..state import HotspotState
 from . import lifecycle
 
@@ -140,9 +140,29 @@ def local_now() -> datetime:
     return datetime.now()
 
 
+def remember_screen_time(mac: str, minutes: Optional[int], profile: Optional[str] = None) -> bool:
+    """Set how long a device has internet each day (None: no limit), as remember_paused."""
+    config = store.load()
+    changed = model.set_screen_time(config, mac, minutes, profile)
+    if changed:
+        store.save(config)
+    return changed
+
+
+def offline_now(profile: Settings) -> Set[str]:
+    """The devices without internet now, by the settings of ``profile`` (see model.offline)."""
+    now = local_now()
+    return model.offline(profile, now, state_store.load_screen_time(now.date()))
+
+
+def screen_time_today() -> Dict[str, int]:
+    """MAC -> the seconds it used the internet today, of the devices with a screen time."""
+    return state_store.load_screen_time(local_now().date())
+
+
 def sync_paused() -> Tuple[List[str], List[str], Dict[str, str]]:
-    """Take the internet from the devices that shouldn't have it now (paused, or in their downtime,
-    by the profile the hotspot runs), and give it back to the others.
+    """Take the internet from the devices that shouldn't have it now (see offline_now, by the
+    profile the hotspot runs), and give it back to the others.
 
     Returns the devices paused, those resumed and those that couldn't be paused, with why.
     The caller holds the command lock.
@@ -150,7 +170,7 @@ def sync_paused() -> Tuple[List[str], List[str], Dict[str, str]]:
     st = lifecycle.current()
     if st is None:
         return [], [], {}
-    wanted = model.offline(model.profile_or_active(store.load(), st.profile), local_now())
+    wanted = offline_now(model.profile_or_active(store.load(), st.profile))
     paused: List[str] = []
     failed: Dict[str, str] = {}
     for mac in sorted(wanted - set(st.paused)):
