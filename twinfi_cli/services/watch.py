@@ -61,6 +61,7 @@ RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
+ACTIVE_BYTES_PER_SECOND = 3000  # a device moving less than this is only connected, which uses no screen time
 PAUSE_CHECK_SECONDS = 15.0  # how often the devices' downtime is followed
 PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
 HISTORY_SAVE_SECONDS = 300.0  # how often the history is written to disk (and when the watcher ends)
@@ -317,6 +318,28 @@ def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
     return noted
 
 
+def _count_screen_time(st: HotspotState, before: Mapping[str, int], after: Mapping[str, int], seconds: float) -> None:
+    """Add the last ``seconds`` to today's record of the devices with a screen time that used the
+    internet in them: more bytes than a device left alone sends and gets (ACTIVE_BYTES_PER_SECOND)."""
+    limited = model.profile_or_active(store.load(), st.profile)["client_screen_time"] or {}
+    active = [
+        mac
+        for mac in limited
+        if mac in before
+        and mac not in st.paused
+        and after.get(mac, 0) - before[mac] >= ACTIVE_BYTES_PER_SECOND * seconds
+    ]
+    if not active or not paths.RUN_DIR.is_dir():  # uninstalled meanwhile: bring nothing back
+        return
+    day = today()
+    used = state_store.load_screen_time(day)
+    used.update({mac: used.get(mac, 0) + round(seconds) for mac in active})
+    try:
+        state_store.save_screen_time(day, used)
+    except OSError as exc:  # a full disk: the data caps are still to be followed
+        output.warn(f"Could not note the screen time used: {exc}")
+
+
 def _block_ended_passes(st: HotspotState, mem: Memory) -> Tuple[List[str], Optional[str]]:
     """Move the ended passes of ``st``'s profile to its blocklist and block them on the air, if
     ``st`` is still the recorded hotspot; the devices, and what happened in words. Under the lock.
@@ -533,7 +556,7 @@ class Watcher:
         now = time.monotonic()
         if now - mem.usage_checked < USAGE_CHECK_SECONDS:
             return
-        mem.usage_checked = now
+        since, mem.usage_checked = now - mem.usage_checked, now
         try:
             if mem.usage is None:
                 mem.usage = state_store.load_usage()  # an earlier watcher's count
@@ -542,7 +565,10 @@ class Watcher:
             if mem.pending is None:
                 _keep_history(st, mem, counted)
             stations = clients.stations(st)
+            before = usage.by_device(counted)
             changed = usage.tally(counted, stations)
+            if mem.pending is not None and since < 2 * USAGE_CHECK_SECONDS:  # else another watcher counts it
+                _count_screen_time(st, before, usage.by_device(counted), since)
             self._note_history(st, mem, stations)
             if changed or (counted and not paths.USAGE.exists()):  # also after a restart removed it
                 _for_hotspot(st, lambda: state_store.save_usage(counted))
@@ -633,7 +659,7 @@ class Watcher:
             return
         mem.pauses_checked = now
         try:
-            wanted = model.offline(model.profile_or_active(store.load(), st.profile), live.local_now())
+            wanted = live.offline_now(model.profile_or_active(store.load(), st.profile))
             if wanted == set(st.paused):
                 mem.pause_failed.clear()
                 return
@@ -649,7 +675,7 @@ class Watcher:
             _report_unexpected("following the devices' downtime", exc)
             return
         for mac in paused:
-            output.info(f"{mac} has no internet now (downtime).")
+            output.info(f"{mac} has no internet now (downtime, or its screen time is used up).")
         for mac in resumed:
             output.info(f"{mac} has internet again.")
         for mac in set(failed) - mem.pause_failed:

@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from gi.repository import Adw, Gdk, Gtk, Pango
 
 from ..compat import describe
-from ..helpers import Badge, CapUsage, StatTile
+from ..helpers import Badge, CapUsage, Choices, StatTile
 
 
 def clear(box: Gtk.Box) -> None:
@@ -128,6 +128,35 @@ class Badges:
                 if style:
                     label.add_css_class(style)
             self.widget.append(label)
+
+
+class ChoiceSetting:
+    """A list to choose from with an Apply button, offered only for a choice that isn't saved."""
+
+    def __init__(self, choices: Choices, clicked: Callable[[], object]):
+        self.choices = choices
+        self._model = Gtk.StringList.new(choices.labels)
+        self.field = Gtk.DropDown(model=self._model, valign=Gtk.Align.CENTER)
+        self.button = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER, sensitive=False)
+        self.button.connect("clicked", lambda *_: clicked())
+        self.setting = Setting(self.button, self.chosen, self.choose)
+        self.field.connect("notify::selected", lambda *_: self.setting.offer())
+
+    def chosen(self) -> str:
+        return self.choices.at(self.field.get_selected()).value
+
+    def choose(self, value: str) -> None:
+        self.field.set_selected(self.choices.index(value))
+
+    def show(self, choices: Choices, saved: str, start: bool) -> None:
+        """Offer ``choices``, keeping the one chosen, of which ``saved`` is saved (see Setting.show)."""
+        if choices.labels != self.choices.labels:
+            chosen, edited = self.chosen(), self.setting.changed()
+            self.choices = choices
+            self._model.splice(0, self._model.get_n_items(), choices.labels)
+            self.choose(chosen)
+            start = start or not edited  # the one chosen may not be among them any more
+        self.setting.show(saved, start)
 
 
 class Setting:

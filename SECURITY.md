@@ -44,6 +44,8 @@ Only the latest release receives security fixes.
 - With `ipv6=yes`, nothing from outside is routed to the devices over IPv6.
 - Privacy: the watcher keeps each device's MAC address and the data it used,
   per day, for 90 days in `/var/lib/twinfi/history.json` (readable by everyone
-  on the computer, like `twinfi usage`). Device names you set are in
-  `/etc/twinfi/config.json`. `twinfi uninstall` removes both unless you keep
-  the settings.
+  on the computer, like `twinfi usage`). For devices with a screen time, it also
+  keeps how long each used the internet on the last few days it was used, in
+  `/var/lib/twinfi/screen-time.json`, readable the same way. Device names you
+  set are in `/etc/twinfi/config.json`. `twinfi uninstall` removes all of it
+  unless you keep the settings.

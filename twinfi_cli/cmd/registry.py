@@ -136,6 +136,11 @@ def _clients_arguments(p: argparse.ArgumentParser) -> None:
     c.add_argument("client", nargs="?")
     c.add_argument("window", nargs="?", help="FROM-UNTIL times, such as 21:00-07:00; off: no downtime")
     c.add_argument("--days", help="the days it begins: daily (default), weekdays, or days such as mon-thu,sun")
+    c = actions.add_parser(
+        "screentime", help="How long a client has internet each day, such as 2h (off: no limit; no client: list them)"
+    )
+    c.add_argument("client", nargs="?")
+    c.add_argument("length", nargs="?")
     c = actions.add_parser("name", help="Name a client (no name: forget it; no client: list the names)")
     c.add_argument("client", nargs="?")
     c.add_argument("name", nargs="?")

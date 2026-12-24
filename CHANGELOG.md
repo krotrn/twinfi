@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Screen time: how long a device has internet each day, such as `twinfi clients
+  screentime tablet 2h`; also on its page in the app, which shows how much is
+  used. Time counts while the device really uses the internet.
 - Blocking devices, and guest passes, work in every mode, not only with hostapd:
   also on a Wi-Fi Direct or NetworkManager hotspot.
 - A guide for the first start in the app: what your Wi-Fi card can do, a name

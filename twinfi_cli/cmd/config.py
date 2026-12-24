@@ -20,7 +20,8 @@ from .args import Args
 
 SETTABLE = model.PROFILE_KEYS + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
-LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes", "paused_macs", "client_downtime"}
+PAUSE_KEYS = {"paused_macs", "client_downtime", "client_screen_time"}  # who has no internet now
+LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
@@ -57,6 +58,10 @@ def _count(value: object, show: Callable[[int], str]) -> Optional[str]:
     return show(value) if isinstance(value, int) and value else None
 
 
+def screen_time_text(minutes: object) -> str:
+    return units.duration(minutes * 60) if isinstance(minutes, int) else ""
+
+
 # How the settings that need more than their value read, in words; None for "not set".
 _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "hidden": lambda v: "yes" if v else "no",
@@ -65,6 +70,7 @@ _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "client_limits": lambda v: _per_device(v, lambda kbps: f"{kbps} Kbps"),
     "client_caps": lambda v: _per_device(v, lambda mb: units.megabytes(mb) if isinstance(mb, int) and mb else "no cap"),
     "client_downtime": lambda v: _per_device(v, lambda when: f"no internet {when}"),
+    "client_screen_time": lambda v: _per_device(v, lambda m: f"{screen_time_text(m)} a day"),
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
     "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
     "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
@@ -101,6 +107,7 @@ def unset_text(key: str) -> str:
         "client_caps": "(none)",
         "paused_macs": "(none)",
         "client_downtime": "(none)",
+        "client_screen_time": "(none)",
         "guest_passes": "(none)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
@@ -157,7 +164,7 @@ def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[st
         applied.append(hotspot.apply_blocklist(config["blocked_macs"]))
     if "client_limits" in settings:
         applied.append(hotspot.apply_limits(config["client_limits"]))
-    if "paused_macs" in settings or "client_downtime" in settings:
+    if PAUSE_KEYS & set(settings):
         applied.append(hotspot.apply_paused())
     return [message for message in applied if message]
 
@@ -171,7 +178,8 @@ def _report(config: Config, settings: Mapping[str, object], applied: List[str]) 
     watched = [key for key in ("idle_stop", "data_cap", "total_cap") if config.get(key) and key in settings]
     if "client_caps" in settings and any((config["client_caps"] or {}).values()):
         watched.append("client_caps")
-    watched += [key for key in ("guest_passes", "client_downtime") if key in settings and config.get(key)]
+    per_device = ("guest_passes", "client_downtime", "client_screen_time")
+    watched += [key for key in per_device if key in settings and config.get(key)]
     warn_unwatched(watched)
 
 

@@ -71,6 +71,7 @@ class Client:
     cap_bytes: Optional[int] = None  # its data cap, and what counts against it (services.overview.count_caps)
     cap_used_bytes: Optional[int] = None
     paused: bool = False  # has no internet now
+    screen_time_seconds: Optional[int] = None  # used today, with a screen time (services.overview.count_screen_time)
 
     def to_dict(self) -> ClientJson:
         return {
@@ -89,6 +90,7 @@ class Client:
             "cap_bytes": self.cap_bytes,
             "cap_used_bytes": self.cap_used_bytes,
             "paused": self.paused,
+            "screen_time_seconds": self.screen_time_seconds,
         }
 
 

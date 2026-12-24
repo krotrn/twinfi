@@ -24,6 +24,7 @@ CONFIG_DIR = _env("TWINFI_CONFIG_DIR", "/etc/twinfi")
 # Kept across reboots, but not settings: what devices used, day by day.
 DATA_DIR = _env("TWINFI_DATA_DIR", "/var/lib/twinfi")
 HISTORY = DATA_DIR / "history.json"
+SCREEN_TIME = DATA_DIR / "screen-time.json"  # the watcher: how long devices with a screen time used today
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 
