@@ -87,7 +87,7 @@ if gi.version_info < (3, 44, 0):
     SCREENSHOTS["enabled"] = False
 from twinfi_gui.app import AppTray, TwinfiApp  # noqa: E402
 from twinfi_gui.backend import Result, TwinfiBackend  # noqa: E402
-from twinfi_gui.helpers import APP_ID, SHORTCUTS, TRAY_ICONS, load_gui_prefs, tray_icons_installed  # noqa: E402
+from twinfi_gui.helpers import APP_ID, NEWS, SHORTCUTS, TRAY_ICONS, load_gui_prefs, save_gui_prefs, tray_icons_installed  # noqa: E402
 from twinfi_gui.pages.charts import Bars  # noqa: E402
 from twinfi_gui.pages.clients import ClientRow  # noqa: E402
 from twinfi_gui.pages.device import DevicePage  # noqa: E402
@@ -1870,6 +1870,9 @@ def check_guide_again(app: Adw.Application, backend: FakeBackend, out: Path) -> 
 def check_joins(app: Adw.Application) -> None:
     """A device that joins is announced, as a notification while the window is hidden; the switch turns it off."""
     backend = FakeBackend(*SCENARIOS["on-empty"])
+    joining = SCENARIOS["on"][0]
+    assert joining is not None
+    save_gui_prefs({**load_gui_prefs(), "known_devices": [client["mac"] for client in joining["clients"] or []]})
     win = TwinfiWindow(app, backend)
     win.present()
     pump(0.8)
@@ -1894,6 +1897,7 @@ def check_joins(app: Adw.Application) -> None:
     win.show_page("settings")
     # The notification's click runs TwinfiApp's show-devices action.
     assert TwinfiApp(backend).lookup_action("show-devices") is not None
+    assert TwinfiApp(backend).lookup_action("show-device") is not None
     TwinfiApp.show_page(app, "clients")  # type: ignore[arg-type]  # the smoke test's app holds the window
     pump(0.3)
     assert win.stack.get_visible_child_name() == "clients", win.stack.get_visible_child_name()
@@ -1904,14 +1908,34 @@ def check_joins(app: Adw.Application) -> None:
     backend._status = SCENARIOS["on-empty"][0]
     win.refresh()
     pump(0.5)
-    win.settings_page.notify_joins.set_active(False)
-    assert not win.notify_joins
+    win.settings_page.news.set_selected(NEWS.values.index("none"))
+    assert win.news == "none"
     assert load_gui_prefs().get("notify_joins") is False, load_gui_prefs()
     backend._status = SCENARIOS["on"][0]
     win.refresh()
     pump(0.8)
     assert not told, told
-    win.settings_page.notify_joins.set_active(True)
+    win.settings_page.news.set_selected(NEWS.values.index("new"))
+    win.close()
+    check_new_device(app, told)
+
+
+def check_new_device(app: Adw.Application, told: List[Tuple[str, str]]) -> None:
+    """A device never seen before is announced when only new ones are wanted; a click opens its page."""
+    status = SCENARIOS["on"][0]
+    assert status is not None and status["clients"]
+    mac = status["clients"][0]["mac"]
+    save_gui_prefs({**load_gui_prefs(), "known_devices": [client["mac"] for client in status["clients"][1:]]})
+    win = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
+    win._notify = lambda *args: told.append(args[:2])  # type: ignore[method-assign]
+    told.clear()
+    pump(0.8)
+    assert [notification_id for notification_id, _ in told] == [f"twinfi-new-{mac}"], told
+    assert mac in (load_gui_prefs().get("known_devices") or []), load_gui_prefs()
+    TwinfiApp.show_page(app, "clients", mac)  # type: ignore[arg-type]
+    pump(0.3)
+    assert win.clients_page.device.mac == mac and win.clients_page.widget.get_visible_child_name() == "device"
+    win.settings_page.news.set_selected(NEWS.values.index("all"))
     win.close()
 
 

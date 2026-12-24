@@ -15,6 +15,7 @@ from ..helpers import (
     DATA_CAP_PERIOD,
     METERED,
     METHODS,
+    NEWS,
     SECURITY,
     TOTAL_CAP_ACTION,
     WIDTHS,
@@ -38,6 +39,7 @@ from ..helpers import (
     security_note,
     set_login_start,
     total_cap_options,
+    with_news,
 )
 from ..protocols import Window
 from .backup import BackupPage
@@ -345,13 +347,11 @@ class SettingsPage:
 
     def _build_notifications(self) -> None:
         group = Adw.PreferencesGroup(title="Notifications")
-        self.notify_joins_row, self.notify_joins = switch_row(
-            "Device news",
-            "Say when a device joins or is slowed by the data cap; a notification if the window is hidden",
-        )
-        self.notify_joins.set_active(self.window.notify_joins)
-        self.notify_joins.connect("notify::active", self._on_notify_joins)
-        group.add(self.notify_joins_row)
+        self.news = Adw.ComboRow(title="Device news", subtitle="And whose data cap or screen time runs out")
+        self.news.set_model(Gtk.StringList.new(NEWS.labels))
+        self.news.set_selected(NEWS.values.index(self.window.news))
+        self.news.connect("notify::selected", self._on_news)
+        group.add(self.news)
         self.pages["startup"].add(group)
 
     def _build_schedule(self) -> None:
@@ -731,10 +731,10 @@ class SettingsPage:
         if self.window.tray is not None:
             self.window.tray.set_hide_when_off(hide)
 
-    def _on_notify_joins(self, switch: Toggle, _pspec: object) -> None:
-        self.window.notify_joins = switch.get_active()
+    def _on_news(self, row: Adw.ComboRow, _pspec: object) -> None:
+        self.window.news = NEWS.at(row.get_selected()).value
         try:
-            save_gui_prefs({**load_gui_prefs(), "notify_joins": self.window.notify_joins})
+            save_gui_prefs(with_news(load_gui_prefs(), self.window.news))
         except OSError as exc:
             self.window.toast(f"Could not save the notification setting: {exc.strerror or exc}")
 

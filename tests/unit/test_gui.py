@@ -29,7 +29,7 @@ from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import adlist
-from twinfi_cli.schema import Finding, Status
+from twinfi_cli.schema import ClientJson, Finding, HotspotJson, Status
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
@@ -232,6 +232,17 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(helpers.load_gui_prefs(path), {})
             path.write_text('{"notify_joins": false, "tray_hide_when_off": "yes"}')
             self.assertEqual(helpers.load_gui_prefs(path), {"notify_joins": False})
+            known: helpers.GuiPrefs = {"notify_new_only": True, "known_devices": ["aa:00:00:00:00:01"]}
+            helpers.save_gui_prefs(known, path)
+            self.assertEqual(helpers.load_gui_prefs(path), known)
+            with mock.patch.object(Path, "replace", side_effect=OSError(28, "No space left on device")):
+                self.assertRaises(OSError, helpers.save_gui_prefs, {}, path)
+            self.assertEqual(helpers.load_gui_prefs(path), known)
+            path.write_text('{"known_devices": [1, "a"]}')
+            self.assertEqual(helpers.load_gui_prefs(path), {"known_devices": ["a"]})
+        self.assertEqual(helpers.news_choice({}), "all")
+        for choice in helpers.NEWS.values:
+            self.assertEqual(helpers.news_choice(helpers.with_news({}, choice)), choice)
 
     def test_join_tracker(self) -> None:
         phone, laptop = documents.client("aa:00:00:00:00:01", hostname="Pixel"), documents.client("aa:00:00:00:00:02")
@@ -255,6 +266,56 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(joins.joined(documents.status(), 5), [])  # hotspot off
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot()), 10), [])  # started
         self.assertEqual(joins.joined(documents.status(hotspot=documents.hotspot(), clients=[phone]), 15), [phone])
+
+    def test_known_devices(self) -> None:
+        phone, laptop, tablet, tv = (documents.client(f"aa:00:00:00:00:0{n}", hostname=f"d{n}") for n in range(1, 5))
+        config = documents.status_config(device_names={tv["mac"]: "TV"})
+
+        def on(*clients: ClientJson) -> Status:
+            return documents.status(hotspot=documents.hotspot(), clients=list(clients), config=config)
+
+        known = helpers.KnownDevices(None)
+        self.assertEqual(known.new(on(phone), None), [])  # the usage history isn't read yet
+        self.assertIsNone(known.macs)
+        self.assertEqual(known.new(on(phone), {"2026-12-01": {laptop["mac"]: 5}}), [])  # the first time
+        self.assertEqual(known.new(on(phone, laptop, tablet, tv), None), [tablet])
+        self.assertEqual(known.new(on(phone, tablet), None), [])  # said once
+        self.assertEqual(known.new(None, None), [])
+        self.assertEqual(known.new(documents.status(), None), [])
+        again = helpers.KnownDevices(known.macs)
+        self.assertEqual(again.new(on(phone, laptop, tablet, tv), None), [])
+        self.assertEqual(helpers.KnownDevices([]).new(on(phone), None), [phone])  # it joined while the app was closed
+        again.new(on(phone), None)
+        with mock.patch.object(helpers, "MAX_KNOWN_DEVICES", 1):
+            self.assertEqual(again.macs, [phone["mac"]])  # who was here last, not who came last
+        early = helpers.KnownDevices(None)
+        early.new(documents.status(), {})  # the hotspot is off: whoever joins it is new
+        self.assertEqual(early.new(on(phone), None), [phone])
+        self.assertEqual(helpers.new_message([tablet]), "A new device joined the hotspot: d3")
+        nameless = documents.client("aa:00:00:00:00:09")
+        self.assertEqual(
+            helpers.new_message([tablet, nameless]), "2 new devices joined the hotspot: d3, aa:00:00:00:00:09"
+        )
+
+    def test_screen_time_tracker(self) -> None:
+        mac = "aa:00:00:00:00:01"
+        config = documents.status_config(client_screen_time={mac: 60}, device_names={mac: "Mia's phone"})
+
+        def after(minutes: Optional[float], hotspot: Optional[HotspotJson] = documents.hotspot()) -> List[str]:
+            seconds = None if minutes is None else int(minutes * 60)
+            clients = [documents.client(mac, screen_time_seconds=seconds)]
+            return times.news(documents.status(hotspot=hotspot, clients=clients, config=config))
+
+        times = helpers.ScreenTimeTracker()
+        self.assertEqual(after(55), [])  # so when the app opened: not news
+        self.assertEqual(after(10), [])  # past midnight
+        self.assertEqual(after(50), ["Mia's phone has 10 min of screen time left today"])
+        self.assertEqual(times.news(None), [])
+        self.assertEqual(after(59.5), [])
+        self.assertEqual(after(60), ["Mia's phone used up its screen time: no internet until midnight"])
+        self.assertEqual(after(61), [])
+        self.assertEqual((after(10), after(None), after(55)), ([], [], []))
+        self.assertEqual((after(10), after(10, None), after(55)), ([], [], []))  # stopped
 
     def test_cap_tracker(self) -> None:
         up, capped = documents.hotspot(), documents.hotspot(capped=["aa:00:00:00:00:01"])

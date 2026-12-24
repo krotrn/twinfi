@@ -10,7 +10,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Collection, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+from typing import Collection, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
 from xml.sax.saxutils import escape
 
 from twinfi_cli import units
@@ -732,6 +732,10 @@ def saved_device(mac: str, names: Mapping[str, str]) -> Tuple[str, str]:
 REJOIN_SECONDS = 300.0
 
 
+MAX_KNOWN_DEVICES = 1000  # phones may change their address: the oldest are forgotten
+SCREEN_TIME_WARN = 10 * 60  # seconds left
+
+
 class JoinTracker:
     """Which devices joined the hotspot since the last status, to tell the user."""
 
@@ -755,6 +759,66 @@ class JoinTracker:
         self._watching = True
         self._last_seen.update((client["mac"], now) for client in connected)
         return new
+
+
+class KnownDevices:
+    """The devices seen on the hotspot before, so that a new one is news even if it joined unseen."""
+
+    def __init__(self, macs: Optional[Iterable[str]]) -> None:
+        self._macs = None if macs is None else dict.fromkeys(macs)  # last seen last; None: not kept yet
+
+    @property
+    def macs(self) -> Optional[List[str]]:
+        """What to keep: the latest ones."""
+        return None if self._macs is None else list(self._macs)[-MAX_KNOWN_DEVICES:]
+
+    def new(self, data: Optional[Status], usage: Optional[UsageDays]) -> List[ClientJson]:
+        """The connected devices never seen before, which now are. The first time, those in the usage
+        history, with a name or connected are taken as known, and none is new."""
+        if data is None:
+            return []
+        clients, named = data["clients"] or [], data["config"]["device_names"]
+        if self._macs is None:
+            if usage is None:
+                return []  # not read yet: a device in it isn't new
+            before = [*(mac for day in usage.values() for mac in day), *named]
+            self._macs = dict.fromkeys([*before, *(client["mac"] for client in clients)])
+            return []
+        new = [client for client in clients if client["mac"] not in self._macs and client["mac"] not in named]
+        for client in clients:
+            self._macs.pop(client["mac"], None)
+            self._macs[client["mac"]] = None  # to the end
+        return new
+
+
+class ScreenTimeTracker:
+    """Whose screen time is almost, then all, used: news for the user, each once."""
+
+    def __init__(self) -> None:
+        self._left: Dict[str, int] = {}  # MAC -> seconds it had left when last seen
+
+    def news(self, data: Optional[Status]) -> List[str]:
+        """A sentence about each device; none about one seen for the first time."""
+        if data is None:
+            return []  # not known now
+        limits = screen_times(data) if data["hotspot"] else None
+        if limits is None:
+            self._left.clear()
+            return []
+        news = []
+        for client in data["clients"] or []:
+            mac, used = client["mac"], client["screen_time_seconds"]
+            if mac not in limits or used is None:
+                self._left.pop(mac, None)
+                continue
+            left, name = limits[mac] * 60 - used, device_title(mac, data)
+            before = self._left.get(mac, 0)
+            self._left[mac] = left
+            if left <= 0 < before:
+                news.append(f"{name} used up its screen time: no internet until midnight")
+            elif 0 < left <= SCREEN_TIME_WARN < before:
+                news.append(f"{name} has {units.duration(max(left, 60))} of screen time left today")
+        return news
 
 
 class CapTracker:
@@ -792,6 +856,14 @@ def capped_message(macs: Sequence[str], data: Status) -> str:
     if len(names) == 1:
         return f"{names[0]} used its data cap and was slowed"
     return f"{len(names)} devices used their data cap and were slowed: {', '.join(names)}"
+
+
+def new_message(clients: Sequence[ClientJson]) -> str:
+    """ "A new device joined the hotspot: Pixel 8", or "3 new devices joined the hotspot: …"."""
+    names = [client.get("hostname") or client["mac"] for client in clients]
+    return ("A new device" if len(names) == 1 else f"{len(names)} new devices") + (
+        f" joined the hotspot: {', '.join(names)}"
+    )
 
 
 def joined_message(clients: Sequence[ClientJson]) -> str:
@@ -1504,9 +1576,31 @@ def wants_guide(data: Optional[Status], prefs: GuiPrefs) -> bool:
     return data["config"]["ssid"] == DEFAULT_SSID and not data["config"]["configured"]
 
 
+NEWS = Choices(
+    [
+        Choice("all", "Every device that joins"),
+        Choice("new", "New devices only"),
+        Choice("none", "Nothing"),
+    ]
+)
+
+
+def news_choice(prefs: GuiPrefs) -> str:
+    """Which of NEWS the user wants."""
+    if not prefs.get("notify_joins", True):
+        return "none"
+    return "new" if prefs.get("notify_new_only") else "all"
+
+
+def with_news(prefs: GuiPrefs, choice: str) -> GuiPrefs:
+    return {**prefs, "notify_joins": choice != "none", "notify_new_only": choice == "new"}
+
+
 class GuiPrefs(TypedDict, total=False):
     tray_hide_when_off: bool  # let the panel hide the tray icon while the hotspot is off
-    notify_joins: bool  # say when a device joins the hotspot (default: yes)
+    notify_joins: bool  # give the news about devices (default: yes)
+    notify_new_only: bool  # of the devices that join, only those never seen before (default: no)
+    known_devices: List[str]  # MAC addresses seen on the hotspot
     guide_shown: bool  # the setup guide opened by itself once
 
 
@@ -1520,6 +1614,11 @@ def load_gui_prefs(path: Optional[Path] = None) -> GuiPrefs:
     if not isinstance(saved, dict):
         return prefs
     hide, notify, guide = (saved.get(key) for key in ("tray_hide_when_off", "notify_joins", "guide_shown"))
+    new_only, known = saved.get("notify_new_only"), saved.get("known_devices")
+    if isinstance(new_only, bool):
+        prefs["notify_new_only"] = new_only
+    if isinstance(known, list):
+        prefs["known_devices"] = [mac for mac in known if isinstance(mac, str)]
     if isinstance(hide, bool):
         prefs["tray_hide_when_off"] = hide
     if isinstance(notify, bool):
@@ -1533,4 +1632,6 @@ def save_gui_prefs(prefs: GuiPrefs, path: Optional[Path] = None) -> None:
     """Write the settings (raises OSError)."""
     path = path or gui_prefs_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(prefs, indent=2) + "\n", encoding="utf-8")
+    new = path.with_name(f"{path.name}.new")  # a full disk must not cost the saved ones
+    new.write_text(json.dumps(prefs, indent=2) + "\n", encoding="utf-8")
+    new.replace(path)
