@@ -117,6 +117,13 @@ All notable changes to this project are documented here. The format follows
   be undone at once: the supervisor ran the watcher again, which started the
   hotspot. The watcher now stays and waits for the next start.
 
+### Security
+
+- With twinfi installed by `install.sh`, `sudo twinfi` no longer loads Python
+  files from the current directory, where a planted one would have run as root.
+  `cd / && sudo twinfi update` replaces the affected commands; packages and pip
+  installs were not affected. `scripts/hardware_check.sh` had the same problem.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added

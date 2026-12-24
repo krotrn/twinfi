@@ -9,8 +9,11 @@ set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${PREFIX:-/usr/local}"
+[[ $PREFIX == /* ]] || PREFIX="$PWD/$PREFIX"
 LIB="$PREFIX/lib/twinfi"
 BIN="$PREFIX/bin"
+
+cd /  # an older twinfi, stopped below, loads Python files from the current directory
 
 say() { printf '  %s  %s\n' "$1" "$2"; }
 
@@ -81,15 +84,27 @@ install -m644 "$SRC/install.sh" "$LIB/install.sh"  # `twinfi uninstall` runs its
 find "$LIB" -name '__pycache__' -prune -exec rm -rf {} +
 say "✔" "Python packages → $LIB"
 
-for tool in twinfi:twinfi_cli twinfi-gtk:twinfi_gui; do
-    name="${tool%%:*}" module="${tool##*:}"
-    cat > "$BIN/$name" <<SH
-#!/bin/sh
-PYTHONPATH="$LIB\${PYTHONPATH:+:\$PYTHONPATH}" exec python3 -m $module "\$@"
-SH
-    chmod 755 "$BIN/$name"
-    say "✔" "$BIN/$name"
-done
+launcher() {  # launcher <module>: a command that runs its main()
+    # Not "python3 -m", which would load modules from the current directory, as root too.
+    cat <<PY
+#!/usr/bin/env python3
+import sys
+
+# Python puts this file's directory first: other commands there aren't modules.
+if not getattr(sys.flags, "safe_path", False):
+    del sys.path[0]
+sys.path.insert(0, "$LIB")
+
+from $1 import main
+
+sys.exit(main())
+PY
+}
+launcher twinfi_cli.cli > "$BIN/twinfi"
+launcher twinfi_gui.app > "$BIN/twinfi-gtk"
+chmod 755 "$BIN/twinfi" "$BIN/twinfi-gtk"
+say "✔" "$BIN/twinfi"
+say "✔" "$BIN/twinfi-gtk"
 # The old name keeps working for now, with a reminder.
 cat > "$BIN/apsta" <<SH
 #!/bin/sh
