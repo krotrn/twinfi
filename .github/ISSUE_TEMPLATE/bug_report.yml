@@ -6,31 +6,30 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: The command you ran, what you expected, and what happened instead.
+      description: What you did (the command, or what you clicked), what you expected, and what happened instead.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: twinfi version and distribution
-      placeholder: "twinfi 0.7.0, Ubuntu 24.04"
+      placeholder: "twinfi 0.16.0, Ubuntu 24.04"
     validations:
       required: true
   - type: textarea
-    id: detect
+    id: report
     attributes:
-      label: Output of `twinfi detect --json`
-      render: json
+      label: Problem report
+      description: |
+        Drop the file here that `sudo twinfi report` made, or *Report a Problem* in the app's menu.
+        Make it soon after the problem, before you restart the computer: it holds the logs.
+        Passwords, and the names and addresses of networks, devices and people, are taken out. Read it before you share it.
+        With twinfi 0.15 or older, paste the output of `twinfi detect --json` instead.
     validations:
       required: true
-  - type: textarea
-    id: iw
-    attributes:
-      label: Output of `iw phy phy0 info` (your card's phy)
-      render: text
   - type: textarea
     id: logs
     attributes:
       label: Debug output
-      description: Run the failing command with `TWINFI_DEBUG=1`, and add `journalctl -u twinfi -u twinfi-hostapd -n 100` if relevant. Remove passwords.
+      description: If a command fails, run it again with `sudo TWINFI_DEBUG=1 twinfi …` and paste what it says. Remove passwords.
       render: text

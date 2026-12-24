@@ -275,6 +275,10 @@ def _restore_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--undo", action="store_true", help="Put back the settings the last restore replaced")
 
 
+def _report_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("file", nargs="?", help="the file to make (default: twinfi-report-DATE.txt; -: print it)")
+
+
 def _uninstall_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--keep-config", action="store_true", help="Keep profiles and passwords in /etc/twinfi")
     p.add_argument("-y", "--yes", action="store_true", help="Don't ask for confirmation")
@@ -316,6 +320,12 @@ COMMANDS: Tuple[Command, ...] = (
     Command("restore", "Put the settings of a backup in place (root)", "backup:cmd_restore", _restore_arguments),
     Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments),
     Command("why-slow", "Find what slows the hotspot", "slow:cmd_why_slow", _why_slow_arguments, ("iw",)),
+    Command(
+        "report",
+        "Save what an issue about a problem needs, names left out (root)",
+        "report:cmd_report",
+        _report_arguments,
+    ),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
     Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
     Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),
