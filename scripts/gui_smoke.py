@@ -254,6 +254,8 @@ class FakeBackend(TwinfiBackend):
             return Result(True, success, "Restart the hotspot to apply: sudo twinfi restart")
         if self.fail_start and args[0] == "start":
             return Result(False, self.fail_start)
+        if args == ("backup", "-"):
+            return Result(True, success, "the backup")
         if args[:3] == ("config", "--json", "--show-password"):
             return Result(True, success, json.dumps(documents.config_json(smoke_config(), "kd7Ws3qPzT9mXbR2")))
         if args[:2] in (("people", "add"), ("people", "show"), ("guest", "on"), ("guest", "show")):
@@ -809,7 +811,7 @@ def check_export(win: TwinfiWindow, backend: FakeBackend, page: UsagePage) -> No
     """Export asks where to save the CSV file, and says so when it can't be read or written."""
     asked: List[Tuple[str, str]] = []
     save_file = win.save_file
-    win.save_file = lambda name, text: asked.append((name, text))  # type: ignore[method-assign]
+    win.save_file = lambda name, text, private=False: asked.append((name, text))  # type: ignore[method-assign]
     page._on_export()
     pump(0.3)
     assert asked == [(f"twinfi-usage-{date.today().isoformat()}.csv", backend.csv)], asked
@@ -1335,6 +1337,52 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     check_sites(win, page, out)
     check_people(win, page, out)
     check_guest_network(win, page, out)
+    check_backup(win, page, out)
+
+
+def check_backup(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Saving the settings to a file only the user can read, and putting them back."""
+    backend, backup = win.backend, page.backup
+    assert isinstance(backend, FakeBackend)
+    page.open("backup")
+    pump(0.3)
+    screenshot(win, out / "backup.png")
+    asked: List[str] = []
+    with tempfile.TemporaryDirectory() as folder:
+        file = Gio.File.new_for_path(f"{folder}/mine.json")
+
+        def save(_parent: Gtk.Window, name: str, chosen: Callable[[Gio.File], object]) -> None:
+            asked.append(name)
+            chosen(file)
+
+        with (
+            mock.patch("twinfi_gui.window.ask_where_to_save", side_effect=save),
+            mock.patch("twinfi_gui.window.ask_what_to_open", side_effect=lambda _parent, chosen: chosen(file)),
+        ):
+            press(backup.save)
+            pump(0.5)
+            assert backend.ran("backup") == ("backup", "-"), backend.commands
+            assert asked and asked[0].startswith("twinfi-backup-"), asked
+            saved = Path(f"{folder}/mine.json")
+            assert saved.read_text() == "the backup" and saved.stat().st_mode & 0o777 == 0o600, oct(
+                saved.stat().st_mode
+            )
+            press(backup.restore)
+            pump(0.5)
+            assert backend.ran("restore") == ("restore", "-"), backend.commands
+            commands = len(backend.commands)
+            saved.write_bytes(b"\xff\xfe")
+            press(backup.restore)
+            saved.unlink()
+            press(backup.restore)
+            pump(0.3)
+            assert len(backend.commands) == commands, "restores what can't be read"
+    page.show_list()
+
+
+def press(button: Gtk.Widget) -> None:
+    """Choose what compat.button_row gave: a button, or since libadwaita 1.6 a whole row."""
+    button.emit("clicked" if isinstance(button, Gtk.Button) else "activated")
 
 
 def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
@@ -1361,12 +1409,12 @@ def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
         assert guest.name.get_text() == "Visitors & friends" and not guest.save.get_sensitive()
         screenshot(win, out / "guest-network.png")
         guest.password.set_text("new password")
-        guest.save.emit("clicked" if isinstance(guest.save, Gtk.Button) else "activated")
+        press(guest.save)
         pump(0.5)
         ran = backend.ran("guest")
         assert ran == ("guest", "on", "--json", "--password-stdin", "--", "Visitors & friends"), ran
         assert not guest.password.get_text(), "the password stays typed once saved"
-        guest.code.emit("clicked" if isinstance(guest.code, Gtk.Button) else "activated")
+        press(guest.code)
         pump(0.5)
         assert backend.ran("guest") == ("guest", "show", "--json"), backend.commands
     assert shown == ["For guests"] * 3, shown

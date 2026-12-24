@@ -30,6 +30,7 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 PEOPLE_PATH = CONFIG_DIR / "people.json"  # people's own passwords, root only
 GUESTS_PATH = CONFIG_DIR / "guests.json"  # the guest networks' names and passwords, root only
+BEFORE_RESTORE = CONFIG_DIR / "before-restore.json"  # a backup of the settings `twinfi restore` replaced, root only
 
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")

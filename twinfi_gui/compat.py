@@ -331,21 +331,37 @@ _choosers: List[Gtk.FileChooserNative] = []  # those open: GTK doesn't hold on t
 
 def ask_where_to_save(parent: Gtk.Window, name: str, chosen: Callable[[Gio.File], object]) -> None:
     """Ask for a file to save to, suggesting ``name``; ``chosen`` isn't called if the user changes their mind."""
-    if HAS_FILE_DIALOG:
-        dialog = Gtk.FileDialog(title="Save", initial_name=name)
+    _ask_for_file(parent, chosen, name)
 
-        def saved(_dialog: Optional[GObject.Object], result: Gio.AsyncResult) -> None:
+
+def ask_what_to_open(parent: Gtk.Window, chosen: Callable[[Gio.File], object]) -> None:
+    """Ask for a file to read, as ask_where_to_save."""
+    _ask_for_file(parent, chosen, None)
+
+
+def _ask_for_file(parent: Gtk.Window, chosen: Callable[[Gio.File], object], save_as: Optional[str]) -> None:
+    title = "Open" if save_as is None else "Save"
+    if HAS_FILE_DIALOG:
+        dialog = Gtk.FileDialog(title=title)
+
+        def finished(_dialog: Optional[GObject.Object], result: Gio.AsyncResult) -> None:
             try:
-                file = dialog.save_finish(result)
+                file = dialog.open_finish(result) if save_as is None else dialog.save_finish(result)
             except GLib.Error:  # dismissed
                 return
             if file is not None:
                 chosen(file)
 
-        dialog.save(parent, None, saved)
+        if save_as is None:
+            dialog.open(parent, None, finished)
+        else:
+            dialog.set_initial_name(save_as)
+            dialog.save(parent, None, finished)
         return
-    chooser = Gtk.FileChooserNative(title="Save", transient_for=parent, action=Gtk.FileChooserAction.SAVE)
-    chooser.set_current_name(name)
+    action = Gtk.FileChooserAction.OPEN if save_as is None else Gtk.FileChooserAction.SAVE
+    chooser = Gtk.FileChooserNative(title=title, transient_for=parent, action=action)
+    if save_as is not None:
+        chooser.set_current_name(save_as)
 
     def answered(_chooser: Gtk.FileChooserNative, response: int) -> None:
         file = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None

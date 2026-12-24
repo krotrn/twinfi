@@ -234,6 +234,15 @@ def _schedule_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--days", help="daily (default), weekdays, weekends, or days such as mon-fri or sat,sun")
 
 
+def _backup_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("file", nargs="?", help="the file to make (default: twinfi-backup-DATE.json; -: print it)")
+
+
+def _restore_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("file", nargs="?", help="a file twinfi backup made (-: read it from stdin)")
+    p.add_argument("--undo", action="store_true", help="Put back the settings the last restore replaced")
+
+
 def _uninstall_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--keep-config", action="store_true", help="Keep profiles and passwords in /etc/twinfi")
     p.add_argument("-y", "--yes", action="store_true", help="Don't ask for confirmation")
@@ -270,6 +279,8 @@ COMMANDS: Tuple[Command, ...] = (
     Command(
         "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
     ),
+    Command("backup", "Save every setting, with the passwords (root)", "backup:cmd_backup", _backup_arguments),
+    Command("restore", "Put the settings of a backup in place (root)", "backup:cmd_restore", _restore_arguments),
     Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments),
     Command("why-slow", "Find what slows the hotspot", "slow:cmd_why_slow", _why_slow_arguments, ("iw",)),
     Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),

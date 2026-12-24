@@ -45,6 +45,11 @@ def first_error(text: str) -> str:
     return "Unknown error"
 
 
+def warnings_in(stderr: str) -> List[str]:
+    lines = (line.strip() for line in strip_ansi(stderr).splitlines())
+    return [line.lstrip("⚠ ") for line in lines if line.startswith("⚠")]
+
+
 def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
     """Explain failures that come from pkexec itself rather than twinfi."""
     low = stderr.lower()
@@ -250,6 +255,25 @@ class TwinfiBackend:
 
     def turn_off_guest(self) -> Result:
         return self.privileged("guest", "off", success="The guest network is off.")
+
+    def make_backup(self) -> Result:
+        """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""
+        return self.privileged("backup", "-", success="")
+
+    def restore_backup(self, text: str) -> Result:
+        return self._restored(self.privileged("restore", "-", stdin=text, timeout=SCHEDULE_TIMEOUT))
+
+    def undo_restore(self) -> Result:
+        return self._restored(self.privileged("restore", "--undo", timeout=SCHEDULE_TIMEOUT))
+
+    def _restored(self, result: Result) -> Result:
+        if self._waits(result).restart:
+            result.message = "Settings restored. Restart the hotspot to use them."
+        elif result.ok:
+            result.message = "Settings restored."
+        if result.ok:  # and what this computer can't have
+            result.message = " ".join([result.message, *warnings_in(result.stderr)])
+        return result
 
     def set_config(self, changes: Mapping[str, str], password: str = "", success: str = "Settings saved.") -> Result:
         """Save settings of the active profile, e.g. {"band": "a"}, as ``twinfi config --set`` takes
