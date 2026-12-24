@@ -1299,6 +1299,12 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.b.set_config({"band": "a"}).message, "Settings saved.")
             self.assertEqual(self.b.generate_password().message, "New password set.")
             self.assertFalse(self.b.set_config({"band": "a"}).restart)
+        now = subprocess.CompletedProcess(
+            [], 0, "  →  Applied. Devices need the new name or password to join it.\n", ""
+        )
+        with mock.patch.object(subprocess, "run", return_value=now):
+            self.assertIn("Devices need the new name", self.b.set_config({"ssid": "a"}).message)
+            self.assertEqual(self.b.generate_password().message, "New password set. Devices need it to join.")
 
     def test_secrets(self) -> None:
         payload = documents.config_json(documents.status_config(), password="p4ssword")

@@ -174,7 +174,7 @@ class RestartHintTests(unittest.TestCase):
         before = model.normalize({})
         after = copy.deepcopy(before)
         model.set_field(after, key, value)
-        return config_cmd._needs_restart(before, after)
+        return bool(config_cmd._waiting(before, after) - hotspot.NETWORK_KEYS)
 
     def test_what_the_watcher_reads_needs_no_restart(self) -> None:
         # A restart would even lose the devices' counts.
@@ -191,8 +191,10 @@ class RestartHintTests(unittest.TestCase):
         ):
             self.assertFalse(self.changed(key, value), key)
 
-    def test_the_network_needs_a_restart(self) -> None:
+    def test_the_radio_needs_a_restart(self) -> None:
         self.assertTrue(self.changed("band", "a"))
+        self.assertTrue(self.changed("isolate", "yes"))
+        self.assertFalse(self.changed("ssid", "New"))
 
     def report(self, watcher: bool) -> str:
         """What setting data_cap says, with a hotspot running on systemd, watched or not."""

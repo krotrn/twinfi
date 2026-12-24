@@ -151,6 +151,8 @@ class TwinfiBackend:
         """Say so when the change waits for a restart."""
         if self._waits(result).restart:
             result.message = f"{result.message} Restart the hotspot to use them."
+        elif result.ok and "Devices need the new name or password" in result.stdout:
+            result.message = f"{result.message} Devices need the new name or password to join."
         return result
 
     @staticmethod
@@ -243,6 +245,8 @@ class TwinfiBackend:
         result = self._waits(self.privileged("config", "--generate-password", success="New password set."))
         if result.restart:
             result.message = "New password set. Restart the hotspot to use it."
+        elif result.ok and "Devices need the new" in result.stdout:
+            result.message = "New password set. Devices need it to join."
         return result
 
     def delete_profile(self, name: str) -> Result:

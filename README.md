@@ -167,7 +167,7 @@ twinfi detect                         # what can my card do?
 sudo twinfi start                     # start (keeps WiFi when the card allows it)
 sudo twinfi start --allow-disconnect  # also allow a mode that drops WiFi
 sudo twinfi stop
-sudo twinfi restart                   # stop and start again, to use changed settings
+sudo twinfi restart                   # stop and start again, for settings that need it
 twinfi status                         # --check: exit code only (0 running, 3 not)
 
 sudo twinfi enable                    # start at boot, recover after sleep (systemd/OpenRC/runit)
@@ -202,7 +202,7 @@ Settings:
 | `channel` | `auto` (default) or a number | `auto` picks the least crowded channel the card allows |
 | `width` | `auto` (default), `wide`, `20` | `wide` uses the fastest settings the card supports, `20` the most compatible (20 MHz). `auto` is fast only on setups where that has been tested |
 | `security` | `auto` (default), `wpa2` | `auto` offers WPA3 next to WPA2 in hostapd mode, so each device uses the best it supports; it falls back to WPA2 only if the card can't. `wpa2`: WPA2 only, for devices that won't join a mixed network |
-| `metered` | `auto` (default), `yes`, `no` | `yes` tells Android devices the hotspot is metered, so they hold back updates, backups and large downloads. `auto` does so when this computer's own connection is metered (a phone's hotspot, a mobile modem), as NetworkManager judges it. If that changes while the hotspot runs, the watcher restarts it, since devices learn it only when they join |
+| `metered` | `auto` (default), `yes`, `no` | `yes` tells Android devices the hotspot is metered, so they hold back updates, backups and large downloads. `auto` does so when this computer's own connection is metered (a phone's hotspot, a mobile modem), as NetworkManager judges it. If that changes while the hotspot runs, devices are made to join again, since they learn it only then (on a NetworkManager hotspot, the watcher restarts it) |
 | `method` | `auto` (default), `hostapd`, `nmcli`, `p2p`, `nmcli-single` | How the hotspot runs. `p2p` (Wi-Fi Direct) always uses your band and channel, at the cost of shared speed ([details](https://github.com/krotrn/twinfi/blob/main/docs/wifi-direct.md)) |
 | `interface` | `auto` (default) or a name | Which WiFi card to use |
 | `hidden` | `yes`, `no` | Stop broadcasting the name; devices type it or scan the QR code |
@@ -226,6 +226,13 @@ Settings:
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
+
+With hostapd, these change on a running hotspot, without a restart: `ssid`,
+the password, `security` (except turning WPA3 on), `hidden` and `allowed_macs`.
+So do `metered` (also with Wi-Fi Direct) and everything set per device. Devices
+join again by themselves, unless the name or password is a new one. The rest,
+such as `band` and `isolate`, needs `sudo twinfi restart`; twinfi says so when
+you save them.
 
 On most laptop cards a normal hotspot has to share your WiFi's channel, so
 `band` and `channel` can't always be followed. twinfi never ignores them
@@ -368,8 +375,7 @@ sudo twinfi people remove Ana     # it stops working; only Ana's devices are dis
 
 The hotspot's own password keeps working. This needs hostapd, and WPA2: a WPA3
 hotspot can't tell which of several passwords a device uses, so with people in
-the profile twinfi doesn't offer WPA3. Adding the first one while the hotspot
-offers WPA3 waits for a restart; after that, changes apply at once.
+the profile twinfi doesn't offer WPA3. Changes apply at once, without a restart.
 
 Block ads, sites and apps, for everyone or for one device:
 

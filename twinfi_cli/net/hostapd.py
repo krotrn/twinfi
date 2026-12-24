@@ -13,20 +13,27 @@ from .radio import BASIC, RadioMode
 
 
 @dataclass
-class HostapdConfig:
-    interface: str
+class Network:
+    """What can change while hostapd runs (:func:`with_network`)."""
+
     ssid: str
     password: str
-    channel: Channel
-    country: Optional[str]
-    ctrl_dir: str
     hidden: bool = False
     accept_file: Optional[str] = None  # set: only the MACs listed there may join
     deny_file: Optional[str] = None  # set: the MACs listed there may not join
-    mode: RadioMode = BASIC
     wpa3: bool = False  # also offer WPA3 (SAE) next to WPA2, for devices that support it
-    isolate: bool = False  # don't pass frames between devices
     psk_file: Optional[str] = None  # people's own keys (write_psks); not with wpa3, which can't tell them apart
+
+
+@dataclass
+class HostapdConfig:
+    interface: str
+    channel: Channel
+    country: Optional[str]
+    ctrl_dir: str
+    network: Network
+    mode: RadioMode = BASIC
+    isolate: bool = False  # don't pass frames between devices
 
 
 def can_offer_wpa3(password: str) -> bool:
@@ -52,16 +59,18 @@ def _speed_lines(mode: RadioMode) -> List[str]:
 
 def render(cfg: HostapdConfig) -> str:
     """hostapd.conf text. Pure function so the output is unit-testable."""
+    return "\n".join([*_radio_lines(cfg), *_network_lines(cfg.network)]) + "\n"
+
+
+def _radio_lines(cfg: HostapdConfig) -> List[str]:
+    """What only a start can change: the interface, the channel and the speed; and isolate, which has
+    firewall rules too."""
     hw_mode = "a" if cfg.channel.band == "a" else "g"
-    psk_line = f"wpa_psk={cfg.password.lower()}" if len(cfg.password) == 64 else f"wpa_passphrase={cfg.password}"
     lines = [
         f"interface={cfg.interface}",
         "driver=nl80211",
         f"ctrl_interface={cfg.ctrl_dir}",
         "ctrl_interface_group=0",
-        # Hex-encoded SSID: no escaping pitfalls for any byte the user picked.
-        f"ssid2={cfg.ssid.encode('utf-8').hex()}",
-        "utf8_ssid=1",
         f"hw_mode={hw_mode}",
         f"channel={cfg.channel.number}",
         # 802.11n/ac + WMM: without these clients are stuck at legacy 54 Mbps.
@@ -74,13 +83,23 @@ def render(cfg: HostapdConfig) -> str:
     if cfg.country:
         # Without a country code the world domain marks most 5 GHz channels no-IR.
         lines += [f"country_code={cfg.country}", "ieee80211d=1"]
-    lines += [
+    if cfg.isolate:
+        lines.append("ap_isolate=1")  # devices reach the gateway, not each other
+    return lines
+
+
+def _network_lines(cfg: Network) -> List[str]:
+    """What a running hostapd takes from its config when told to read it again: the network's name,
+    its passwords and who may join."""
+    psk_line = f"wpa_psk={cfg.password.lower()}" if len(cfg.password) == 64 else f"wpa_passphrase={cfg.password}"
+    lines = [
+        # Hex-encoded SSID: no escaping pitfalls for any byte the user picked.
+        f"ssid2={cfg.ssid.encode('utf-8').hex()}",
+        "utf8_ssid=1",
         "auth_algs=1",
         # 1: beacons carry an empty SSID; clients must know the name to join.
         f"ignore_broadcast_ssid={1 if cfg.hidden else 0}",
     ]
-    if cfg.isolate:
-        lines.append("ap_isolate=1")  # devices reach the gateway, not each other
     if cfg.accept_file:
         lines += ["macaddr_acl=1", f"accept_mac_file={cfg.accept_file}"]
     else:
@@ -96,7 +115,33 @@ def render(cfg: HostapdConfig) -> str:
         lines += ["wpa_key_mgmt=WPA-PSK SAE", "ieee80211w=1", "sae_require_mfp=1"]
     else:
         lines.append("wpa_key_mgmt=WPA-PSK")
-    return "\n".join(lines) + "\n"
+    return lines
+
+
+# Every option _network_lines writes.
+_NETWORK_OPTIONS = {
+    "ssid2",
+    "utf8_ssid",
+    "auth_algs",
+    "ignore_broadcast_ssid",
+    "macaddr_acl",
+    "accept_mac_file",
+    "deny_mac_file",
+    "wpa",
+    "rsn_pairwise",
+    "wpa_psk",
+    "wpa_passphrase",
+    "wpa_psk_file",
+    "wpa_key_mgmt",
+    "ieee80211w",
+    "sae_require_mfp",
+}
+
+
+def with_network(conf: str, network: Network) -> str:
+    """``conf``, a hostapd.conf that :func:`render` wrote, for another ``network`` on the same radio."""
+    kept = [line for line in conf.splitlines() if line.partition("=")[0] not in _NETWORK_OPTIONS]
+    return "\n".join([*kept, *_network_lines(network)]) + "\n"
 
 
 def _key(ssid: str, password: str) -> str:
@@ -184,6 +229,16 @@ def wait_enabled(ap_iface: str, timeout: float = 10.0, alive: Optional[Callable[
         if time.monotonic() >= deadline or (alive is not None and not alive()):
             return False
         time.sleep(0.5)
+
+
+def wait_denied(ap_iface: str, mac: str, timeout: float = 5.0) -> bool:
+    """Wait until ``mac`` is on the running hostapd's deny list."""
+    deadline = time.monotonic() + timeout
+    while mac not in _cli(ap_iface, "deny_acl", "SHOW").stdout.lower():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+    return True
 
 
 def parse_all_sta(text: str) -> List[str]:

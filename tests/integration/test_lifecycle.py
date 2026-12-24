@@ -8,6 +8,7 @@ import signal
 import stat
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from tests.integration import fakeworld
 from tests.integration.base import PHONE, FakeWorldTestCase, alive, alive_pid
@@ -19,7 +20,7 @@ from twinfi_cli.net import adlist, dnsmasq, forwards, hostapd, nm, sitefilter, s
 from twinfi_cli.net.strategies import sharing
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.schema import PersonJson, conforms
-from twinfi_cli.services import hotspot
+from twinfi_cli.services import hotspot, live
 
 TABLET = "11:22:33:44:55:66"
 
@@ -272,7 +273,9 @@ class HostapdLifecycleTests(FakeWorldTestCase):
     def test_share_shows_the_running_network_until_a_restart(self) -> None:
         self.assertEqual(self.twinfi("config", "--password-stdin", stdin="oldpassword\n")[0], 0)
         self.assertEqual(self.twinfi("start")[0], 0)
-        self.assertEqual(self.twinfi("config", "--password-stdin", stdin="newpassword\n")[0], 0)
+        # With a change that needs a restart, the password waits for it too.
+        code, out, _err = self.twinfi("config", "--set", "band=bg", "--password-stdin", stdin="newpassword\n")
+        self.assertIn("Restart the hotspot", out)
         self.assertEqual(self.config_json("--show-password").get("password"), "newpassword")
         join = self.join_json()
         self.assertEqual((join["password"], join["restart_needed"]), ("oldpassword", True))
@@ -352,25 +355,108 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("clients", "unforward", "8080")[0], 0)
         self.assertEqual(self.world["iptables"], before)
 
+    def test_the_network_changes_without_a_restart(self) -> None:
+        self.assertEqual(self.twinfi("config", "--password-stdin", stdin="oldpassword\n")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        started = self.running().started_at
+        self.update_world(stations=[{"mac": PHONE}])
+
+        def change(*argv: str, stdin: Optional[str] = None) -> str:
+            code, out, err = self.twinfi("config", *argv, stdin=stdin)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("Restart", out)
+            self.assertEqual(self.running().started_at, started)
+            return out
+
+        self.assertIn("new name or password", change("--set", "ssid=New", "--password-stdin", stdin="newpassword\n"))
+        conf = paths.HOSTAPD_CONF.read_text()
+        self.assertIn("ssid2=" + b"New".hex(), conf)
+        self.assertIn("channel=6\n", conf)
+        self.assertEqual(self.hotspot_json()["ssid"], "New")
+        join = self.join_json()
+        self.assertEqual((join["ssid"], join["password"], join["restart_needed"]), ("New", "newpassword", False))
+        self.assertIn("by themselves", change("--set", "hidden=yes", "--set", f"allowed_macs={PHONE}"))
+        self.assertIn(f"accept_mac_file={paths.HOSTAPD_ACCEPT}", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(paths.HOSTAPD_ACCEPT.read_text(), f"{PHONE}\n")
+        change("--set", f"allowed_macs={PHONE},{TABLET}")
+        self.assertIn(TABLET, paths.HOSTAPD_ACCEPT.read_text())
+        self.assertEqual(self.running().allowed_macs, [PHONE, TABLET])
+        change("--set", "allowed_macs=")
+        self.assertNotIn("accept_mac_file", paths.HOSTAPD_CONF.read_text())
+
+        # Devices learn it as they join again.
+        change("--set", "metered=yes")
+        self.assertIn("ANDROID_METERED", paths.DNSMASQ_CONF.read_text())
+        self.assertEqual(self.world["stations"], [])
+        self.assertTrue(self.running().metered and live.METERED_NOTE in self.running().notes)
+
+        change("--set", "security=wpa2")
+        self.assertNotIn("SAE", paths.HOSTAPD_CONF.read_text())
+        self.assertEqual(self.running().security, "wpa2")
+        # Whether the card can do WPA3 only a start finds out.
+        self.assertIn("Restart the hotspot", self.twinfi("config", "--set", "security=auto")[1])
+        # For another profile than the running one.
+        self.twinfi("profile", "create", "travel")
+        self.twinfi("profile", "use", "travel")
+        self.assertIn("Restart the hotspot", self.twinfi("config", "--set", "ssid=Travel")[1])
+        self.assertEqual(self.running().ssid, "New")
+
+    def test_a_refused_network_change_waits_for_a_restart(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        before, state = paths.HOSTAPD_CONF.read_text(), self.running()
+        keys = paths.HOSTAPD_PSKS.read_text()
+        self.update_world(hostapd_keeps_config=True)
+        with mock.patch("twinfi_cli.net.hostapd.time.monotonic", side_effect=itertools.count(step=10)):
+            out = self.twinfi("config", "--set", "ssid=New", "--set", f"allowed_macs={PHONE}")[1]
+        self.assertIn("Restart the hotspot", out)
+        self.assertEqual((paths.HOSTAPD_CONF.read_text(), paths.HOSTAPD_PSKS.read_text()), (before, keys))
+        self.assertEqual(self.running(), state)
+        with mock.patch.object(sharing, "update_dnsmasq", side_effect=[SetupError("no"), True]) as update:
+            self.assertIn("Restart the hotspot", self.twinfi("config", "--set", "metered=yes")[1])
+        self.assertFalse(self.running().metered)
+        self.assertEqual(update.call_count, 2)  # dnsmasq is put back as it was
+
+    def test_a_failing_site_block_doesnt_hold_back_the_network(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        with mock.patch.object(hotspot, "apply_device_rules", side_effect=SetupError("no")):
+            code, out, _err = self.twinfi("config", "--set", "ssid=New", "--set", "blocked_sites=example.com")
+        self.assertNotEqual(code, 0)
+        self.assertIn("new name or password", out)
+        self.assertEqual(self.running().ssid, "New")
+
+    def test_a_refused_second_start_leaves_the_network_alone(self) -> None:
+        self.assertEqual(self.twinfi("start")[0], 0)
+        conf = paths.HOSTAPD_CONF.read_text()
+        self.assertNotEqual(self.twinfi("start", "--password-stdin", stdin="newpassword\n")[0], 0)
+        self.assertEqual(paths.HOSTAPD_CONF.read_text(), conf)
+
+    def test_a_password_that_allows_wpa3_waits_for_a_restart(self) -> None:
+        self.assertEqual(self.twinfi("config", "--password-stdin", stdin="ab" * 32 + "\n")[0], 0)
+        self.assertEqual(self.twinfi("start")[0], 0)
+        self.assertEqual(self.running().security, "wpa2")
+        self.assertIn("Restart the hotspot", self.twinfi("config", "--password-stdin", stdin="newpassword\n")[1])
+
     def test_people_with_passwords_of_their_own(self) -> None:
         self.assertIn("Everyone uses", self.twinfi("people")[1])
         self.assertEqual(self.twinfi("start")[0], 0)  # with WPA3, which can't tell passwords apart
-        code, out, err = self.twinfi("people", "add", "Ana")
+        with mock.patch.object(hostapd, "wait_enabled", return_value=False):
+            code, out, err = self.twinfi("people", "add", "Ana")
         self.assertEqual(code, 0, err)
         self.assertIn("Restart the hotspot to apply", out)
+        self.assertIn("doesn't work yet", self.twinfi("people", "show", "Ana")[2])
         self.assertEqual(self.twinfi("people", "remove", "ana")[0], 0)
         self.assertNotIn("Restart", self.twinfi("config", "--set", "security=auto")[1])
 
         document = json.loads(self.twinfi("people", "add", "Ana", "--json")[1])
         self.assertTrue(conforms(document, PersonJson), document)
-        self.assertIn("Restart", document["problem"])
-        self.assertIn("doesn't work yet", self.twinfi("people", "show", "Ana")[2])
+        self.assertIsNone(document["problem"])
+        self.assertEqual(self.running().security, "wpa2")
+        paths.PEOPLE_SEEN.unlink()
         with mock.patch("os.geteuid", return_value=1000):
             self.assertIn("sudo twinfi people", self.twinfi("people")[2])
         password = document["join"]["password"]
         self.assertNotIn(password, paths.CONFIG_PATH.read_text())
         self.assertEqual(paths.PEOPLE_PATH.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.twinfi("restart")[0], 0)
         self.assertIn(f"wpa_psk_file={paths.HOSTAPD_PSKS}", paths.HOSTAPD_CONF.read_text())
         self.assertNotIn("SAE", paths.HOSTAPD_CONF.read_text())
         self.assertEqual(paths.HOSTAPD_PSKS.stat().st_mode & 0o777, 0o600)

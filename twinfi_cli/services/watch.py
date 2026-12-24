@@ -561,11 +561,30 @@ class Watcher:
                 return None
             if not metered_changed(st.metered, nm.computer_metered(), mem):
                 return None
+            if self._announce_metered(st):
+                return None
+        except TwinfiError as exc:  # e.g. another action holds the lock: looked at again later
+            output.dbg("Could not tell the devices whether the connection is metered", reason=exc.message)
+            return None
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("checking whether the connection is metered", exc)
             return None
         state = "no longer metered" if st.metered else "metered"
         return f"this computer's connection is {state} now, and devices learn it when they join"
+
+    @staticmethod
+    def _announce_metered(seen: HotspotState) -> bool:
+        """Tell the devices of the hotspot ``seen`` that its ``metered`` changed; False if that takes a restart."""
+        with lock.command_lock("watch"):
+            st = hotspot.current()
+            if st is None or (st.started_at, st.metered) != (seen.started_at, seen.metered):
+                return True  # another one runs, or they know
+            if model.profile_or_active(store.load(), st.profile)["metered"] != "auto":
+                return True  # set meanwhile
+            if not hotspot.set_metered(st, not seen.metered):
+                return False
+        output.info(f"This computer's connection is {'no longer ' if seen.metered else ''}metered now; devices know.")
+        return True
 
     def _count_usage(self, st: HotspotState, mem: Memory) -> None:
         """Count what each device used, and slow those past the data_cap. Every USAGE_CHECK_SECONDS."""

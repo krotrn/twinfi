@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime
-from typing import Dict, List, Mapping, Optional, Set, Tuple
+from typing import Collection, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import state as state_store
 from ..config import model, store
+from ..core import paths
 from ..core.errors import SetupError, TwinfiError, UsageError
-from ..net import clients, forwards, hostapd, subnet
-from ..net.strategies import sharing
+from ..net import clients, forwards, hostapd, nm, subnet
+from ..net.strategies import hostapd_ap, sharing
 from ..net.strategies.base import DeviceRules
-from ..schema import Config, Settings
+from ..schema import Config, Join, Settings
 from ..state import HotspotState
 from . import lifecycle
+
+logger = logging.getLogger(__name__)
 
 
 def runs_other_profile(config: Config) -> Optional[str]:
@@ -221,6 +225,7 @@ def apply_device_rules() -> Optional[str]:
     return " ".join(["Applied to the running hotspot.", *notes])
 
 
+METERED_NOTE = "Android devices are told this connection is metered, so they save data."
 PEOPLE_NEED_HOSTAPD = "People's own passwords don't work on this hotspot: they need hostapd (method)."
 
 
@@ -242,6 +247,12 @@ def remember_person(name: str, password: Optional[str], profile: Optional[str] =
         store.save_person(config, profile, name, None)
 
 
+def _own_passwords(st: HotspotState, config: Config) -> Dict[str, str]:
+    """Name -> password, of the people of the profile ``st`` runs."""
+    known = store.load_people(st.profile or model.active_name(config))
+    return {n: known[n] for n in model.profile_or_active(config, st.profile)["people"] or [] if n in known}
+
+
 def people_problem() -> Optional[str]:
     """Why the running hotspot doesn't take people's own passwords, if it doesn't."""
     st = lifecycle.current()
@@ -255,17 +266,20 @@ def people_problem() -> Optional[str]:
 def apply_people() -> Optional[str]:
     """Bring the passwords the running hotspot takes in line with its profile's people. What
     happened, as apply_device_rules; those whose password is gone are disconnected."""
-    st = lifecycle.current()
-    if st is None:
+    st, join = lifecycle.current(), state_store.load_join()
+    if st is None or join is None:
         return None
-    config, join = store.load(), state_store.load_join()
-    known = store.load_people(st.profile or model.active_name(config))
-    people = {
-        name: known[name] for name in model.profile_or_active(config, st.profile)["people"] or [] if name in known
-    }
-    problem = people_problem()
-    if problem is not None or join is None:
-        return problem if people else None
+    people = _own_passwords(st, store.load())
+    if st.method != "hostapd":
+        return PEOPLE_NEED_HOSTAPD if people else None
+    if not hostapd.takes_people():
+        if not people:
+            return None
+        try:
+            _change_network(st, join, st.allowed_macs, wpa3=False, people=people)
+        except SetupError:
+            return people_problem()
+        return "The hotspot uses WPA2 only now, so the devices joined again."
     hostapd.write_psks(join["ssid"], join["password"], people)
     if not hostapd.reload_psks(st.ap_interface):
         raise SetupError(
@@ -274,6 +288,94 @@ def apply_people() -> Optional[str]:
         )
     note_people(st)
     return "Applied to the running hotspot."
+
+
+def _change_network(st: HotspotState, join: Join, allowed: List[str], wpa3: bool, people: Mapping[str, str]) -> bool:
+    """Have the running hostapd offer this network in place of its own, on the same channel; True if that
+    changed anything. SetupError if it can't: it then offers the old one again."""
+    before = state_store.load_join() or join
+    old = paths.HOSTAPD_CONF.read_text(encoding="utf-8")
+    wanted = hostapd_ap.network(join["ssid"], join["password"], join["hidden"], bool(allowed), wpa3)
+    new = hostapd.with_network(old, wanted)
+    changed = new != old or allowed != st.allowed_macs
+    if changed:
+        hostapd.write_acl_files(allowed, st.blocked)
+        hostapd.write_psks(join["ssid"], join["password"], people)
+    if changed and not hostapd_ap.reload(st, new):
+        hostapd.write_acl_files(st.allowed_macs, st.blocked)
+        hostapd.write_psks(before["ssid"], before["password"], people)
+        hostapd_ap.reload(st, old)
+        raise SetupError("hostapd didn't take the new settings while running.")
+    st.ssid, st.security, st.allowed_macs = join["ssid"], "wpa2/wpa3" if wpa3 else "wpa2", list(allowed)
+    if changed:
+        st.notes = [note for note in st.notes if not note.startswith("Security: ")]
+        state_store.save(st)
+        state_store.save_join(join["ssid"], join["password"], join["hidden"])
+        note_people(st)
+    return changed
+
+
+# Settings that :func:`apply_network` can apply to a running hotspot; WPA3 only taken away, not added.
+NETWORK_KEYS = frozenset(("ssid", "password", "security", "hidden", "allowed_macs", "metered"))
+
+
+def apply_network(keys: Collection[str]) -> Optional[str]:
+    """Apply the active profile's ``keys`` (of NETWORK_KEYS) to the running hotspot, which runs that
+    profile. What happened, in words for the user; None if it needs a restart instead (or none runs).
+    The caller holds the command lock."""
+    st, config, running = lifecycle.current(), store.load(), state_store.load_join()
+    if st is None or running is None or not config["password"]:
+        return None
+    applied, metered = "Applied to the running hotspot.", nm.announce_metered(config["metered"])
+    if not set(keys) - {"metered"}:
+        return applied if set_metered(st, metered) else None
+    if st.method != "hostapd":
+        return None
+    people = _own_passwords(st, config)
+    wpa3 = config["security"] == "auto" and hostapd.can_offer_wpa3(config["password"]) and not people
+    could = hostapd.can_offer_wpa3(running["password"]) and "security" not in keys
+    if wpa3 and st.security != "wpa2/wpa3" and not could:
+        return None  # it may offer WPA3 now, if this card can: only a start finds that out
+    join: Join = {"ssid": config["ssid"], "password": config["password"], "hidden": config["hidden"]}
+    wpa3 = wpa3 and st.security == "wpa2/wpa3"
+    try:
+        if "metered" in keys and not set_metered(st, metered):
+            return None  # before the network, which would have changed without a word
+        changed = _change_network(st, join, config["allowed_macs"] or [], wpa3, people)
+    except SetupError as exc:
+        logger.warning("%s", exc.message)
+        return None
+    if changed and (join["ssid"], join["password"]) != (running["ssid"], running["password"]):
+        applied = f"{applied} Devices need the new name or password to join it."
+    elif changed:
+        applied = f"{applied} The devices join again by themselves."
+    return applied
+
+
+def set_metered(st: HotspotState, metered: bool) -> bool:
+    """Tell the devices of the running hotspot whether it's metered: they join again to learn it.
+    False if only a restart can. The caller holds the command lock."""
+    if st.metered == metered:
+        return True
+    if st.subnet is None:
+        return False  # NetworkManager's own DHCP server
+    rules = DeviceRules.of(model.profile_or_active(store.load(), st.profile))
+    before, st.metered = st.metered, metered
+    try:
+        sharing.update_dnsmasq(st, rules)
+    except SetupError as exc:
+        logger.warning("%s", exc.message)
+        st.metered = before
+        sharing.update_dnsmasq(st, rules)  # as it was: without dnsmasq, devices have no DNS
+        return False
+    st.notes = [note for note in st.notes if note != METERED_NOTE] + ([METERED_NOTE] if metered else [])
+    state_store.save(st)
+    for client in clients.list_clients(st):
+        try:
+            clients.disconnect(st, client.mac, block=False)
+        except TwinfiError:
+            pass  # it learns it when it next joins
+    return True
 
 
 def note_people(st: HotspotState) -> None:

@@ -7,12 +7,12 @@ import getpass
 import json
 import sys
 from datetime import datetime, timezone
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import units
 from ..config import model, sites, store, validate
 from ..core import lock, output
-from ..core.errors import UsageError
+from ..core.errors import TwinfiError, UsageError
 from ..core.output import C
 from ..schema import Config, ConfigJson
 from ..services import guard, hotspot
@@ -131,15 +131,38 @@ def unset_text(key: str) -> str:
     }.get(key, "(auto)")
 
 
-def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> Config:
-    """Validate everything first, then save once, under the lock."""
+def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> None:
+    """Validate everything first, then save once, under the lock. ``quiet``: for a start, which
+    leaves the network of a hotspot that already runs alone."""
+    network: Optional[str] = None
     with lock.command_lock("config"):
         config = store.load()
+        before = model.normalize(config)
         switched = _save(config, settings)
-        applied = [] if switched else _apply_to_running(config, settings)
+        waits = _waiting(before, config)
+        if not quiet and not waits - hotspot.NETWORK_KEYS:  # empty after a switch of profile
+            network = _apply_network(config, waits)
+        try:
+            applied = [] if switched else _apply_to_running(config, settings)
+        except TwinfiError:
+            if not quiet:
+                _report_network(waits, network)
+            raise
     if not quiet:
         _report(config, settings, applied)
-    return config
+        _report_network(waits, network)
+
+
+def _report_network(waits: Set[str], applied: Optional[str]) -> None:
+    if applied:
+        output.info(applied)
+    elif waits and hotspot.current():
+        output.info("Restart the hotspot to apply: sudo twinfi restart")
+
+
+def _apply_network(config: Config, keys: Set[str]) -> Optional[str]:
+    """Change the network of the running hotspot, if it runs this profile; None if that takes a restart."""
+    return hotspot.apply_network(keys) if keys and hotspot.runs_other_profile(config) is None else None
 
 
 def _save(config: Config, settings: Dict[str, Optional[str]]) -> bool:
@@ -267,23 +290,20 @@ def _requested(args: Args) -> Tuple[Dict[str, Optional[str]], Optional[str]]:
 def _change(settings: Dict[str, Optional[str]], generated: Optional[str]) -> None:
     hotspot.require_root("Changing the configuration")
     output.head("twinfi — Configuration")
-    before = store.load()
-    config = apply_settings(settings)
+    apply_settings(settings)
     if generated is not None:
         output.reveal_secret("New password", generated)
-    if _needs_restart(before, config) and hotspot.current():
-        output.info("Restart the hotspot to apply: sudo twinfi restart")
     output.blank()
 
 
-def _needs_restart(before: Config, after: Config) -> bool:
-    """LIVE_KEYS apply at once (apply_settings says so), and the watcher
-    follows WATCHED_KEYS; other changes at the next start. Settings saved with their current
-    value change nothing."""
+def _waiting(before: Config, after: Config) -> Set[str]:
+    """The settings that changed and aren't taken on as they are saved: LIVE_KEYS apply at once
+    (apply_settings says so), and the watcher follows WATCHED_KEYS. Settings saved with their
+    current value change nothing."""
     if model.active_name(before) != model.active_name(after):
-        return True
+        return {"active_profile"}
     old, new = model.active_profile(before), model.active_profile(after)
-    return any(old.get(key) != new.get(key) for key in model.PROFILE_KEYS if key not in LIVE_KEYS | WATCHED_KEYS)
+    return {key for key in model.PROFILE_KEYS if key not in LIVE_KEYS | WATCHED_KEYS and old.get(key) != new.get(key)}
 
 
 def _show(as_json: bool, reveal: bool) -> None:

@@ -639,6 +639,7 @@ class MeteredTests(unittest.TestCase):
         config = model.normalize({})
         model.set_field(config, "metered", setting)
         store.save(config)
+        self.announced = announced
         watcher, mem, st = watch.Watcher(hotspot.StartOptions()), watch.Memory(), make_state(metered=announced)
         reasons: List[Optional[str]] = []
         with mock.patch.object(nm, "computer_metered", side_effect=computer) as asked:
@@ -649,12 +650,37 @@ class MeteredTests(unittest.TestCase):
             asked.assert_not_called()
         return reasons
 
-    def test_auto_restarts_when_the_computer_changes(self) -> None:
+    @mock.patch.object(hotspot, "set_metered", return_value=False)
+    @mock.patch.object(hotspot, "current")
+    def test_auto_restarts_when_only_that_tells_them(self, current: mock.Mock, _told: mock.Mock) -> None:
+        current.side_effect = lambda: make_state(metered=self.announced)
         reasons = self.check("auto", [True, True])
         self.assertIsNone(reasons[0])
         self.assertIn("connection is metered now", reasons[1] or "")
         self.assertIn("no longer metered", self.check("auto", [False, False], announced=True)[1] or "")
         self.assertEqual(self.check("auto", [False, False]), [None, None])
+
+    def test_a_running_hotspot_tells_devices_without_a_restart(self) -> None:
+        with (
+            mock.patch.object(hotspot, "current", side_effect=make_state),
+            mock.patch.object(hotspot, "set_metered", return_value=True) as told,
+        ):
+            self.assertEqual(self.check("auto", [True, True]), [None, None])
+            self.assertTrue(told.call_args.args[1])
+            told.reset_mock()
+            seen = make_state()
+            with mock.patch.object(hotspot, "current", return_value=make_state(metered=True)):
+                self.assertTrue(watch.Watcher._announce_metered(seen))  # they know
+            config = store.load()
+            model.set_field(config, "metered", "no")
+            store.save(config)
+            self.assertTrue(watch.Watcher._announce_metered(seen))  # set while it waited for the lock
+            told.assert_not_called()
+
+    def test_a_failure_to_tell_them_restarts_nothing(self) -> None:
+        for error in (TwinfiError("Another twinfi command is running."), OSError("disk full")):
+            with mock.patch.object(hotspot, "current", side_effect=error):
+                self.assertEqual(self.check("auto", [True, True]), [None, None])
 
     def test_a_fixed_setting_never_restarts(self) -> None:
         self.assertEqual(self.check("yes", [False, False], announced=True), [None, None])

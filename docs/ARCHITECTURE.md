@@ -182,8 +182,10 @@ restarts the hotspot when:
 - it shares the WiFi's channel and the WiFi has been gone for 20 s.
   The AP may be what stops NetworkManager reconnecting on another channel.
 - with `metered=auto`, this computer's connection has turned metered or
-  unmetered (`metered_changed()`, on two checks a minute apart). Devices get
-  the DHCP hint only when they join, so they must rejoin.
+  unmetered (`metered_changed()`, on two checks a minute apart), and
+  `live.set_metered()` can't tell the devices: on a NetworkManager hotspot.
+  Otherwise it changes dnsmasq's hint and has the devices join again, since
+  they get it only then.
 
 With the profile's `idle_stop` set, every `watch.IDLE_CHECK_SECONDS` it also
 reads the setting (so a change applies at once) and asks the radio whether
@@ -336,6 +338,17 @@ hands out: `sharing.update_dnsmasq()` writes its configuration again and
 restarts it. Devices keep their leases and stay connected, and the watcher
 looks twice, under the command lock, before it takes a missing daemon for a
 hotspot that went down.
+
+The network itself changes on a running hostapd too. `hostapd.render()` writes
+the options of the radio, which only a start can change, and those of the
+network (`hostapd.Network`: name, passwords, security, lists).
+`live.apply_network()` replaces the second kind in `hostapd.conf` and has
+hostapd read it again (SIGHUP): it disconnects the devices and is back within a
+second, on the same interface with its addresses, so dnsmasq and the rules are
+left alone. If it doesn't broadcast then, the old options go back and the change
+waits for a restart, as it does when another setting saved with it needs one.
+WPA3 is only taken away this way: whether the card can offer it, only a start
+finds out.
 
 If `net.ipv4.ip_forward` was off, the rules also drop anything forwarded that
 isn't the hotspot's (neither in from nor out to its interface), so turning it
