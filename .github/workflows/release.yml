@@ -3,7 +3,7 @@ name: Release
 # One pipeline for a tagged release, publishing only after everything passed:
 #
 #   verify ──► ci (lint, tests, GUI, Python build) ──┐
-#          └─► packages (Arch + Debian builds) ──────┴─► attest
+#          └─► packages (Arch, Debian, Fedora) ──────┴─► attest
 #                                                         ├─► PyPI
 #                                                         ├─► GitHub release (notes from CHANGELOG.md)
 #                                                         ├─► pacman repo ("arch-repo" release)
@@ -76,7 +76,8 @@ jobs:
         run: |
           mkdir release
           # The PPA carries the transitional apsta package; release users install twinfi directly.
-          cp artifacts/python-dist/* artifacts/deb-package/twinfi_*.deb artifacts/arch-package/*.pkg.tar.zst release/
+          cp artifacts/python-dist/* artifacts/deb-package/twinfi_*.deb artifacts/arch-package/*.pkg.tar.zst \
+            artifacts/rpm-package/*.rpm release/
           # `apsta update` (twinfi's name until 0.13) finds the latest version from an
           # apsta-X.Y.Z.tar.gz; keep one in every release until those installs have moved.
           for sdist in release/twinfi-*.tar.gz; do

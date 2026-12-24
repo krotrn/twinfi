@@ -55,6 +55,7 @@ class BumpVersionTests(unittest.TestCase):
             "pyproject.toml",
             "twinfi_cli/__init__.py",
             "packaging/arch/PKGBUILD",
+            "packaging/rpm/twinfi.spec",
             "uv.lock",
             "debian/changelog",
             "debian/control",
@@ -72,6 +73,7 @@ class BumpVersionTests(unittest.TestCase):
         changelog = (self.root / "CHANGELOG.md").read_text()
         self.assertRegex(changelog, r"## \[Unreleased\]\n\n## \[9\.8\.7\] - \d{4}-\d{2}-\d{2}\n\n### Fixed")
         self.assertIn("twinfi (9.8.7-1)", (self.root / "debian/changelog").read_text())
+        self.assertRegex((self.root / "packaging/rpm/twinfi.spec").read_text(), r"(?m)^Version: +9\.8\.7$")
         self.assertIn('name = "twinfi"\nversion = "9.8.7"', (self.root / "uv.lock").read_text())
         metainfo = (self.root / "twinfi_gui/data/com.github.twinfi.Gtk.metainfo.xml").read_text()
         self.assertRegex(metainfo, r'<releases>\n    <release version="9\.8\.7" date="\d{4}-\d{2}-\d{2}"/>\n')

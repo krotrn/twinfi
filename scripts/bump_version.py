@@ -11,6 +11,7 @@ TARGETS = [
     (Path("pyproject.toml"), r'^(version\s*=\s*")([^"]+)(")', re.MULTILINE),
     (Path("twinfi_cli/__init__.py"), r'(__version__\s*=\s*")([^"]+)(")', 0),
     (Path("packaging/arch/PKGBUILD"), r"^(pkgver=)([^\n]+)()", re.MULTILINE),
+    (Path("packaging/rpm/twinfi.spec"), r"^(Version: +)(\S+)()", re.MULTILINE),
     # uv rewrites this on every `uv sync`; bumping it here keeps the release commit complete.
     (Path("uv.lock"), r'^(name = "twinfi"\nversion = ")([^"]+)(")', re.MULTILINE),
 ]

@@ -33,6 +33,8 @@ def data_file(name: str) -> str:
 def twinfi_binary() -> str:
     """Absolute path of the twinfi being run, so service files point at this install."""
     argv0 = os.path.abspath(sys.argv[0])
+    if os.path.basename(argv0) == "twinfi" and os.path.realpath(argv0) == PACKAGED_BINARY:
+        return PACKAGED_BINARY  # also as /usr/sbin/twinfi, where that is /usr/bin
     if os.path.basename(argv0) == "twinfi" and os.access(argv0, os.X_OK):
         return argv0
     return shell.which("twinfi") or PACKAGED_BINARY

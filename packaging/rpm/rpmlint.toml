@@ -1,0 +1,8 @@
+Filters = [
+    # Words the dictionary doesn't have.
+    "spelling-error",
+    # The files `twinfi enable` installs for OpenRC and runit; nothing runs these copies.
+    "non-executable-script .*/twinfi_cli/data/",
+    # CHANGELOG.md is in the package instead.
+    "no-changelogname-tag",
+]

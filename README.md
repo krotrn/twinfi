@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/krotrn/twinfi/main/get.sh | sh
 ```
 
 It uses the package below for your distribution (pacman repository, PPA, or
-the release `.deb` on Debian), and installs from source when there is none,
+the release `.deb` on Debian or `.rpm` on Fedora), and installs from source when there is none,
 with the dependencies from your package manager. It also installs `hostapd`
 and `dnsmasq`, and the desktop app's libraries when you're in a graphical
 session. Run it again to update. Options go after `sh -s --`, e.g.
@@ -141,6 +141,16 @@ sudo pacman -Sy twinfi          # or: yay -S twinfi
 sudo pacman -S --needed hostapd dnsmasq   # recommended (hostapd mode)
 ```
 
+### Fedora
+
+Download `twinfi-*.noarch.rpm` from the
+[latest release](https://github.com/krotrn/twinfi/releases/latest); it works on
+every Fedora release. Then:
+
+```bash
+sudo dnf install ./twinfi-*.noarch.rpm
+```
+
 ### From source (any distribution)
 
 ```bash
@@ -151,7 +161,7 @@ sudo ./install.sh --uninstall  # removes it again
 
 `sudo twinfi update` and `sudo twinfi uninstall` work the same way it was
 installed, whichever route that was: the pacman repository, the PPA, the
-`.deb`, or `install.sh`.
+`.deb` or `.rpm`, or `install.sh`.
 
 Runtime requirements: Python ≥ 3.10, NetworkManager, `iw`, `iproute2`.
 Recommended: `hostapd` + `dnsmasq` (needed for client management), and one of
@@ -804,8 +814,8 @@ group on its own channel when the card supports it. See
 ### Which distributions does it work on?
 
 Any Linux distribution with NetworkManager, `iw` and `iproute2`, and
-Python 3.10 or newer. There are packages for Ubuntu and Pop!\_OS (PPA) and
-Arch Linux, a package on PyPI, and an installer for everything else. CI
+Python 3.10 or newer. There are packages for Ubuntu and Pop!\_OS (PPA),
+Debian, Fedora and Arch Linux, a package on PyPI, and an installer for everything else. CI
 tests Ubuntu 22.04 and 24.04, Debian 12, Fedora and Arch.
 
 ### Can I control the hotspot from the system tray?

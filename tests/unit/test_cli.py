@@ -565,6 +565,14 @@ class ServiceCommandTests(unittest.TestCase):
         with mock.patch("sys.argv", ["python -m"]):
             self.assertEqual(service.twinfi_binary(), service.PACKAGED_BINARY)
 
+    def test_usr_sbin_is_usr_bin(self) -> None:
+        """Fedora 42 and later: the packaged service is still the one to enable."""
+        with (
+            mock.patch("sys.argv", ["/usr/sbin/twinfi"]),
+            mock.patch("os.path.realpath", return_value=service.PACKAGED_BINARY),
+        ):
+            self.assertEqual(service.twinfi_binary(), service.PACKAGED_BINARY)
+
 
 if __name__ == "__main__":
     unittest.main()

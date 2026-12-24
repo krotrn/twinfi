@@ -1,7 +1,7 @@
 """How this copy of twinfi was installed, and the latest release.
 
 `twinfi update` and `twinfi uninstall` go through the same route the install
-took: the pacman repository, the .deb (PPA or release asset), install.sh
+took: the pacman repository, the .deb (PPA or release asset), the .rpm, install.sh
 (source, under PREFIX/lib/twinfi) or pip. Downloads come from GitHub releases;
 release assets are checked against the release's SHA256SUMS.
 """
@@ -41,7 +41,7 @@ EXTRA_FILES = (
 
 @dataclass(frozen=True)
 class Installation:
-    method: str  # "pacman", "deb", "source" (install.sh), "checkout" (git) or "pip"
+    method: str  # "pacman", "deb", "rpm", "source" (install.sh), "checkout" (git) or "pip"
     root: Path  # the directory holding twinfi_cli
 
     @property
@@ -60,6 +60,8 @@ def detect(root: Path = PACKAGE_ROOT) -> Installation:
         return Installation("deb", root)
     if shell.have("pacman") and shell.run(["pacman", "-Qo", module]).ok:
         return Installation("pacman", root)
+    if shell.have("rpm") and shell.run(["rpm", "-qf", module]).ok:
+        return Installation("rpm", root)
     return Installation("pip", root)
 
 

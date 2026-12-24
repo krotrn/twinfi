@@ -24,6 +24,7 @@ SUMS = f"""\
 {"d" * 64}  apsta-{NEWER}.tar.gz
 {"a" * 64}  twinfi-{NEWER}-1-any.pkg.tar.zst
 {"b" * 64}  twinfi-{NEWER}.tar.gz
+{"e" * 64}  twinfi-{NEWER}-1.noarch.rpm
 {"c" * 64}  twinfi_{NEWER}-1_all.deb
 """
 
@@ -37,8 +38,8 @@ def run_cli(*argv: str) -> Tuple[int, str, str]:
 
 class DetectTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.sh = FakeShell(tools=["dpkg", "pacman"]).install(self)
-        self.sh.on("dpkg", rc=1).on("pacman", rc=1)
+        self.sh = FakeShell(tools=["dpkg", "pacman", "rpm"]).install(self)
+        self.sh.on("dpkg", rc=1).on("pacman", rc=1).on("rpm", rc=1)
 
     def test_install_sh_lives_in_prefix_lib_twinfi(self) -> None:
         inst = installation.detect(Path("/opt/x/lib/twinfi"))
@@ -50,6 +51,9 @@ class DetectTests(unittest.TestCase):
         self.assertTrue(self.sh.called("dpkg", "-S", "/usr/lib/python3/dist-packages/twinfi_cli/__init__.py"))
         self.sh.on("dpkg", "-S", rc=1).on("pacman", "-Qo", rc=0)
         self.assertEqual(installation.detect(Path("/usr/lib/python3.14/site-packages")).method, "pacman")
+        self.sh.on("pacman", "-Qo", rc=1).on("rpm", "-qf", rc=0)
+        self.assertEqual(installation.detect(Path("/usr/share/twinfi")).method, "rpm")
+        self.assertTrue(self.sh.called("rpm", "-qf", "/usr/share/twinfi/twinfi_cli/__init__.py"))
 
     def test_git_checkout_and_pip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -221,6 +225,13 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(download.call_args.args[1], f"twinfi_{NEWER}-1_all.deb")
         self.assertEqual(self.commands(), [["apt-get", "install", "-y", "/tmp/x/twinfi.deb"]])
 
+    def test_rpm_from_the_release_is_verified(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        with mock.patch.object(installation, "download_asset", return_value=Path("/tmp/x/twinfi.rpm")) as download:
+            run_cli("update")
+        self.assertEqual(download.call_args.args[1], f"twinfi-{NEWER}-1.noarch.rpm")
+        self.assertEqual(self.commands(), [["dnf", "install", "-y", "/tmp/x/twinfi.rpm"]])
+
     def test_package_source_behind_the_release(self) -> None:
         self.installed("pacman")
         self.sh.on("/usr/bin/twinfi", "--version", stdout="twinfi 0.0.1\n")
@@ -255,11 +266,28 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("has no .deb package", err)
         self.visible.assert_not_called()
 
+    def test_a_release_without_an_rpm(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        sums = f"{'b' * 64}  twinfi-{NEWER}.tar.gz".encode()
+        with mock.patch.object(installation, "_download", return_value=sums):
+            code, _, err = run_cli("update")
+        self.assertEqual(code, 1)
+        self.assertIn("has no .rpm package", err)
+
     def test_a_running_hotspot_keeps_the_old_version_until_restarted(self) -> None:
         self.installed("pacman")
         self.assertNotIn("after a restart", run_cli("update")[1])
         with mock.patch("twinfi_cli.cmd.install.hotspot.current", return_value=make_state()):
             self.assertIn("after a restart", run_cli("update")[1])
+
+    def test_a_hotspot_the_package_stopped(self) -> None:
+        for method, said in (("pacman", "sudo twinfi start"), ("rpm", "starts again by itself")):
+            self.installed(method)
+            with (
+                mock.patch.object(installation, "download_asset", return_value=Path("/tmp/x/twinfi.rpm")),
+                mock.patch("twinfi_cli.cmd.install.hotspot.current", side_effect=[make_state(), None]),
+            ):
+                self.assertIn(said, run_cli("update")[1])
 
 
 class UninstallTests(unittest.TestCase):
@@ -316,6 +344,14 @@ class UninstallTests(unittest.TestCase):
             order.stop.return_value = None
             self.assertEqual(run_cli("uninstall", "-y", "--keep-config")[0], 0)
         self.assertEqual([c[0] for c in order.mock_calls[:2]], ["request_stop", "stop"])
+
+    def test_rpm_takes_nothing_else_along(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        self.assertEqual(run_cli("uninstall", "-y")[0], 0)
+        self.assertEqual(
+            self.visible.call_args.args[0],
+            ["dnf", "remove", "-y", "--setopt=clean_requirements_on_remove=False", "twinfi"],
+        )
 
     def test_keep_config(self) -> None:
         self.installed("deb")

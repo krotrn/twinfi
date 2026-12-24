@@ -60,7 +60,7 @@ jobs:
       - name: Shell scripts (bash)
         uses: docker://koalaman/shellcheck:v0.11.0
         with:
-          args: install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh
+          args: install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh packaging/rpm/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh
 
       - name: Workflows (actionlint)
         uses: docker://rhysd/actionlint:1.7.12

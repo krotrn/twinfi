@@ -53,6 +53,15 @@ class GetScriptTests(unittest.TestCase):
         commands = self.dry_run("ID=debian\n")
         self.assertIn("download and verify twinfi_VERSION-1_all.deb", commands)
 
+    def test_fedora_uses_the_release_rpm(self) -> None:
+        commands = self.dry_run("ID=fedora\n")
+        self.assertIn("download and verify twinfi-VERSION-1.noarch.rpm", commands)
+        self.assertRegex(commands[-2], r"dnf install -y --setopt=install_weak_deps=False \S+\.rpm$")
+        # On their own: one that is missing must not keep twinfi from being installed.
+        self.assertEqual(commands[-1], "sudo dnf install -y hostapd dnsmasq python3-jeepney nftables")
+        self.assertNotIn("gtk4", commands[-1])
+        self.assertIn("gtk4", self.dry_run("ID=fedora\n", "--gui")[-1])
+
     def test_other_distributions_install_from_source_with_their_dependencies(self) -> None:
         commands = self.dry_run('ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n')
         self.assertEqual(commands[0], "sudo zypper --non-interactive install python3 NetworkManager iw iproute2")
