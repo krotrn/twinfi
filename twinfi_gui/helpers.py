@@ -14,15 +14,17 @@ from typing import Collection, Dict, Iterable, Iterator, List, Mapping, NamedTup
 from xml.sax.saxutils import escape
 
 from twinfi_cli import units
-from twinfi_cli.config import sites, validate
+from twinfi_cli.config import groups, sites, validate
 from twinfi_cli.schema import (
     AdListJson,
     AutostartJson,
     ClientJson,
     Detect,
+    DeviceGroup,
     Finding,
     HotspotJson,
     ScheduleJson,
+    Settings,
     Status,
     StatusConfig,
     UsageDays,
@@ -385,6 +387,67 @@ def screen_time_used(minutes: Optional[int], used: Optional[int]) -> str:
     return f"{units.duration(used)} of {units.duration(minutes * 60)} used today"
 
 
+def device_groups(data: Status) -> Optional[Dict[str, DeviceGroup]]:
+    """The groups of devices, by name, in the running profile; None if they aren't known."""
+    return None if other_profile_runs(data) else data["config"]["device_groups"] or {}
+
+
+def device_group(data: Status, mac: str) -> Optional[Tuple[str, DeviceGroup]]:
+    """The group that ``mac`` is in, with its name."""
+    found = device_groups(data) or {}
+    name = groups.of_device(found, mac)
+    return (name, found[name]) if name is not None else None
+
+
+def in_force(data: Status) -> Optional[Settings]:
+    """The running profile, where each device has what holds for it by its group too; None if it isn't known."""
+    return None if other_profile_runs(data) else groups.with_groups(data["config"])
+
+
+NO_GROUP = Choices([Choice("", "None")])
+
+
+def group_options(data: Status) -> Optional[Choices]:
+    """The groups a device can be in; None if there are none, or they aren't known."""
+    found = device_groups(data)
+    return Choices([*NO_GROUP, *(Choice(name, name) for name in found)]) if found else None
+
+
+def group_newcomers(data: Status, name: str) -> Dict[str, str]:
+    """MAC -> title of the devices that could join the group ``name``: connected, or with a name."""
+    found = device_groups(data) or {}
+    macs = dict.fromkeys([*(client["mac"] for client in data["clients"] or []), *data["config"]["device_names"]])
+    titles = {}
+    for mac in macs:
+        now = groups.of_device(found, mac)
+        if now != name:
+            titles[mac] = device_title(mac, data) + (f" (now in {now})" if now else "")
+    return titles
+
+
+def group_internet(group: DeviceGroup) -> Tuple[bool, str, Optional[int], str, Optional[str], str]:
+    """What the group's rows about the internet show (pages.internet.Shown)."""
+    minutes, when = group["screen_time"], group["downtime"]
+    paused = "No internet until you resume it" if group["paused"] else "Its devices stay connected, without internet"
+    each = "How long each device has internet a day"
+    screen = f"{units.duration(minutes * 60)} a day for each device" if minutes else each
+    return group["paused"], paused, minutes, screen, when, downtime_text(when)
+
+
+def screen_text(own: Optional[int], used: Optional[int], group: Optional[Tuple[str, DeviceGroup]]) -> str:
+    """How much of its screen time a device ``used`` today, by its ``own`` or its group's, in a line."""
+    if own is None and group is not None and group[1]["screen_time"] is not None:
+        return f"{screen_time_used(group[1]['screen_time'], used)} (group {group[0]})"
+    return screen_time_used(own, used)
+
+
+def device_downtime_text(own: Optional[str], group: Optional[Tuple[str, DeviceGroup]]) -> str:
+    """When a device has no internet, by its ``own`` downtime or its group's, in a line."""
+    if own is None and group is not None and group[1]["downtime"] is not None:
+        return f"{downtime_text(group[1]['downtime'])} (group {group[0]})"
+    return downtime_text(own)
+
+
 def blocked_sites(data: Status, mac: Optional[str]) -> List[str]:
     """The sites blocked for everyone, or for ``mac`` alone, in the active profile."""
     config = data["config"]
@@ -584,8 +647,16 @@ def internet(data: Status, client: ClientJson, connected: bool = True) -> Intern
         return Internet(True, "Paused, but it still has internet: this kernel can't stop it")
     if client["mac"] in paused:
         return Internet(True, "No internet until you resume it")
-    when = (downtimes(data) or {}).get(client["mac"])
-    minutes, used = (screen_times(data) or {}).get(client["mac"]), client["screen_time_seconds"]
+    group = device_group(data, client["mac"])
+    if group is not None and group[1]["paused"]:
+        if connected and not client["paused"]:
+            return Internet(
+                False, f"Its group {group[0]} is paused, but it still has internet: this kernel can't stop it"
+            )
+        return Internet(False, f"Its group {group[0]} is paused: no internet until you resume that")
+    settings = groups.with_groups(data["config"])
+    when = (settings["client_downtime"] or {}).get(client["mac"])
+    minutes, used = (settings["client_screen_time"] or {}).get(client["mac"]), client["screen_time_seconds"]
     if client["paused"] and minutes and used is not None and used >= minutes * 60:
         return Internet(False, "Its screen time is used up: no internet until midnight")
     if client["paused"] and when:
@@ -801,8 +872,9 @@ class ScreenTimeTracker:
         """A sentence about each device; none about one seen for the first time."""
         if data is None:
             return []  # not known now
-        limits = screen_times(data) if data["hotspot"] else None
-        if limits is None:
+        settings = in_force(data) if data["hotspot"] else None
+        limits = (settings["client_screen_time"] or {}) if settings else {}
+        if not limits:
             self._left.clear()
             return []
         news = []

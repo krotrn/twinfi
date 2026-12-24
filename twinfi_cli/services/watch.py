@@ -46,6 +46,7 @@ from typing import IO, Callable, Dict, List, Mapping, Optional, Set, Tuple
 from .. import state as state_store
 from .. import units
 from ..config import model, store, validate
+from ..config.groups import with_groups
 from ..core import fsutil, lock, output, paths
 from ..core.errors import AlreadyRunning, TwinfiError
 from ..hw import interfaces
@@ -338,7 +339,7 @@ def _note_day(st: HotspotState, mem: Memory, counted: usage.Usage) -> CapDay:
 def _count_screen_time(st: HotspotState, before: Mapping[str, int], after: Mapping[str, int], seconds: float) -> None:
     """Add the last ``seconds`` to today's record of the devices with a screen time that used the
     internet in them: more bytes than a device left alone sends and gets (ACTIVE_BYTES_PER_SECOND)."""
-    limited = model.profile_or_active(store.load(), st.profile)["client_screen_time"] or {}
+    limited = with_groups(model.profile_or_active(store.load(), st.profile))["client_screen_time"] or {}
     active = [
         mac
         for mac in limited

@@ -26,11 +26,11 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from datetime import datetime
-from typing import Callable, Dict, List, Mapping, Optional, Set, TypeVar
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set, TypeVar
 
 from ..core.errors import UsageError
 from ..schema import Config, Profile, Settings
-from . import sites, validate, window
+from . import groups, sites, validate, window
 
 PROFILE_KEYS = (
     "ssid",
@@ -62,6 +62,7 @@ PROFILE_KEYS = (
     "block_ads",
     "blocked_sites",
     "client_blocked_sites",
+    "device_groups",
     "guest_passes",
     "people",
     "guest_ssid",
@@ -98,6 +99,7 @@ DEFAULT_PROFILE: Profile = {
     "block_ads": False,  # the names on the downloaded ad list don't exist for devices (hostapd, p2p)
     "blocked_sites": None,  # ["example.com", "tiktok"]: nor these, and all under them
     "client_blocked_sites": None,  # {mac: [...]}: the same for one device
+    "device_groups": None,  # {"Kids": {...}}: devices that share limits (config/groups.py)
     "client_caps": None,  # {mac: MB}: a device's own data cap instead of data_cap; 0: none for it
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
     "people": None,  # ["Ana"]: who has a password of their own (hostapd); the passwords: store.load_people
@@ -359,6 +361,7 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "block_ads": _flag(raw("block_ads")),
         "blocked_sites": _sites(raw("blocked_sites")),
         "client_blocked_sites": _client_sites(raw("client_blocked_sites")),
+        "device_groups": groups.read(raw("device_groups")),
         "guest_passes": _passes(raw("guest_passes")),
         "people": _people(raw("people")),
         "guest_ssid": _guest_ssid(raw("guest_ssid"), _text(raw("ssid"), DEFAULT_PROFILE["ssid"])),
@@ -453,6 +456,7 @@ def settings_of(profile: Settings) -> Settings:
         "block_ads": profile["block_ads"],
         "blocked_sites": profile["blocked_sites"],
         "client_blocked_sites": profile["client_blocked_sites"],
+        "device_groups": profile["device_groups"],
         "guest_passes": profile["guest_passes"],
         "people": profile["people"],
         "guest_ssid": profile["guest_ssid"],
@@ -727,6 +731,43 @@ def set_guest_ssid(config: Config, ssid: Optional[str], profile_name: Optional[s
     _resync(config)
 
 
+def change_group(config: Config, name: str, change: groups.Change, profile_name: Optional[str] = None) -> str:
+    """Change the group ``name`` (any case; UsageError without one), as :func:`set_person`; its name as saved."""
+    saved = _profile_named(config, profile_name)["device_groups"] or {}
+    name = groups.named(saved, name)
+    change(saved[name])
+    _resync(config)
+    return name
+
+
+def add_to_group(config: Config, name: str, macs: Sequence[str], profile_name: Optional[str] = None) -> Dict[str, str]:
+    """Put ``macs`` in the group ``name``, made if there is none, as :func:`set_person`. The groups they
+    were in, and aren't any more."""
+    profile = _profile_named(config, profile_name)
+    saved = dict(profile["device_groups"] or {})
+    name = groups.find(saved, name) or validate.group(name)
+    group = saved.setdefault(name, groups.new())
+    moved = {}
+    for mac in macs:
+        before = groups.of_device(saved, mac)
+        if before == name:
+            continue
+        if before is not None:
+            saved[before]["devices"].remove(mac)
+            moved[mac] = before
+        group["devices"].append(mac)
+    profile["device_groups"] = saved
+    _resync(config)
+    return moved
+
+
+def remove_group(config: Config, name: str, profile_name: Optional[str] = None) -> None:
+    """Delete the group ``name``, as saved."""
+    profile = _profile_named(config, profile_name)
+    profile["device_groups"] = {k: group for k, group in (profile["device_groups"] or {}).items() if k != name} or None
+    _resync(config)
+
+
 def use_addresses(config: Config) -> None:
     """:func:`give_addresses` for the active profile."""
     give_addresses(config["profiles"][config["active_profile"]])
@@ -755,7 +796,8 @@ def free_address(addresses: Mapping[str, int]) -> int:
 
 def offline(profile: Settings, now: datetime, used: Optional[Mapping[str, int]] = None) -> Set[str]:
     """The devices without internet at ``now`` (local time): paused, in their downtime, or past their
-    screen time, by the seconds they ``used`` that day."""
+    screen time, by the seconds they ``used`` that day; by their own settings or their group's."""
+    profile = groups.with_groups(profile)
     downtime, screen_time = profile["client_downtime"] or {}, profile["client_screen_time"] or {}
     return (
         set(profile["paused_macs"] or [])

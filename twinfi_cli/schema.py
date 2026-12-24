@@ -16,6 +16,16 @@ from typing import Dict, List, Mapping, Optional, Type, TypedDict, TypeGuard, Ty
 # ── configuration ─────────────────────────────────────────────────────────────
 
 
+class DeviceGroup(TypedDict):
+    """Devices that share limits; a device's own downtime or screen time goes before the group's."""
+
+    devices: List[str]  # MAC addresses; a device is in one group at most
+    paused: bool  # no internet until resumed
+    downtime: Optional[str]  # when they have no internet: "21:00-07:00 daily"
+    screen_time: Optional[int]  # minutes of internet each has a day
+    blocked_sites: Optional[List[str]]
+
+
 class Settings(TypedDict):
     """A profile's settings, the password aside (``config --json`` "settings")."""
 
@@ -49,6 +59,7 @@ class Settings(TypedDict):
     people: Optional[List[str]]  # who has a password of their own (people.json, root only)
     client_blocked_sites: Optional[Dict[str, List[str]]]  # MAC -> the sites blocked for it alone
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
+    device_groups: Optional[Dict[str, DeviceGroup]]  # name -> the devices, and what holds for each of them
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
 
 

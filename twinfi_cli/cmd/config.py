@@ -18,8 +18,9 @@ from ..schema import Config, ConfigJson
 from ..services import guard, hotspot
 from .args import Args
 
-# The others have commands of their own: twinfi people, twinfi guest.
-SETTABLE = tuple(key for key in model.PROFILE_KEYS if key not in ("people", "guest_ssid")) + ("active_profile",)
+# The others have commands of their own: twinfi people, guest and groups.
+OWN_COMMANDS = ("people", "guest_ssid", "device_groups")
+SETTABLE = tuple(key for key in model.PROFILE_KEYS if key not in OWN_COMMANDS) + ("active_profile",)
 # Settings a running hotspot takes on at once (see apply_settings); the rest need a restart.
 ADDRESS_KEYS = {"client_addresses", "port_forwards"}
 RULE_KEYS = ADDRESS_KEYS | {"block_ads", "blocked_sites", "client_blocked_sites"}  # DHCP, DNS and ports
@@ -83,6 +84,7 @@ _DISPLAY: Dict[str, Callable[[object], Optional[str]]] = {
     "block_ads": lambda v: "yes" if v else "no",
     "blocked_sites": _site_titles,
     "client_blocked_sites": lambda v: _per_device(v, lambda chosen: (_site_titles(chosen) or "").replace(", ", " + ")),
+    "device_groups": lambda v: ", ".join(map(str, v)) or None if isinstance(v, dict) else None,
     "guest_passes": lambda v: _per_device(v, lambda when: f"until {units.moment(str(when))}"),
     "idle_stop": lambda v: _count(v, lambda m: f"after {units.duration(m * 60)} with no device"),
     "data_cap": lambda v: _count(v, lambda mb: f"{units.megabytes(mb)} per device, then slowed"),
@@ -124,6 +126,7 @@ def unset_text(key: str) -> str:
         "port_forwards": "(none)",
         "blocked_sites": "(none)",
         "client_blocked_sites": "(none)",
+        "device_groups": "(none)",
         "guest_passes": "(none)",
         "people": "(everyone uses the password)",
         "guest_ssid": "(no guest network)",

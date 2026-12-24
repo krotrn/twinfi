@@ -43,6 +43,7 @@ from ..helpers import (
 )
 from ..protocols import Window
 from .backup import BackupPage
+from .groups import GroupsPage
 from .guest import GuestPage
 from .people import PeoplePage
 from .sites import SitesPage
@@ -92,6 +93,7 @@ PARTS = (
             "data_cap_period",
         ),
     ),
+    Part("groups", "Groups", "Limits for several devices at once", "computer-symbolic"),
     Part("people", "People", "A password of their own for each person", "dialog-password-symbolic"),
     Part("guest", "Guest network", "A second network, apart from your devices", "security-high-symbolic"),
     Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
@@ -125,6 +127,9 @@ class SettingsPage:
         self.sites = SitesPage(window)
         for group in self.sites.groups:
             self.pages["sites"].add(group)
+        self.device_groups = GroupsPage(window)
+        for group in self.device_groups.groups:
+            self.pages["groups"].add(group)
         self.people = PeoplePage(window)
         for group in self.people.groups:
             self.pages["people"].add(group)
@@ -540,7 +545,7 @@ class SettingsPage:
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
-        for part in (self.sites, self.people, self.guest):
+        for part in (self.sites, self.device_groups, self.people, self.guest):
             part.show(data)
         self._offer_save()
 

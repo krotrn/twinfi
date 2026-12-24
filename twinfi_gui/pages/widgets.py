@@ -174,6 +174,10 @@ class Setting:
             self._write(saved)
         self.offer()
 
+    @property
+    def saved(self) -> str:
+        return self._saved
+
     def changed(self) -> bool:
         return self.read() != self._saved
 

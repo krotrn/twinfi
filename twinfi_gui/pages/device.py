@@ -10,9 +10,10 @@ from gi.repository import Adw, Gtk, Pango
 from twinfi_cli import units
 from twinfi_cli.schema import ClientJson, Status
 
-from ..backend import Result, TwinfiBackend
+from ..backend import TwinfiBackend
 from ..compat import EntryField, describe
 from ..helpers import (
+    NO_GROUP,
     PASS_LENGTHS,
     Badge,
     Ports,
@@ -25,31 +26,30 @@ from ..helpers import (
     device_cap_options,
     device_cap_value,
     device_caps,
+    device_downtime_text,
+    device_group,
     device_icon,
     device_limit,
     device_ports,
     device_tiles,
-    downtime_day_options,
-    downtime_text,
-    downtime_times,
     downtimes,
+    group_options,
     guest_passes,
     internet,
     period_tiles,
-    screen_time_options,
-    screen_time_used,
-    screen_time_value,
+    screen_text,
     screen_times,
     sites_problem,
     typed_limit,
     typed_port,
 )
 from ..protocols import Window
-from .sites import SiteList
+from .internet import Action, Calls, InternetSettings, Shown
+from .sites import SiteCalls, SiteList, device_sites
 from .widgets import Badges, CapCard, ChoiceSetting, Setting, Tiles, back_button, back_on_keys
 
 NO_LIMIT = "0"
-Action = Callable[[TwinfiBackend, str], Result]  # on a device, by its MAC
+CALLS = Calls(TwinfiBackend.pause, TwinfiBackend.resume, TwinfiBackend.screen_time, TwinfiBackend.downtime)
 
 
 class DevicePage:
@@ -63,15 +63,14 @@ class DevicePage:
         self._fixed = False
         self._limit_before: Optional[int] = None  # its own limit (kbit/s) and cap (MB) as saved, for Undo
         self._cap_before: Optional[int] = None
-        self._downtime_before: Optional[str] = None
-        self._screen_before: Optional[int] = None
         self._client: Optional[ClientJson] = None  # as last seen: it may leave while the page is open
         self.widget = Adw.PreferencesPage()
         self._build_header()
         self._build_numbers()
         self._build_settings()
-        self._build_internet()
-        self.sites = SiteList(self.window, "Blocked sites", "For this device alone.", lambda: self.mac)
+        self.internet = InternetSettings(self.window, self._act, CALLS)
+        self.widget.add(self.internet.group)
+        self.sites = SiteList(self.window, "Blocked sites", "For this device alone.", self._site_calls)
         self.widget.add(self.sites.group)
         self._build_ports()
         self._build_actions()
@@ -138,13 +137,16 @@ class DevicePage:
 
         self.cap = ChoiceSetting(device_cap_options(None, None), self._set_cap)
         self.cap_row = Adw.ActionRow(title="Data cap", subtitle="Slowed once it used this much")
+        self.group = ChoiceSetting(NO_GROUP, self._set_group)
+        self.group_row = Adw.ActionRow(title="Group", subtitle="Shares the limits set under Settings, Groups")
         for row, field, button in (
             (self.limit_row, self.rate, self.apply_limit),
             (self.cap_row, self.cap.field, self.cap.button),
+            (self.group_row, self.group.field, self.group.button),
         ):
             row.add_suffix(field)
             row.add_suffix(button)
-        for each in (self.name.widget, self.limit_row, self.cap_row):
+        for each in (self.name.widget, self.limit_row, self.cap_row, self.group_row):
             group.add(each)
         self.widget.add(group)
 
@@ -153,45 +155,6 @@ class DevicePage:
         button = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER, sensitive=False)
         button.connect("clicked", lambda *_: clicked())
         return button
-
-    def _build_internet(self) -> None:
-        """Taking its internet now, or at set times."""
-        self._paused = False
-        self.pause = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.pause.connect("clicked", lambda *_: self._pause())
-        self.pause_row = Adw.ActionRow(title="Pause internet")
-        self.pause_row.add_suffix(self.pause)
-
-        self.screen_time = ChoiceSetting(screen_time_options(None), self._set_screen_time)
-        self.screen_row = Adw.ActionRow(title="Screen time")
-        self.screen_row.add_suffix(self.screen_time.field)
-        self.screen_row.add_suffix(self.screen_time.button)
-
-        self.downtime = Adw.ExpanderRow(title="Downtime")
-        self.down_from = EntryField("No internet from (HH:MM)")
-        self.down_until = EntryField("Until (HH:MM)")
-        self._down_days = downtime_day_options("daily")
-        self._down_days_model = Gtk.StringList.new(self._down_days.labels)
-        self.down_days = Adw.ComboRow(title="Days it begins")
-        self.down_days.set_model(self._down_days_model)
-        self.set_downtime = Gtk.Button(label="Set", valign=Gtk.Align.CENTER, sensitive=False)
-        self.set_downtime.connect("clicked", lambda *_: self._set_downtime())
-        self.remove_downtime = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
-        self.remove_downtime.connect("clicked", lambda *_: self._remove_downtime())
-        self.downtime_setting = Setting(self.set_downtime, self._typed_downtime, self._write_downtime)
-        for field in (self.down_from, self.down_until):
-            field.on_change(self.downtime_setting.offer)
-        self.down_days.connect("notify::selected", lambda *_: self.downtime_setting.offer())
-        save = Adw.ActionRow(title="Every week, on the days chosen")
-        save.add_suffix(self.remove_downtime)
-        save.add_suffix(self.set_downtime)
-        for row in (self.down_from.widget, self.down_until.widget, self.down_days, save):
-            self.downtime.add_row(row)
-        group = Adw.PreferencesGroup(title="Internet")
-        group.add(self.pause_row)
-        group.add(self.screen_row)
-        group.add(self.downtime)
-        self.widget.add(group)
 
     def _build_ports(self) -> None:
         """A fixed address, and ports of this computer that lead to the device."""
@@ -268,8 +231,6 @@ class DevicePage:
         caps = device_caps(data)
         own_cap = caps.get(self.mac) if caps else None
         config = data["config"]
-        if start:
-            self.downtime.set_expanded(False)
         limit = device_limit(data, client, connected)
         if not connected:  # what it used and its limits were as of then; the limit may have changed since
             client = {**client, "limit_kbps": limit, "capped": False, "cap_bytes": None, "paused": False}
@@ -315,23 +276,22 @@ class DevicePage:
         self._show_pass(ends, running)
 
     def _show_internet(self, client: ClientJson, data: Status, connected: bool, start: bool) -> None:
-        state = internet(data, client, connected)
-        self._paused = state.paused
-        self.pause.set_label("Resume" if state.paused else "Pause")
-        self.pause_row.set_subtitle(state.text)
-        limits = screen_times(data)
-        self.screen_row.set_visible(limits is not None)
-        minutes = limits.get(self.mac) if limits else None
-        self._screen_before = minutes
-        self.screen_row.set_subtitle(screen_time_used(minutes, client["screen_time_seconds"]))
-        self.screen_time.show(screen_time_options(minutes), screen_time_value(minutes), start)
-        times = downtimes(data)
-        self.downtime.set_visible(times is not None)
-        when = times.get(self.mac) if times else None
-        self._downtime_before = when
-        self.downtime.set_subtitle(downtime_text(when))
-        self.remove_downtime.set_visible(when is not None)
-        self.downtime_setting.show(when or "", start)
+        state, limits, times = internet(data, client, connected), screen_times(data), downtimes(data)
+        minutes, when = (limits or {}).get(self.mac), (times or {}).get(self.mac)
+        group = device_group(data, self.mac)
+        shown = Shown(
+            state.paused,
+            state.text,
+            minutes,
+            screen_text(minutes, client["screen_time_seconds"], group),
+            when,
+            device_downtime_text(when, group),
+        )
+        self.internet.show(shown, start, known=limits is not None)
+        names = group_options(data)
+        self.group_row.set_visible(names is not None)
+        if names is not None:
+            self.group.show(names, group[0] if group else "", start)
 
     def _show_ports(self, ports: Optional[Ports], start: bool) -> None:
         self.ports_group.set_visible(ports is not None)
@@ -398,44 +358,12 @@ class DevicePage:
     def _unforward(self, outside: str) -> None:
         self._act(lambda b, _mac: b.unforward(outside))
 
-    def _pause(self) -> None:
-        paused = self._paused
-        self._act(lambda b, mac: b.resume(mac) if paused else b.pause(mac))
-
-    def _set_screen_time(self) -> None:
-        value, before = self.screen_time.chosen(), self._screen_before
-        undo: Optional[Action] = None
-        if value == "off" and before is not None:
-            undo = lambda b, mac: b.screen_time(mac, screen_time_value(before))  # noqa: E731
-        self._act(lambda b, mac: b.screen_time(mac, value), undo=undo)
-
-    def _typed_downtime(self) -> str:
-        days = self._down_days.at(self.down_days.get_selected()).value
-        return f"{self.down_from.get_text().strip()}-{self.down_until.get_text().strip()} {days}"
-
-    def _write_downtime(self, when: str) -> None:
-        """Show ``when`` ("21:00-07:00 daily"; "": a suggestion) in the fields."""
-        times, _, days = (when or "21:00-07:00 daily").partition(" ")
-        start, _, end = times.partition("-")
-        self.down_from.set_text(start)
-        self.down_until.set_text(end)
-        if self._down_days.get(days) is None:  # set with the CLI: offer them
-            self._down_days = downtime_day_options(days)
-            self._down_days_model.splice(0, self._down_days_model.get_n_items(), self._down_days.labels)
-        self.down_days.set_selected(self._down_days.index(days))
-
-    def _set_downtime(self) -> None:
-        try:
-            times = downtime_times(self.down_from.get_text(), self.down_until.get_text())
-        except ValueError as exc:
-            self.window.toast(str(exc))
-            return
-        days = self._down_days.at(self.down_days.get_selected()).value
-        self._act(lambda b, mac: b.downtime(mac, times, days))
-
-    def _remove_downtime(self) -> None:
-        times, _, days = (self._downtime_before or "").partition(" ")
-        self._act(lambda b, mac: b.downtime(mac, "off", ""), undo=lambda b, mac: b.downtime(mac, times, days))
+    def _set_group(self) -> None:
+        name, before = self.group.chosen(), self.group.setting.saved
+        if name:
+            self._act(lambda b, mac: b.add_to_group(name, mac))
+        else:
+            self._act(lambda b, mac: b.remove_from_group(before, mac), undo=lambda b, mac: b.add_to_group(before, mac))
 
     def _show_pass(self, ends: Optional[str], running: bool) -> None:
         """Offer a guest pass, or to call off the one that ``ends`` then."""
@@ -459,6 +387,9 @@ class DevicePage:
                 self.close()
 
         self._act(lambda b, mac: b.disconnect(mac, block=True), done, undo=lambda b, mac: b.unblock(mac))
+
+    def _site_calls(self) -> SiteCalls:
+        return device_sites(self.window.backend, self.mac)
 
     def _act(self, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None) -> None:
         """Run ``call``, and ``undo`` if asked to, for the device shown now, whichever is shown by then."""

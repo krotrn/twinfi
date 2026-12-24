@@ -8,11 +8,11 @@ from typing import Callable, Dict, List, Mapping, Optional
 
 from .. import state as state_store
 from .. import units
-from ..config import model, store, validate, window
+from ..config import groups, model, store, validate, window
 from ..core import lock, output
 from ..core.errors import SetupError, UsageError
 from ..net import clients, ports, subnet, usage
-from ..schema import ClientJson
+from ..schema import ClientJson, Settings
 from ..services import hotspot, watch
 from ..state import HotspotState
 from . import config as config_cmd
@@ -113,6 +113,21 @@ def _saved_change(action: str, client: str, args: Args) -> int:
     return _cap(client, required(args.size, "the size") if action == "cap" else None)
 
 
+def _group_of(mac: str, settings: Settings) -> Optional[str]:
+    return groups.of_device(settings["device_groups"], mac)
+
+
+def _note_group(mac: str, key: str, profile: Optional[str]) -> None:
+    """Say that what ``mac`` has no setting of its own for any more holds for it by its group."""
+    settings = model.profile_or_active(store.load(), profile)
+    name = _group_of(mac, settings)
+    group = (settings["device_groups"] or {})[name] if name is not None else None
+    if group is not None and key == "downtime" and group["downtime"]:
+        output.info(f"Its group {name} has downtime, which holds for it: no internet {group['downtime']}.")
+    if group is not None and key == "screen_time" and group["screen_time"]:
+        output.info(f"Its group {name} has {units.duration(group['screen_time'] * 60)} a day, which holds for it.")
+
+
 def _pause(client: str, pause: bool) -> int:
     """Take the internet from a device until it is resumed, or give it back."""
     hotspot.require_root("Pausing devices")
@@ -124,7 +139,8 @@ def _pause(client: str, pause: bool) -> int:
         failed = hotspot.sync_paused()[2].get(mac)
         if pause and failed and changed:  # don't claim, now or at the next start, what can't be done
             hotspot.remember_paused(mac, False, profile)
-        settings = model.profile_or_active(store.load(), profile)
+        settings = groups.with_groups(model.profile_or_active(store.load(), profile))
+        group = _group_of(mac, settings)
         when = (settings["client_downtime"] or {}).get(mac)
         minutes = (settings["client_screen_time"] or {}).get(mac)
         spent = hotspot.screen_time_today().get(mac, 0)
@@ -136,6 +152,8 @@ def _pause(client: str, pause: bool) -> int:
         output.ok(f"{mac} has internet again")
     else:
         output.info(f"{mac} wasn't paused.")
+    if not pause and group is not None and (settings["device_groups"] or {})[group]["paused"]:
+        output.info(f"Its group {group} is paused, so it has no internet: sudo twinfi groups resume '{group}'")
     if not pause and when:
         output.info(f"It still has downtime: no internet {when}.")
     if not pause and minutes is not None and spent >= minutes * 60:
@@ -167,6 +185,8 @@ def _downtime(client: Optional[str], times: Optional[str], days: Optional[str]) 
         output.ok(f"{mac} has no downtime any more")
     else:
         output.info(f"{mac} had no downtime.")
+    if when is None:
+        _note_group(mac, "downtime", running.profile if running else None)
     if message:
         output.info(message)
     config_cmd.warn_unwatched(["client_downtime"] if when else [])
@@ -198,6 +218,8 @@ def _screen_time(client: Optional[str], length: Optional[str]) -> int:
         output.ok(f"{mac} has no screen time any more")
     else:
         output.info(f"{mac} had no screen time.")
+    if minutes is None:
+        _note_group(mac, "screen_time", running.profile if running else None)
     if message:
         output.info(message)
     config_cmd.warn_unwatched(["client_screen_time"] if minutes else [])

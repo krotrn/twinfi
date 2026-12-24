@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Groups of devices, such as *Kids*: set a pause, downtime, screen time and blocked
+  sites once for all of them, with `twinfi groups` or in the app under *Settings →
+  Groups*. A device's own page says which group it is in.
 - The app announces a device that was never on your hotspot before as new, and says
   when a device's screen time is almost or all used. *Settings → Startup and
   notifications* can limit the news to new devices.

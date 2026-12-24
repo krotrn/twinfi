@@ -79,6 +79,9 @@ def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> 
     )
 
 
+SITES_BLOCKED = "Blocked. Devices may remember a site's address for some minutes."
+
+
 class TwinfiBackend:
     def __init__(self, twinfi: str = TWINFI):
         self.twinfi = twinfi
@@ -332,18 +335,55 @@ class TwinfiBackend:
 
     def resume(self, client: str) -> Result:
         result = self.privileged("clients", "resume", client, success="The device has internet again.")
-        if result.ok and "still has downtime" in result.stdout:
+        if result.ok and "Its group " in result.stdout:
+            result.message = "Resumed. The device still has no internet: its group is paused."
+        elif result.ok and "still has downtime" in result.stdout:
             result.message = "Resumed. The device still has no internet in its downtime."
         elif result.ok and "screen time for today is used up" in result.stdout:
             result.message = "Resumed. Its screen time is used up, so it has no internet until midnight."
         return result
 
+    def _group(self, action: str, name: str, *more: str, success: str) -> Result:
+        return self.privileged("groups", action, "--", name, *more, success=success)
+
+    def create_group(self, name: str) -> Result:
+        return self._group("add", name, success=f"Created the group “{name}”.")
+
+    def delete_group(self, name: str) -> Result:
+        return self._group("remove", name, success=f"Deleted the group “{name}”.")
+
+    def add_to_group(self, name: str, client: str) -> Result:
+        return self._group("add", name, client, success=f"The device is in “{name}”.")
+
+    def remove_from_group(self, name: str, client: str) -> Result:
+        return self._group("remove", name, client, success=f"The device isn't in “{name}” any more.")
+
+    def pause_group(self, name: str) -> Result:
+        return self._group("pause", name, success="The group's devices have no internet now.")
+
+    def resume_group(self, name: str) -> Result:
+        return self._group("resume", name, success="The group isn't paused any more.")
+
+    def group_screen_time(self, name: str, length: str) -> Result:
+        """As screen_time, for each device of a group."""
+        text = "Screen time removed." if length == "off" else "Screen time set."
+        return self._watched(self._group("screentime", name, length, success=text))
+
+    def group_downtime(self, name: str, times: str, days: str) -> Result:
+        """As downtime, for the devices of a group."""
+        text = "Downtime removed." if times == "off" else "Downtime set."
+        return self._watched(self._group("downtime", name, times, *([days] if days else []), success=text))
+
+    def block_group_sites(self, name: str, sites: Sequence[str]) -> Result:
+        return self._group("block", name, *sites, success=SITES_BLOCKED)
+
+    def unblock_group_site(self, name: str, site: str) -> Result:
+        return self._group("unblock", name, site, success="Not blocked any more.")
+
     def block_sites(self, sites: Sequence[str], client: Optional[str]) -> Result:
         """Block sites or services for one device, or (None) everyone."""
         whose = ["--device", client] if client else []
-        return self.privileged(
-            "sites", "block", *sites, *whose, success="Blocked. Devices may remember a site's address for some minutes."
-        )
+        return self.privileged("sites", "block", *sites, *whose, success=SITES_BLOCKED)
 
     def unblock_site(self, site: str, client: Optional[str]) -> Result:
         """Stop blocking ``site``, or "all" of them."""
