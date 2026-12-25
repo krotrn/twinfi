@@ -21,7 +21,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Sequence, Tuple, TypedDict, Union
+from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, Tuple, TypedDict, Union
 
 from twinfi_cli.schema import conforms, problems
 
@@ -38,7 +38,11 @@ TOOLS = (
     "lspci",
     "lsusb",
     "iptables-restore",
+    "ip6tables-restore",
+    "iptables-save",
+    "ip6tables-save",
 )
+RESTORE = ("iptables-restore", "ip6tables-restore")
 
 
 def root() -> Path:
@@ -119,6 +123,8 @@ class World(_World, total=False):
     nm_version: str  # what `nmcli --version` reports
     ipv6_uplink: bool  # the computer's own connection has IPv6 (a default route)
     ip6tables: List[str]  # rules, as iptables has them
+    vpns: List[str]  # WireGuard interfaces that are up
+    policy: List[str]  # what `ip rule` and `ip route ... table` were given, as `ip` shows it
     addrs6: List[str]  # IPv6 addresses twinfi added
 
 
@@ -288,10 +294,14 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
 
 
 def ip(w: World, a: List[str]) -> Output:
+    if a[:2] == ["-d", "-j"] or a[1:2] == ["rule"] or "table" in a[2:] and a[0] == "-4" or a[-1] in w.get("vpns", []):
+        return _vpn_ip(w, a)
     if a[:4] == ["-4", "-o", "addr", "show"]:
         return "\n".join(f"3: x    inet {cidr} brd 0" for cidr in w["addrs"])
     if a[:3] == ["-4", "route", "show"]:
         return "default via 192.168.1.1 dev wlo1\n192.168.1.0/24 dev wlo1 proto kernel"
+    if a[:3] == ["-4", "route", "get"]:
+        return f"{a[3]} via 192.168.1.1 dev wlo1 src 192.168.1.23"
     if a[:3] == ["-4", "neigh", "show"]:
         return ""
     if a[:2] == ["addr", "add"]:
@@ -302,6 +312,44 @@ def ip(w: World, a: List[str]) -> Output:
     if a[:1] == ["-6"]:
         return _ip6(w, a[1:])
     fail(f"fake ip: unsupported {a}")
+
+
+def _vpn_ip(w: World, a: List[str]) -> Output:
+    """What twinfi asks and sets for a VPN."""
+    if a == ["-d", "-j", "link", "show"]:
+        plain = [{"ifname": name, "mtu": 1500, "flags": ["UP"]} for name in w["ifaces"]]
+        flags, info = ["POINTOPOINT", "NOARP", "UP"], {"info_kind": "wireguard"}
+        vpns = [{"ifname": name, "mtu": 1420, "flags": flags, "linkinfo": info} for name in w.get("vpns", [])]
+        return json.dumps([*plain, *vpns])
+    if a[-1] in w.get("vpns", []) and "addr" in a:
+        return f"9: {a[-1]}    inet 10.8.0.2/32 scope global {a[-1]}"
+    return _policy(w, a[1:])
+
+
+def _policy(w: World, a: List[str]) -> Output:
+    """``ip -4 rule`` and ``ip -4 route ... table``."""
+    shown = w.setdefault("policy", [])
+    if a == ["rule", "show"]:
+        return "\n".join(line for line in shown if "lookup" in line)
+    if a[:2] == ["rule", "add"]:
+        shown.append(f"{a[3]}:\tfrom all {' '.join(a[4:])}")
+    elif a[:2] == ["rule", "del"]:
+        w["policy"] = [line for line in shown if not line.startswith(f"{a[3]}:")]
+    elif a[:2] == ["route", "show"]:
+        return "\n".join(line for line in shown if "lookup" not in line)
+    elif a[:2] == ["route", "replace"]:
+        line = " ".join(a[2 : a.index("table")])
+        w["policy"] = [each for each in shown if _route_key(each) != _route_key(line)] + [line]
+    elif a[:2] == ["route", "del"]:
+        w["policy"] = [line for line in shown if not line.startswith("default ")]
+    elif a[:2] == ["route", "flush"]:
+        w["policy"] = [line for line in shown if "lookup" in line]
+    return ""
+
+
+def _route_key(line: str) -> Tuple[str, str]:
+    """What tells a route from others, as the kernel sees it: where to, and the metric."""
+    return line.replace("unreachable ", "").split()[0], line.partition(" metric ")[2]
 
 
 def _ip6(w: World, a: List[str]) -> Output:
@@ -402,10 +450,9 @@ def dnsmasq(w: World, a: List[str]) -> Output:
     conf = Path(next(x.split("=", 1)[1] for x in a if x.startswith("--conf-file="))).read_text()
     listening = root() / "proc-net" / "udp"
     listening.parent.mkdir(exist_ok=True)
-    rows = "".join(
-        f"0: 00000000:{int(line[5:]):04X} 0:0 07\n" for line in conf.splitlines() if line.startswith("port=")
-    )
-    listening.write_text("head\n" + rows)
+    rows = [f"0: 00000000:{int(line[5:]):04X} 0:0 07\n" for line in conf.splitlines() if line.startswith("port=")]
+    before = listening.read_text().splitlines(True)[1:] if listening.exists() else []
+    listening.write_text("".join(["head\n", *dict.fromkeys(before + rows)]))
     return ("daemon", pidfile)
 
 
@@ -457,15 +504,23 @@ def iptables(w: World, a: List[str]) -> Output:
     return _rules(w["iptables"], a)
 
 
-def iptables_restore(w: World, a: List[str], stdin: str) -> Output:
-    rules, table = list(w["iptables"]), ""
+def iptables_restore(w: World, tool: str, stdin: str) -> Output:
+    family: Literal["iptables", "ip6tables"] = "ip6tables" if tool.startswith("ip6") else "iptables"
+    rules, table = list(w.setdefault(family, [])), ""
     for line in stdin.splitlines():
         if line.startswith("*"):
             table = line[1:]
+        elif line.startswith(":"):
+            _rules(rules, ["-w", "-t", table, "-F", line[1:].split()[0]])
         elif line != "COMMIT":
             _rules(rules, ["-w", "-t", table, *line.split()])
-    w["iptables"] = rules
+    w[family] = rules
     return ""
+
+
+def _saved(rules: List[str], a: List[str]) -> Output:
+    """``iptables-save -t TABLE``"""
+    return "\n".join(f"-A {rule[len(a[1]) + 1 :]}" for rule in rules if rule.startswith(f"{a[1]} "))
 
 
 def ip6tables(w: World, a: List[str]) -> Output:
@@ -478,8 +533,15 @@ def _rules(rules: List[str], a: List[str]) -> Output:
     if op == "-I":
         rules.append(rule)
         return ""
+    if op == "-A":
+        rules.append(rule)
+        return ""
+    if op in ("-F", "-X"):
+        rules[:] = [each for each in rules if not each.startswith(f"{table} {chain} ")]
+        return ""
     if rule in rules:
-        rules.remove(rule)
+        if op != "-C":
+            rules.remove(rule)
         return ""
     fail("iptables: Bad rule (does a matching rule exist in that chain?).", 1)
 
@@ -513,6 +575,8 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
     "hostapd_cli": hostapd_cli,
     "iptables": iptables,
     "ip6tables": ip6tables,
+    "iptables-save": lambda w, a: _saved(w["iptables"], a),
+    "ip6tables-save": lambda w, a: _saved(w.get("ip6tables", []), a),
     "tc": tc,
     "lspci": silent,
     "lsusb": silent,
@@ -522,12 +586,12 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
 def call(tool: str, args: List[str], stdin: str) -> Output:
     with world() as w:
         w["calls"].append([tool, *args])
-        return iptables_restore(w, args, stdin) if tool == "iptables-restore" else TOOL_HANDLERS[tool](w, args)
+        return iptables_restore(w, tool, stdin) if tool in RESTORE else TOOL_HANDLERS[tool](w, args)
 
 
 def main(tool: str) -> None:
     try:
-        result = call(tool, sys.argv[1:], sys.stdin.read() if tool == "iptables-restore" else "")
+        result = call(tool, sys.argv[1:], sys.stdin.read() if tool in RESTORE else "")
     except ToolFailed as exc:
         print(exc.message, file=sys.stderr)
         sys.exit(exc.code)

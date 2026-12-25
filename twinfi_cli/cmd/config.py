@@ -11,10 +11,10 @@ from typing import Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .. import units
 from ..config import model, sites, store, validate
-from ..core import lock, output
+from ..core import output
 from ..core.errors import TwinfiError, UsageError
 from ..core.output import C
-from ..schema import Config, ConfigJson
+from ..schema import Config, ConfigJson, Settings
 from ..services import guard, hotspot
 from .args import Args
 
@@ -25,7 +25,8 @@ SETTABLE = tuple(key for key in model.PROFILE_KEYS if key not in OWN_COMMANDS) +
 ADDRESS_KEYS = {"client_addresses", "port_forwards"}
 RULE_KEYS = ADDRESS_KEYS | {"block_ads", "blocked_sites", "client_blocked_sites"}  # DHCP, DNS and ports
 PAUSE_KEYS = {"paused_macs", "client_downtime", "client_screen_time"}  # who has no internet now
-LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS | RULE_KEYS
+VPN_KEYS = {"vpn", "vpn_devices"}
+LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS | RULE_KEYS | VPN_KEYS
 # Settings the watcher reads as it goes: a restart isn't needed, and would lose the devices' counts.
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
@@ -107,6 +108,8 @@ def display(key: str, value: object) -> Optional[str]:
         return ", ".join(value) or None
     if key == "metered" and value == "auto":
         return "auto (like this computer's connection)"
+    if key == "vpn" and value == "auto":
+        return "auto (the VPN that is up)"
     if key in ("band", "channel", "width", "security", "method") and value == "auto":
         return "auto (twinfi picks)"
     return str(value) if value else None
@@ -130,6 +133,8 @@ def unset_text(key: str) -> str:
         "guest_passes": "(none)",
         "people": "(everyone uses the password)",
         "guest_ssid": "(no guest network)",
+        "vpn": "(off: devices use this computer's connection)",
+        "vpn_devices": "(all, with vpn on)",
         "idle_stop": "(off: runs until stopped)",
         "data_cap": "(off: no cap)",
         "total_cap": "(off: no cap)",
@@ -140,7 +145,10 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> N
     """Validate everything first, then save once, under the lock. ``quiet``: for a start, which
     leaves the network of a hotspot that already runs alone."""
     network: Optional[str] = None
-    with lock.command_lock("config"):
+    vpn = validate.vpn(settings.get("vpn"))
+    if vpn not in (None, "auto"):
+        hotspot.require_vpn(str(vpn))
+    with hotspot.changing("config"):
         config = store.load()
         before = model.normalize(config)
         switched = _save(config, settings)
@@ -148,7 +156,7 @@ def apply_settings(settings: Dict[str, Optional[str]], quiet: bool = False) -> N
         if not quiet and not waits - hotspot.NETWORK_KEYS:  # empty after a switch of profile
             network = _apply_network(config, waits)
         try:
-            applied = [] if switched else _apply_to_running(config, settings)
+            applied = [] if switched else _apply_to_running(config, settings, before)
         except TwinfiError:
             if not quiet:
                 _report_network(waits, network)
@@ -202,7 +210,7 @@ def _new_passes(before: Mapping[str, str], after: Mapping[str, str]) -> List[str
     return [mac for mac, when in after.items() if before.get(mac) != when and datetime.fromisoformat(when) > now]
 
 
-def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[str]:
+def _apply_to_running(config: Config, settings: Mapping[str, object], before: Settings) -> List[str]:
     """Blocks and speed limits work at once; other settings at the next start. What happened, in words."""
     if not LIVE_KEYS & set(settings):
         return []
@@ -220,6 +228,9 @@ def _apply_to_running(config: Config, settings: Mapping[str, object]) -> List[st
         applied.append(hotspot.apply_paused())
     if RULE_KEYS & set(settings):
         applied.append(hotspot.apply_device_rules())
+    if VPN_KEYS & set(settings):
+        problem = hotspot.apply_saved_vpn(before, model.active_name(config))
+        applied.append("Applied to the running hotspot." if problem == "" else problem)
     return [message for message in applied if message]
 
 

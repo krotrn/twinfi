@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Mapping, Optional
 from .. import state as state_store
 from .. import units
 from ..config import groups, model, store, validate, window
-from ..core import lock, output
+from ..core import output
 from ..core.errors import SetupError, UsageError
 from ..net import clients, ports, subnet, usage
 from ..schema import ClientJson, Settings
@@ -75,7 +75,7 @@ def cmd_clients(args: Args) -> int:
     if change is None:
         raise UsageError(f"Unknown clients action: {action}")
     client = required(args.client, "the client (MAC, IP or hostname)")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         running = hotspot.current()
         if running is None and action in ("unblock", "limit", "unlimit"):
             return _change_saved(action, client, args.kbps)
@@ -95,7 +95,7 @@ def _name(client: Optional[str], name: Optional[str]) -> int:
             output.info("No devices are named. Name one with: sudo twinfi clients name MAC NAME")
         return 0
     hotspot.require_root("Naming devices")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         changed = hotspot.remember_name(mac, name)
     if name is not None:
@@ -131,7 +131,7 @@ def _note_group(mac: str, key: str, profile: Optional[str]) -> None:
 def _pause(client: str, pause: bool) -> int:
     """Take the internet from a device until it is resumed, or give it back."""
     hotspot.require_root("Pausing devices")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         running = hotspot.current()
         profile = running.profile if running else None
@@ -177,7 +177,7 @@ def _downtime(client: Optional[str], times: Optional[str], days: Optional[str]) 
     text = required(times, "the times, such as 21:00-07:00 (or off)")
     when = None if text.strip().lower() == "off" else str(window.parse(text, days))
     hotspot.require_root("Setting downtime")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_downtime(mac, when, running.profile if running else None)
@@ -210,7 +210,7 @@ def _screen_time(client: Optional[str], length: Optional[str]) -> int:
     text = required(length, "how long a day, such as 2h (or off)")
     minutes = None if text.strip().lower() == "off" else validate.screen_time(text)
     hotspot.require_root("Setting screen time")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_screen_time(mac, minutes, running.profile if running else None)
@@ -243,7 +243,7 @@ def _address(client: Optional[str], address: Optional[str]) -> int:
     off = address is not None and address.strip().lower() == "off"
     number = validate.address_number(address) if address is not None and not off else None
     hotspot.require_root("Setting addresses")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         running = hotspot.current()  # under the lock: until then another command may be changing it
         profile = running.profile if running else None
         mac = mac_of(client)
@@ -296,7 +296,7 @@ def _forward(args: Args) -> int:
     to_port = validate.port(args.to_port) if args.to_port is not None else port
     protocol = "udp" if args.udp else "tcp"
     hotspot.require_root("Forwarding ports")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         running = hotspot.current()  # under the lock: until then another command may be changing it
         profile = running.profile if running else None
         mac = mac_of(args.client)
@@ -316,7 +316,7 @@ def _forward(args: Args) -> int:
 def _unforward(port: str, udp: bool) -> int:
     outside = f"{validate.port(port)}/{'udp' if udp else 'tcp'}"
     hotspot.require_root("Forwarding ports")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         running = hotspot.current()
         changed = hotspot.remember_forward(outside, None, running.profile if running else None)
         message = hotspot.apply_device_rules()  # as in _address
@@ -334,7 +334,7 @@ def _cap(client: str, size: Optional[str]) -> int:
     Saved in the running hotspot's profile, else the active one; the watcher follows it."""
     mb = (validate.data_cap(size) or 0) if size is not None else None
     hotspot.require_root("Setting data caps")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.remember_cap(mac, mb, running.profile if running else None)
@@ -363,7 +363,7 @@ def _guest(client: Optional[str], length: Optional[str]) -> int:
     off = text.strip().lower() == "off"
     until = None if off else datetime.now(timezone.utc) + timedelta(minutes=validate.pass_length(text))
     hotspot.require_root("Giving guest passes")
-    with lock.command_lock("clients"):
+    with hotspot.changing("clients"):
         mac = mac_of(client)
         running = hotspot.current()
         changed = hotspot.give_pass(mac, until, running.profile if running else None)

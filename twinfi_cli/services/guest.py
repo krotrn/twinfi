@@ -100,6 +100,8 @@ def guest_problem() -> Optional[str]:
 def follow_guest(st: HotspotState, config: Optional[Config] = None) -> List[str]:
     """Bring the guest network in line with the settings (None: as saved); notes on what went wrong, which
     never keeps the hotspot itself from working. The caller holds the command lock, and saves ``st``."""
+    if lifecycle.settings_lost(st):
+        return []  # it stays as it is
     st.notes = [note for note in st.notes if not note.startswith(FAILED)]
     try:
         _follow(st, config or store.load())

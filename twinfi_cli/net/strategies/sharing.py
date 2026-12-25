@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import List, Mapping
+import re
+from typing import List, Mapping, Tuple
 
 from ...config import sites
-from ...core import fsutil, paths
+from ...core import fsutil, paths, shell
 from ...core.errors import SetupError
 from ...schema import ForwardJson, Ipv6Record
 from ...state import HotspotState
-from .. import adlist, dnsmasq, firewall, forwards, iface, ipv6, sitefilter, subnet, supervisor
+from .. import adlist, dnsmasq, firewall, forwards, iface, ipv6, sitefilter, subnet, supervisor, vpnwall
 from ..transaction import Transaction
 from .base import DeviceRules
 
@@ -93,19 +94,77 @@ NO_AD_LIST = "Ads aren't blocked: the ad list isn't downloaded yet (sudo twinfi 
 
 
 def block_sites(state: HotspotState, rules: DeviceRules) -> List[str]:
-    """Send the devices' DNS where the sites are blocked; SetupError if it can't be done. Returns
-    what may still be in the way, in words."""
-    assert state.gateway is not None
+    """Send the devices' DNS where the sites are blocked, and by the VPN if they go through one;
+    SetupError if it can't be done. Returns what may still be in the way, in words."""
+    gateway, network = _addresses(state)
+    notes, ipv6 = _open_vpn(state, gateway, network, rules), "prefix" in state.ipv6
     sitefilter.apply(
         state.ap_interface,
-        state.gateway,
+        gateway,
         everyone=bool(rules.sites) or (rules.ads and adlist.info() is not None),
         devices=rules.client_sites,
-        ipv6="prefix" in state.ipv6,
+        ipv6=ipv6,
         kind=state.supervisor,
+        vpn=vpnwall.dns(),
     )
-    notes = sitefilter.caveats(state.ap_interface, "prefix" in state.ipv6)
-    return [*notes, NO_AD_LIST] if rules.ads and adlist.info() is None else notes
+    vpnwall.settle()
+    if rules.ads and adlist.info() is None:
+        notes.append(NO_AD_LIST)
+    return notes + sitefilter.caveats(state.ap_interface, ipv6)
+
+
+VPN_NOTE = "VPN: "  # how the notes about it start
+
+
+def renote(state: HotspotState, notes: List[str]) -> None:
+    """Have the notes about the devices' DNS and VPN say what ``notes``, those of :func:`block_sites`, do now."""
+    about = (VPN_NOTE, sitefilter.CAVEAT, NO_AD_LIST)
+    state.notes = [note for note in state.notes if not note.startswith(about)] + notes
+
+
+def caveats_hold(state: HotspotState) -> bool:
+    """Do the notes have what other rules of this computer mean for the devices' DNS now?"""
+    noted = [note for note in state.notes if note.startswith(sitefilter.CAVEAT)]
+    return noted == sitefilter.caveats(state.ap_interface, "prefix" in state.ipv6)
+
+
+def _open_vpn(state: HotspotState, gateway: str, network: str, rules: DeviceRules) -> List[str]:
+    """Let the devices that go through the VPN into it, if there are any; a note if they have no internet."""
+    if vpnwall.dns() is None:
+        return []
+    problem = vpnwall.open_up(gateway, network, _blocked(rules), state.supervisor)
+    if problem is None:
+        return []
+    offline = " The devices that go through it have no internet." if not vpnwall.through() else ""
+    return [f"{VPN_NOTE}{problem}{offline}"]
+
+
+def _addresses(state: HotspotState) -> Tuple[str, str]:
+    """This computer's address on the hotspot, and the network: NetworkManager's own are looked up."""
+    if state.gateway is not None and state.subnet is not None:
+        return state.gateway, state.subnet
+    shown = shell.out(["ip", "-4", "-o", "addr", "show", "dev", state.ap_interface])
+    found = re.search(r"\binet (\S+/\d+)", shown)
+    if found is None:
+        raise SetupError(f"{state.ap_interface} has no address yet.")
+    address = ipaddress.IPv4Interface(found.group(1))
+    return str(address.ip), str(address.network)
+
+
+def follow_vpn(state: HotspotState, tx: Transaction) -> List[str]:
+    """Send the devices of NetworkManager's hotspot, which shares the connection by itself, through the
+    VPN; notes on what is in the way."""
+    state.supervisor = supervisor.get().kind
+    tx.on_rollback("stop answering the devices' DNS", sitefilter.clean_up)
+    try:
+        return block_sites(state, DeviceRules())
+    except SetupError as exc:
+        return [f"{VPN_NOTE}{exc.message} The devices that go through it have no internet."]
+
+
+def _blocked(rules: DeviceRules) -> List[str]:
+    """dnsmasq's options for the sites that no device reaches."""
+    return sitefilter.lines(sites.names([*rules.sites, *(adlist.load() if rules.ads else [])]))
 
 
 def _dnsmasq_conf(state: HotspotState, rules: DeviceRules) -> str:
@@ -122,7 +181,7 @@ def _dnsmasq_conf(state: HotspotState, rules: DeviceRules) -> str:
             dnsmasq.host_search_domains(),
             metered=state.metered,
             fixed=subnet.fixed(state.subnet, rules.addresses),
-            blocked=sitefilter.lines(sites.names([*rules.sites, *(adlist.load() if rules.ads else [])])),
+            blocked=_blocked(rules),
             ipv6_prefix=state.ipv6.get("prefix"),
             ipv6_gateway=state.ipv6.get("gateway"),
         )

@@ -14,7 +14,7 @@ from ...hw.capability import HardwareCapability
 from ...hw.interfaces import WifiInterface
 from ...schema import Settings
 from ...state import HotspotState
-from .. import iface, radio
+from .. import iface, radio, vpnwall
 from ..channels import Channel
 from ..radio import RadioMode
 from ..transaction import Transaction
@@ -46,6 +46,18 @@ class DeviceRules:
         )
 
 
+@dataclass(frozen=True)
+class VpnChoice:
+    """The VPN that devices go through (net/vpnwall.py)."""
+
+    setting: str  # "auto" or its interface
+    devices: Optional[Sequence[str]] = None  # None: all
+
+    @classmethod
+    def of(cls, settings: Settings) -> Optional[VpnChoice]:
+        return cls(settings["vpn"], settings["vpn_devices"]) if settings["vpn"] is not None else None
+
+
 @dataclass
 class StartContext:
     base: WifiInterface
@@ -70,6 +82,7 @@ class StartContext:
     ipv6: bool = False  # give devices IPv6 too (hostapd and p2p; NetworkManager notes it can't)
     rules: DeviceRules = field(default_factory=DeviceRules)  # addresses, ports and sites (likewise)
     people: Mapping[str, str] = field(default_factory=dict)  # name -> password of their own (hostapd)
+    vpn: Optional[VpnChoice] = None  # devices reach the internet through it, or not at all
     fast_until: float = field(default_factory=lambda: time.monotonic() + FAST_ATTEMPTS_SECONDS)
 
     def radio_modes(self, method: str) -> List[RadioMode]:
@@ -77,6 +90,12 @@ class StartContext:
         if not radio.go_fast(self.width, method, self.capability.driver):
             return [radio.BASIC]
         return self._supported_modes()
+
+    def keep_to_vpn(self, ap: str) -> None:
+        """Before devices can join ``ap``: those that go through the VPN get no other way out. SetupError if
+        that can't be had: there is no hotspot then. Whoever runs the strategy takes it back, after all else."""
+        if self.vpn is not None:
+            vpnwall.close(ap, self.vpn.setting, self.vpn.devices)
 
     def speed_held_back(self, method: str) -> bool:
         """Could the card go faster, if "auto" didn't wait for proof that it works?"""

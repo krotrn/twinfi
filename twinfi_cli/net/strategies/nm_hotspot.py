@@ -12,9 +12,23 @@ from ...state import HotspotState
 from .. import iface, nm, radio
 from ..radio import RadioMode
 from ..transaction import Transaction
+from . import sharing
 from .base import DeviceRules, StartContext, Strategy, require_wifis_channel
 
 logger = logging.getLogger(__name__)
+
+
+def clean_up(ap: Optional[str]) -> None:
+    """Take down the hotspot of a start that was killed before it saved its state, as twinfi's own connection
+    names it, or the VPN's rules do (``ap``); never fails."""
+    left = nm.installed_on()
+    if left is None and ap is None:
+        return
+    nm.down()
+    nm.remove_connection()
+    for name in {left, ap}:
+        if name is not None and name.endswith("_ap") and iface.exists(name):
+            iface.delete(name)
 
 
 class _NmStrategy(Strategy):
@@ -30,6 +44,7 @@ class _NmStrategy(Strategy):
         return None
 
     def start(self, ctx: StartContext, tx: Transaction) -> HotspotState:
+        ctx.keep_to_vpn(iface.ap_name(ctx.base.name) if self.virtual else ctx.base.name)
         if self.virtual:
             ap, mac = iface.create_virtual_ap(ctx.base.name)
             tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
@@ -38,7 +53,6 @@ class _NmStrategy(Strategy):
                 logger.warning("NetworkManager hasn't adopted %s yet; trying anyway.", ap)
         else:
             ap, mac = ctx.base.name, None
-
         # NetworkManager only takes a width; it decides about Wi-Fi 6 itself.
         width = ctx.radio_modes(self.name)[0].width
         modes = [RadioMode(width=width), radio.BASIC] if width > 20 else [radio.BASIC]
@@ -73,6 +87,8 @@ class _NmStrategy(Strategy):
         state.connection_id = nm.CONNECTION_ID
         if ctx.ipv6:  # NetworkManager shares IPv6 only with a prefix delegated by the network
             state.notes.append("IPv6 for devices needs hostapd mode (method=hostapd): devices get IPv4 only.")
+        if ctx.vpn is not None:
+            state.notes.extend(sharing.follow_vpn(state, tx))
         if ctx.rules != DeviceRules():
             state.notes.append(
                 "Blocked sites, fixed addresses and forwarded ports need hostapd or Wi-Fi Direct (method): none now."

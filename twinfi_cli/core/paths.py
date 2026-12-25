@@ -34,6 +34,8 @@ PHONE_PATH = CONFIG_DIR / "phone.json"  # which phones may open the page that co
 PHONE_PASSWORD = CONFIG_DIR / "phone-password.json"  # what its password is checked with, root only
 PHONE_CERTIFICATE = CONFIG_DIR / "phone.pem"  # its certificate and key, root only
 BEFORE_RESTORE = CONFIG_DIR / "before-restore.json"  # a backup of the settings `twinfi restore` replaced, root only
+# The last hotspot kept devices to a VPN: none starts by itself without its settings, also after a reboot.
+HAD_WALL = CONFIG_DIR / "had-wall"
 
 # Volatile runtime state (tmpfs).
 RUN_DIR = _env("TWINFI_RUN_DIR", "/run/twinfi")
@@ -54,6 +56,9 @@ FORWARDS_SHARED = RUN_DIR / "forwards-shared.json"  # the same for the ports for
 GUEST_SHARED = RUN_DIR / "guest-shared.json"  # the guest network's interface and rules
 PHONE_RUNNING = RUN_DIR / "phone.json"  # the page for phones: whose hotspot it is for, or why it isn't there
 PHONE_PORT_SHARED = RUN_DIR / "phone-port.json"  # the rule that lets phones reach it
+VPN_SHARED = RUN_DIR / "vpn-shared.json"  # the rules and routes of net/vpnwall.py; world-readable, for status
+VPN_DNSMASQ_CONF = RUN_DIR / "dnsmasq-vpn.conf"
+VPN_DNSMASQ_PID = RUN_DIR / "dnsmasq-vpn.pid"
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
@@ -102,6 +107,7 @@ LEGACY_RUN_DIR = _env("TWINFI_LEGACY_RUN_DIR", "/run/apsta")
 SYSFS_NET = _env("TWINFI_SYSFS_NET", "/sys/class/net")
 IP_FORWARD = _env("TWINFI_IP_FORWARD", "/proc/sys/net/ipv4/ip_forward")
 PROC_NET = _env("TWINFI_PROC_NET", "/proc/net")  # tcp, udp: the ports in use
+IPV4_CONF = _env("TWINFI_IPV4_CONF", "/proc/sys/net/ipv4/conf")  # <iface>/rp_filter
 IPV6_CONF = _env("TWINFI_IPV6_CONF", "/proc/sys/net/ipv6/conf")  # <iface>/accept_ra, all/forwarding
 MACHINE_ID = Path("/etc/machine-id")  # the hotspot's IPv6 prefix is made from it, to stay the same
 PACMAN_CONF = Path("/etc/pacman.conf")  # where `update` and `uninstall` find twinfi's repository

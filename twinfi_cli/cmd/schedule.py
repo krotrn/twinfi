@@ -11,7 +11,7 @@ from ..core import fsutil, output, paths
 from ..core.errors import TwinfiError
 from ..services import hotspot, schedule
 from ..services.autostart import detect_init
-from ..services.lifecycle import StopRequested
+from ..services.lifecycle import StartRefused, StopRequested
 from . import hotspot as hotspot_cmd
 from .args import Args
 from .service import lasting_binary
@@ -102,6 +102,8 @@ def _tries(wanted: window.Schedule, what: str, attempt: Callable[[], int], still
             code, failure = attempt(), f"the {what} didn't work"
         except StopRequested:
             return 0
+        except StartRefused:  # another try would find the same settings
+            raise
         except Exception as exc:  # noqa: BLE001 - as systemd's Restart=on-failure would, whatever failed
             if tries >= TRIES:
                 raise

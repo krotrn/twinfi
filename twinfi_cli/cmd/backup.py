@@ -40,6 +40,7 @@ def cmd_restore(args: Args) -> int:
     with lock.command_lock("restore"):
         schedule, notes = backup.restore(text, args.undo)
         running = hotspot.current() is not None
+        notes += hotspot.follow_restored()
     notes += backup.restore_schedule(schedule, lasting_binary)
     output.ok("Restored the settings")
     for note in notes:

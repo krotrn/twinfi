@@ -9,6 +9,8 @@ Every few seconds the watcher checks that:
 * on single-channel radios, the WiFi connection hasn't been lost for long —
   the AP may be what blocks NetworkManager from reconnecting elsewhere.
 
+* the devices that go through a VPN (``vpn``) still do, or have no internet:
+  it follows the VPN when that goes down, comes back or changes its name;
 * the WiFi connection survives the first minutes of a hotspot with faster
   radio settings, on every radio;
 * with the profile's ``idle_stop`` set, a device has been connected within
@@ -48,7 +50,7 @@ from .. import units
 from ..config import model, store, validate
 from ..config.groups import with_groups
 from ..core import fsutil, lock, output, paths
-from ..core.errors import AlreadyRunning, TwinfiError
+from ..core.errors import AlreadyRunning, SettingsLost, SetupError, TwinfiError
 from ..hw import interfaces
 from ..net import channels, clients, nm, usage
 from ..schema import CapDay, PendingHistory
@@ -63,6 +65,8 @@ IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
 METERED_CHECK_SECONDS = 60.0  # how often metered=auto looks at this computer's connection
 USAGE_CHECK_SECONDS = 30.0  # how often the data devices used is counted (data_cap)
 GUEST_MEND_SECONDS = 15.0  # between two tries at putting the guest network right
+VPN_MEND_SECONDS = 15.0  # as GUEST_MEND_SECONDS, for the way to the VPN; the devices are cut off meanwhile
+VPN_LOOK_SECONDS = 60.0  # how often the VPN's DNS servers are asked for too
 ACTIVE_BYTES_PER_SECOND = 3000  # a device moving less than this is only connected, which uses no screen time
 PAUSE_CHECK_SECONDS = 15.0  # how often the devices' downtime is followed
 PASS_CHECK_SECONDS = 30.0  # how often guest passes are checked for their end
@@ -95,6 +99,10 @@ class Memory:
     pauses_checked: float = float("-inf")  # when the devices' downtime was last followed
     pause_failed: Set[str] = dataclasses.field(default_factory=set)  # couldn't be paused (said once)
     guest_mended: float = float("-inf")  # when the guest network was last put right
+    vpn_mended: float = float("-inf")  # when the way to the VPN was last put right
+    vpn_looked: float = float("-inf")  # when its DNS servers were last asked for
+    frozen: bool = False  # said that the settings are lost, so all stays as it is
+    past_vpn: Optional[str] = None  # why devices can't be kept to the VPN: the hotspot stops
     pending: Optional[PendingHistory] = None  # counted since the history was saved (None: not kept yet)
     history_lock: Optional[IO[str]] = None  # held while this watcher keeps the history
     history_elsewhere: bool = False  # another watcher keeps it (said once)
@@ -407,6 +415,18 @@ def supervised() -> bool:
     return parent in ("runsv", "supervise-daemon"[:15])  # the kernel keeps 15 characters
 
 
+def _report(exc: TwinfiError) -> None:
+    output.err(exc.message)
+    for hint in exc.hints:
+        output.hint(hint)
+
+
+def _say_through(before: Optional[str], through: Optional[str]) -> None:
+    if through != before:
+        down = "The VPN is down: the devices that go through it have no internet until it is back."
+        output.info(f"Devices go through the VPN {through} now." if through else down)
+
+
 class Watcher:
     def __init__(self, opts: hotspot.StartOptions, poll: float = POLL_SECONDS, phones: Optional[phone.Keeper] = None):
         self.opts = opts
@@ -443,7 +463,7 @@ class Watcher:
             if self.stop_event.is_set():
                 return False
         try:
-            result = hotspot.start(dataclasses.replace(self.opts, wait_sta=0.0))
+            result = hotspot.start(dataclasses.replace(self.opts, wait_sta=0.0, unattended=True))
         except AlreadyRunning:
             output.info("Adopting the hotspot that is already running.")
             return True
@@ -451,10 +471,12 @@ class Watcher:
             output.info(exc.message)
             self.refused = True  # done watching, as when the hotspot is stopped while up
             return False
+        except hotspot.StartRefused as exc:  # until someone starts it, or restores the settings and starts it
+            _report(exc)
+            self.refused = True
+            return False
         except TwinfiError as exc:
-            output.err(exc.message)
-            for hint in exc.hints:
-                output.hint(hint)
+            _report(exc)
             return False
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             # The start rolled back; a crash here would leave the hotspot down for good.
@@ -514,29 +536,46 @@ class Watcher:
             if action == "exit":
                 output.info("The hotspot was stopped.")
                 return
-            if not action and st is not None:
+            if not action and st is not None and not hotspot.settings_lost(st):
                 action = self._metered_change(st, mem)
             if action and not self._restart(action, st, obs):
                 if self.refused:
                     return  # it is down, and one started since isn't this watcher's to stop
                 break
-            if not action and st is not None:
-                self._count_usage(st, mem)
-                self._end_passes(st, mem)
-                self._follow_downtime(st, mem)
-                self._keep_out(st)
-                self._note_people(st)
-                self._keep_guest_network(st, mem)
-                self._keep_phones(st)
-            if not action and mem.total_used_up and self._stop_used_up(mem.total_used_up):
-                return
-            idle = self._idle(st, mem) if not action and st is not None else None
-            if idle and self._stop_idle(idle):
+            if not action and st is not None and self._look_after(st, mem):
                 return
         self._finish()
 
+    def _look_after(self, st: HotspotState, mem: Memory) -> bool:
+        """Do for a hotspot that is up what its settings ask for now; True if that stopped it."""
+        self._keep_out(st)
+        self._keep_phones(st)  # its settings are its own
+        if self._frozen(st, mem):
+            self._keep_frozen(st, mem)
+            return mem.past_vpn is not None and self._stop_frozen(mem.past_vpn, st)
+        self._count_usage(st, mem)
+        self._end_passes(st, mem)
+        self._follow_downtime(st, mem)
+        self._note_people(st)
+        self._keep_to_vpn(st, mem)
+        self._keep_guest_network(st, mem)
+        return self._stop_wanted(st, mem)
+
+    def _stop_wanted(self, st: HotspotState, mem: Memory) -> bool:
+        """Stop the hotspot if the settings ask for that now; True if it stopped."""
+        if mem.past_vpn and self._stop_if(mem.past_vpn, st, lambda now: not hotspot.vpn_is_well(now)):
+            return True
+        if mem.total_used_up and self._stop_used_up(mem.total_used_up):
+            return True
+        idle = self._idle(st, mem)
+        return idle is not None and self._stop_idle(idle)
+
     def _restart(self, why: str, st: Optional[HotspotState], obs: Observation) -> bool:
         """Stop the hotspot and start it again; False if it can't come back (stop watching)."""
+        if st is not None and hotspot.settings_lost(st):  # it would come back without the VPN
+            why = f"The hotspot needs a restart, but its settings are lost: {why}"
+            self.refused = self._stop_frozen(why, st)
+            return not self.refused
         output.warn(f"Restarting the hotspot: {why}.")
         # From here on, starts are restarts: they give way to `twinfi stop`.
         self.opts = dataclasses.replace(self.opts, automatic=True)
@@ -763,6 +802,73 @@ class Watcher:
         if self.phones is not None:
             self.phones.stop()
 
+    def _keep_to_vpn(self, st: HotspotState, mem: Memory) -> None:
+        """Follow the VPN when it goes down, comes back or changes, and put back what keeps devices to it."""
+        now = time.monotonic()
+        closer = now - mem.vpn_looked >= VPN_LOOK_SECONDS
+        try:
+            if now - mem.vpn_mended < VPN_MEND_SECONDS:
+                return
+            mem.past_vpn = None
+            if closer:
+                mem.vpn_looked = now
+            if hotspot.vpn_is_well(st, closer):
+                return
+            mem.vpn_mended = now
+            with lock.command_lock("watch"):
+                before, info = hotspot.vpn_through(), hotspot.mend_vpn()
+            if info is not None:
+                _say_through(before, info["interface"])
+        except hotspot.PastTheVpn as exc:
+            mem.past_vpn = f"Devices can't be kept to the VPN: {exc.message}"
+        except SettingsLost:
+            pass  # since the look: the next one leaves all as it is
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("keeping devices to the VPN", exc)
+
+    @staticmethod
+    def _frozen(st: HotspotState, mem: Memory) -> bool:
+        """Are the settings of ``st`` lost, which keep its devices to a VPN? Nothing is done by the settings then."""
+        frozen = hotspot.settings_lost(st)
+        if frozen and not mem.frozen:
+            output.warn("The hotspot stays as it is, with its devices kept to the VPN they went through.")
+            _report(SettingsLost())
+        if frozen != mem.frozen:  # what was found before was by other rules: look again at once
+            mem.past_vpn, mem.vpn_mended = None, float("-inf")
+        mem.frozen = frozen
+        return frozen
+
+    def _keep_frozen(self, st: HotspotState, mem: Memory) -> None:
+        """Follow the VPN for a hotspot whose settings are lost; it stops only if devices can't be kept to it."""
+        now = time.monotonic()
+        closer = now - mem.vpn_looked >= VPN_LOOK_SECONDS
+        try:
+            if now - mem.vpn_mended < VPN_MEND_SECONDS:
+                return
+            mem.past_vpn = None
+            if closer:
+                mem.vpn_looked = now
+            if hotspot.frozen_is_well(st, closer):
+                return
+            mem.vpn_mended = now
+            with lock.command_lock("watch"):
+                current = hotspot.current()
+                if current is None or not hotspot.settings_lost(current):
+                    return  # stopped, or restored
+                before = hotspot.vpn_through()
+                try:
+                    problem = hotspot.follow_vpn_frozen(current)
+                except SetupError as exc:
+                    mem.past_vpn = f"The hotspot can't stay as it is, and its settings are lost: {exc.message}"
+                    return
+            through = hotspot.vpn_through()
+            if problem and before and not through:
+                output.warn(f"Devices that go through the VPN have no internet now. {problem}")
+            else:
+                _say_through(before, through)
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("keeping devices to the VPN", exc)
+
     def _idle(self, st: HotspotState, mem: Memory) -> Optional[int]:
         """The idle_stop minutes, if the hotspot has gone unused that long. Looks every IDLE_CHECK_SECONDS."""
         now = time.monotonic()
@@ -783,6 +889,24 @@ class Watcher:
 
     def _stop_used_up(self, cap: int) -> bool:
         return self._stop_for(f"All devices together used {units.megabytes(cap)} (total_cap)")
+
+    def _stop_frozen(self, why: str, st: HotspotState) -> bool:
+        stopped = self._stop_if(why, st, hotspot.settings_lost)
+        if stopped:
+            _report(SettingsLost(taken_down=True))
+        return stopped
+
+    @staticmethod
+    def _stop_if(why: str, st: HotspotState, still: Callable[[HotspotState], bool]) -> bool:
+        """Stop ``st`` for good as _stop_for, unless a command put it right, or stopped it, meanwhile."""
+        try:
+            stopped = hotspot.stop_if(st, still)
+        except TwinfiError as exc:  # as in _stop_for
+            output.warn(f"{why}. Could not stop the hotspot: {exc.message}")
+            return False
+        if stopped:
+            output.info(f"{why}; stopped the hotspot.")
+        return stopped
 
     @staticmethod
     def _stop_for(why: str) -> bool:

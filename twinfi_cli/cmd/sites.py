@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from ..config import model, sites, store
-from ..core import lock, output
+from ..core import output
 from ..core.errors import UsageError
 from ..net import adlist
 from ..services import hotspot
@@ -51,7 +51,7 @@ def _ads_text(on: bool) -> str:
 
 def _block(chosen: List[str], device: Optional[str]) -> int:
     hotspot.require_root("Blocking sites")
-    with lock.command_lock("sites"):
+    with hotspot.changing("sites"):
         running = hotspot.current()
         mac = mac_of(device) if device is not None else None
         for site in chosen:
@@ -70,7 +70,7 @@ def _unblock(said: List[str], device: Optional[str]) -> int:
     everything = said == ["all"]
     chosen = [] if everything else [sites.site(each) for each in said]
     hotspot.require_root("Blocking sites")
-    with lock.command_lock("sites"):
+    with hotspot.changing("sites"):
         running = hotspot.current()
         profile = running.profile if running else None
         mac = mac_of(device) if device is not None else None
@@ -105,7 +105,7 @@ def _ads(switch: Optional[str]) -> int:
         output.info("Downloading the ad list…")
         count = adlist.update()  # without the lock: it can take a while
         output.ok(f"The ad list has {count} sites")
-    with lock.command_lock("sites"):
+    with hotspot.changing("sites"):
         running = hotspot.current()
         if switch != "update":
             hotspot.remember_block_ads(switch == "on", running.profile if running else None)

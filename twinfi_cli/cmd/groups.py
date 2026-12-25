@@ -7,7 +7,7 @@ from typing import List, Optional
 
 from .. import units
 from ..config import groups, model, sites, store, validate, window
-from ..core import lock, output
+from ..core import output
 from ..core.errors import SetupError, UsageError
 from ..schema import DeviceGroup
 from ..services import hotspot
@@ -71,7 +71,7 @@ def _pause(name: str, paused: bool) -> int:
     if not paused:
         return _change(name, change, "isn't paused any more")
     hotspot.require_root("Changing groups")
-    with lock.command_lock("groups"):
+    with hotspot.changing("groups"):
         running = hotspot.current()
         profile = running.profile if running else None
         before = copy.deepcopy(_saved(name, profile))
@@ -95,7 +95,7 @@ def _add(name: str, devices: List[str]) -> int:
     """Put ``devices`` in the group ``name``, made if there is none."""
     hotspot.require_root("Changing groups")
     name = validate.group(name)
-    with lock.command_lock("groups"):
+    with hotspot.changing("groups"):
         macs = [mac_of(device) for device in devices]
         running = hotspot.current()
         profile = running.profile if running else None
@@ -112,7 +112,7 @@ def _add(name: str, devices: List[str]) -> int:
 def _remove(name: str, devices: List[str]) -> int:
     """Take ``devices`` out of the group ``name``; without any, delete the group."""
     hotspot.require_root("Changing groups")
-    with lock.command_lock("groups"):
+    with hotspot.changing("groups"):
         macs = [mac_of(device) for device in devices]
         running = hotspot.current()
         profile = running.profile if running else None
@@ -132,7 +132,7 @@ def _remove(name: str, devices: List[str]) -> int:
 
 def _change(name: str, change: groups.Change, text: str, watched: Optional[str] = None, sites_too: bool = False) -> int:
     hotspot.require_root("Changing groups")
-    with lock.command_lock("groups"):
+    with hotspot.changing("groups"):
         running = hotspot.current()
         name = hotspot.remember_group(name, change, running.profile if running else None)
         applied = hotspot.apply_groups(sites=sites_too)

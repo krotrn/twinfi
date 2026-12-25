@@ -105,6 +105,12 @@ class LayerTests(unittest.TestCase):
                     upward.append(f"{module} -> {target}")
         self.assertEqual(upward, [])
 
+    def test_commands_look_for_their_settings_once_it_is_their_turn(self) -> None:
+        """hotspot.changing() takes the command lock and looks again: they may be lost since cli.main did."""
+        for path in sorted((ROOT / CLI / "cmd").glob("*.py")):
+            if path.name not in ("backup.py", "phone.py"):  # one puts them back, the other has files of its own
+                self.assertNotIn("command_lock", path.read_text(encoding="utf-8"), path.name)
+
     def test_the_app_uses_only_pure_cli_modules(self) -> None:
         used = {
             target

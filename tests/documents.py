@@ -24,6 +24,8 @@ from twinfi_cli.schema import (
     Settings,
     Status,
     StatusConfig,
+    TunnelJson,
+    VpnJson,
 )
 from twinfi_cli.state import HotspotState
 
@@ -161,6 +163,8 @@ def status_config(
     guest_passes: Optional[Dict[str, str]] = None,
     people: Optional[List[str]] = None,
     guest_ssid: Optional[str] = None,
+    vpn: Optional[str] = None,
+    vpn_devices: Optional[List[str]] = None,
     device_names: Optional[Dict[str, str]] = None,
 ) -> StatusConfig:
     """``status.config``: the active profile's settings, defaults unless given."""
@@ -200,6 +204,8 @@ def status_config(
         "guest_passes": guest_passes,
         "people": people,
         "guest_ssid": guest_ssid,
+        "vpn": vpn,
+        "vpn_devices": vpn_devices,
         "device_names": dict(device_names or {}),
     }
 
@@ -239,6 +245,8 @@ def config_json(config: StatusConfig, password: Optional[str] = None) -> ConfigJ
         "guest_passes": config["guest_passes"],
         "people": config["people"],
         "guest_ssid": config["guest_ssid"],
+        "vpn": config["vpn"],
+        "vpn_devices": config["vpn_devices"],
     }
     return {
         "active_profile": config["active_profile"],
@@ -257,6 +265,8 @@ def status(
     total_cap_bytes: Optional[int] = None,
     total_cap_used_bytes: Optional[int] = None,
     ad_list: Optional[AdListJson] = None,
+    vpn: Optional[VpnJson] = None,
+    vpns: Sequence[TunnelJson] = (),
     interfaces: Sequence[InterfaceJson] = (),
     autostart: Optional[AutostartJson] = None,
     schedule: ScheduleJson = None,
@@ -274,6 +284,8 @@ def status(
         "total_cap_bytes": total_cap_bytes,
         "total_cap_used_bytes": total_cap_used_bytes,
         "ad_list": ad_list,
+        "vpn": vpn,
+        "vpns": list(vpns),
         "interfaces": list(interfaces),
         "autostart": autostart if autostart is not None else _unknown_autostart(),
         "schedule": schedule,

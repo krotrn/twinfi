@@ -71,7 +71,10 @@ def is_broadcasting(name: str) -> bool:
     before anything runs on it, so the type alone proves nothing: only a
     running one has an SSID.
     """
-    info = shell.out(["iw", "dev", name, "info"])
+    return _broadcasts(shell.out(["iw", "dev", name, "info"]))
+
+
+def _broadcasts(info: str) -> bool:
     return ("type AP" in info or "type P2P-GO" in info) and "\tssid " in info.replace("    ", "\t")
 
 
@@ -91,6 +94,19 @@ def wait_for_broadcast(name: str, timeout: float = 10.0) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.5)
+
+
+def wait_until_silent(name: str, timeout: float = 2.0) -> bool:
+    """Whether ``name`` is off the air, or gets there soon; False too if ``iw`` can't say."""
+    deadline = time.monotonic() + timeout
+    while exists(name):
+        info = shell.run(["iw", "dev", name, "info"])
+        if info.ok and not _broadcasts(info.stdout):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+    return True
 
 
 def assign_address(name: str, cidr: str) -> None:

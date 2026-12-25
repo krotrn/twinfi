@@ -16,7 +16,7 @@ from ...core import fsutil, paths
 from ...core.errors import SetupError
 from ...schema import GuestJson
 from ...state import HotspotState
-from .. import clients, dnsmasq, guestwall, hostapd, iface, nm, subnet, supervisor
+from .. import clients, dnsmasq, guestwall, hostapd, iface, nm, subnet, supervisor, vpnwall
 from ..channels import Channel
 
 READY_SECONDS = 8.0  # for hostapd to be on the air
@@ -138,15 +138,18 @@ def _serve(state: HotspotState, guest: GuestJson, wanted: GuestNetwork) -> bool:
             metered=wanted.metered,
             blocked=wanted.blocked,
             guests=True,
+            upstream=(by_vpn := vpnwall.guests_ask()),
         )
     )
     guestwall.apply(guest["interface"], guest["subnet"], guest["gateway"], plain_dns=bool(wanted.blocked))
     sup, daemon = supervisor.get(state.supervisor), dnsmasq_daemon()
-    if _read(paths.GUEST_DNSMASQ_CONF) == conf and sup.running(daemon):
-        return False
-    fsutil.atomic_write(paths.GUEST_DNSMASQ_CONF, conf)
-    sup.start(daemon)  # in place of the one that runs
-    return True
+    changed = _read(paths.GUEST_DNSMASQ_CONF) != conf or not sup.running(daemon)
+    if changed:
+        fsutil.atomic_write(paths.GUEST_DNSMASQ_CONF, conf)
+        sup.start(daemon)  # in place of the one that runs
+    if by_vpn is not None:
+        vpnwall.let_guests_ask()  # not before: the one that ran asked past the VPN
+    return changed
 
 
 def clean_up() -> None:

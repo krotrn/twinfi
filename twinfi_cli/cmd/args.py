@@ -53,6 +53,9 @@ class Args:
     devices: Optional[List[str]] = None
     device: Optional[str] = None
     switch: Optional[str] = None  # ads: on, off, update
+    # vpn
+    only: Optional[List[str]] = None  # the devices that go through it
+    all_devices: bool = False
     # schedule, clients downtime
     window: Optional[str] = None  # "08:00-23:00" or "off"
     days: Optional[str] = None
@@ -156,6 +159,8 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         devices=_texts(values, "devices"),
         device=_text(values, "device"),
         switch=_text(values, "switch"),
+        only=_texts(values, "only"),
+        all_devices=_flag(values, "all_devices"),
         window=_text(values, "window"),
         days=_text(values, "days"),
         assignments=_texts(values, "assignments"),

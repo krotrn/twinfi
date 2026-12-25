@@ -127,6 +127,7 @@ class HostapdStrategy(Strategy):
 
         nm.keep_away(iface.ap_name(ctx.base.name))
         tx.on_rollback("let NetworkManager manage the interface again", nm.release)
+        ctx.keep_to_vpn(iface.ap_name(ctx.base.name))
         ap, _mac = iface.create_virtual_ap(ctx.base.name)
         tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
         nm.set_managed(ap, False)

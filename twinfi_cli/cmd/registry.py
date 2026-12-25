@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional, Tuple
 
 from .. import __version__
@@ -48,6 +48,43 @@ class Command:
     arguments: Optional[Callable[[argparse.ArgumentParser], None]] = None  # adds its options
     tools: Tuple[str, ...] = ()  # needed to work at all, checked up front for a clear message
     aliases: Tuple[str, ...] = ()
+    # Does it, called like this, change settings or the hotspot that runs? Then cli.main first makes sure that
+    # the settings aren't lost, and hotspot.changing() again. (A start has its own rules: lifecycle.make_way and
+    # refuse_without_settings.) It has no default: whoever adds a command has to say.
+    changes: Callable[[Args], bool] = field(kw_only=True)
+
+
+def _never(args: Args) -> bool:
+    return False
+
+
+def _always(args: Args) -> bool:
+    return True
+
+
+def _but(*reads: str) -> Callable[[Args], bool]:
+    """Each action changes something, also one added later, but none, "list" and ``reads``."""
+    return lambda args: args.action not in (None, "list", *reads)
+
+
+def _status_changes(args: Args) -> bool:
+    return any(old is not None for old in (args.disconnect, args.limit_client, args.limit_kbps, args.use_profile))
+
+
+# Without a device, they list what is set.
+_CLIENT_LISTS = ("name", "guest", "downtime", "screentime", "address", "forward")
+
+
+def _clients_changes(args: Args) -> bool:
+    return _but()(args) and not (args.action in _CLIENT_LISTS and args.client is None)
+
+
+def _sites_changes(args: Args) -> bool:
+    return _but()(args) and not (args.action == "ads" and args.switch is None)
+
+
+def _config_changes(args: Args) -> bool:
+    return bool(args.assignments) or args.password_stdin or args.generate_password
 
 
 def _json_option(p: argparse._ActionsContainer, within: bool = False) -> None:
@@ -138,6 +175,25 @@ def _phone_arguments(p: argparse.ArgumentParser) -> None:
     password.add_argument("--password-stdin", action="store_true", help="Read it from stdin")
     _json_option(password, within=True)
     actions.add_parser("serve")  # what the watcher runs
+
+
+def _vpn_arguments(p: argparse.ArgumentParser) -> None:
+    _json_option(p)
+    actions = p.add_subparsers(dest="action")
+    # SUPPRESS: else the default here would undo `twinfi vpn --json list`
+    actions.add_parser("list", help="Which devices go through which VPN (default)").add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help="Machine-readable output"
+    )
+    on = actions.add_parser("on", help="Send devices through a VPN: without it, they have no internet")
+    on.add_argument("interface", nargs="?", help="the VPN's interface, such as wg0 (default: auto, the one that is up)")
+    on.add_argument("--only", metavar="DEVICE", nargs="+", help="only these: a device's name, MAC or address")
+    on.add_argument("--all", dest="all_devices", action="store_true", help="every device, guests too")
+    actions.add_parser("off", help="Let devices use this computer's own connection again")
+    for name, text in (
+        ("add", "Send one more device through it"),
+        ("remove", "Let a device past it"),
+    ):
+        actions.add_parser(name, help=text).add_argument("client", metavar="device", help="its name, MAC or address")
 
 
 def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
@@ -310,49 +366,129 @@ def _completion_arguments(p: argparse.ArgumentParser) -> None:
 
 
 COMMANDS: Tuple[Command, ...] = (
-    Command("detect", "Check what the WiFi hardware supports", "detect:cmd_detect", _json_option, ("iw",)),
-    Command("start", "Start the hotspot", "hotspot:cmd_start", _start_arguments, ("iw", "ip")),
-    Command("stop", "Stop the hotspot", "hotspot:cmd_stop", _stop_arguments),
-    Command("restart", "Stop the hotspot and start it again the same way", "hotspot:cmd_restart", tools=("iw", "ip")),
+    Command(
+        "detect", "Check what the WiFi hardware supports", "detect:cmd_detect", _json_option, ("iw",), changes=_never
+    ),
+    Command("start", "Start the hotspot", "hotspot:cmd_start", _start_arguments, ("iw", "ip"), changes=_never),
+    Command("stop", "Stop the hotspot", "hotspot:cmd_stop", _stop_arguments, changes=_never),
+    Command(
+        "restart",
+        "Stop the hotspot and start it again the same way",
+        "hotspot:cmd_restart",
+        tools=("iw", "ip"),
+        changes=_always,
+    ),
     Command(
         "run",
         "Start and supervise the hotspot in the foreground (used by the service)",
         "hotspot:cmd_run",
         _start_options,
         ("iw", "ip"),
+        changes=_never,
     ),
-    Command("status", "Show hotspot status", "status:cmd_status", _status_arguments),
-    Command("clients", "List and manage hotspot clients", "clients:cmd_clients", _clients_arguments),
-    Command("sites", "Block sites and ads, for everyone or one device", "sites:cmd_sites", _sites_arguments),
-    Command("groups", "Limits for several devices at once", "groups:cmd_groups", _groups_arguments),
-    Command("people", "Give people passwords of their own", "people:cmd_people", _people_arguments),
-    Command("guest", "A second network for guests, apart from your devices", "guest:cmd_guest", _guest_arguments),
-    Command("phone", "Control the hotspot from your phone", "phone:cmd_phone", _phone_arguments),
-    Command("config", "View or change the active profile's settings", "config:cmd_config", _config_arguments),
-    Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr"),
-    Command("profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments),
-    Command("enable", "Start the hotspot at boot (systemd, OpenRC, runit)", "service:cmd_enable"),
-    Command("disable", "Stop starting the hotspot at boot", "service:cmd_disable"),
+    Command("status", "Show hotspot status", "status:cmd_status", _status_arguments, changes=_status_changes),
     Command(
-        "schedule", "Start and stop the hotspot at set times (systemd)", "schedule:cmd_schedule", _schedule_arguments
+        "clients",
+        "List and manage hotspot clients",
+        "clients:cmd_clients",
+        _clients_arguments,
+        changes=_clients_changes,
     ),
-    Command("backup", "Save every setting, with the passwords (root)", "backup:cmd_backup", _backup_arguments),
-    Command("restore", "Put the settings of a backup in place (root)", "backup:cmd_restore", _restore_arguments),
-    Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments),
-    Command("why-slow", "Find what slows the hotspot", "slow:cmd_why_slow", _why_slow_arguments, ("iw",)),
+    Command(
+        "sites",
+        "Block sites and ads, for everyone or one device",
+        "sites:cmd_sites",
+        _sites_arguments,
+        changes=_sites_changes,
+    ),
+    Command("groups", "Limits for several devices at once", "groups:cmd_groups", _groups_arguments, changes=_but()),
+    Command(
+        "people", "Give people passwords of their own", "people:cmd_people", _people_arguments, changes=_but("show")
+    ),
+    Command(
+        "guest",
+        "A second network for guests, apart from your devices",
+        "guest:cmd_guest",
+        _guest_arguments,
+        changes=_but("show"),
+    ),
+    # Its settings are files of their own: turning it off must work when the others are lost.
+    Command("phone", "Control the hotspot from your phone", "phone:cmd_phone", _phone_arguments, changes=_never),
+    Command(
+        "vpn",
+        "Send devices through a VPN of this computer, or not at all",
+        "vpn:cmd_vpn",
+        _vpn_arguments,
+        changes=_but(),
+    ),
+    Command(
+        "config",
+        "View or change the active profile's settings",
+        "config:cmd_config",
+        _config_arguments,
+        changes=_config_changes,
+    ),
+    Command("qr", "Show a QR code phones can scan to join (root)", "qr:cmd_qr", changes=_never),
+    Command(
+        "profile", "Manage named hotspot profiles", "profile:cmd_profile", _profile_arguments, changes=_but("show")
+    ),
+    Command("enable", "Start the hotspot at boot (systemd, OpenRC, runit)", "service:cmd_enable", changes=_never),
+    Command("disable", "Stop starting the hotspot at boot", "service:cmd_disable", changes=_never),
+    Command(
+        "schedule",
+        "Start and stop the hotspot at set times (systemd)",
+        "schedule:cmd_schedule",
+        _schedule_arguments,
+        changes=_never,
+    ),
+    Command(
+        "backup",
+        "Save every setting, with the passwords (root)",
+        "backup:cmd_backup",
+        _backup_arguments,
+        changes=_never,
+    ),
+    Command(
+        "restore",
+        "Put the settings of a backup in place (root)",
+        "backup:cmd_restore",
+        _restore_arguments,
+        changes=_never,
+    ),
+    Command("usage", "Show what each device used, day by day", "usage:cmd_usage", _usage_arguments, changes=_never),
+    Command(
+        "why-slow", "Find what slows the hotspot", "slow:cmd_why_slow", _why_slow_arguments, ("iw",), changes=_never
+    ),
     Command(
         "report",
         "Save what an issue about a problem needs, names left out (root)",
         "report:cmd_report",
         _report_arguments,
+        changes=_never,
     ),
-    Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb"),
-    Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",)),
-    Command("update", "Update twinfi to the latest release (root)", "install:cmd_update", aliases=("upgrade",)),
+    Command("scan-usb", "Detect USB WiFi adapters", "usb:cmd_scan_usb", changes=_never),
+    Command("recommend", "Suggest a USB adapter to buy", "usb:cmd_recommend", tools=("iw",), changes=_never),
     Command(
-        "uninstall", "Remove twinfi, its settings and its log (root)", "install:cmd_uninstall", _uninstall_arguments
+        "update",
+        "Update twinfi to the latest release (root)",
+        "install:cmd_update",
+        aliases=("upgrade",),
+        changes=_never,
     ),
-    Command("completion", "Print a shell completion script", "completion:cmd_completion", _completion_arguments),
+    Command(
+        "uninstall",
+        "Remove twinfi, its settings and its log (root)",
+        "install:cmd_uninstall",
+        _uninstall_arguments,
+        changes=_never,
+    ),
+    Command(
+        "completion",
+        "Print a shell completion script",
+        "completion:cmd_completion",
+        _completion_arguments,
+        changes=_never,
+    ),
 )
 BY_NAME: Dict[str, Command] = {name: c for c in COMMANDS for name in (c.name, *c.aliases)}
 

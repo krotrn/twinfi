@@ -37,5 +37,17 @@ class SetupError(TwinfiError):
     """A step of bringing the hotspot up or down failed."""
 
 
+class SettingsLost(SetupError):
+    """The settings that keep the devices of a hotspot to a VPN are damaged or gone: only the wall still says so,
+    or, once that hotspot is gone too (``taken_down``), the mark it left."""
+
+    def __init__(self, taken_down: bool = False) -> None:
+        anew = "start with what is left: sudo twinfi start" if taken_down else "run sudo twinfi stop and start again"
+        super().__init__(
+            "The settings of the hotspot, whose devices are kept to a VPN, are damaged or gone.",
+            hints=["Put them back: sudo twinfi restore FILE", f"Or {anew}"],
+        )
+
+
 class AlreadyRunning(TwinfiError):
     exit_code = 3

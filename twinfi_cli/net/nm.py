@@ -134,6 +134,15 @@ def remove_connection() -> None:
     fsutil.remove(keyfile_path())
 
 
+def installed_on() -> Optional[str]:
+    """The interface of the hotspot connection that :func:`install_connection` left; None without one."""
+    try:
+        found = re.search(r"^interface-name=(\S+)$", keyfile_path().read_text(encoding="utf-8"), re.MULTILINE)
+    except (OSError, UnicodeDecodeError):
+        return None
+    return found.group(1) if found else None
+
+
 def up(timeout: int = 30) -> None:
     shell.run(["nmcli", "--wait", str(timeout), "connection", "up", "id", CONNECTION_ID], timeout=timeout + 5).check(
         "Activating the hotspot connection"

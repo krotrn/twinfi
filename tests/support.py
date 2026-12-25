@@ -70,6 +70,10 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "SITES_SHARED": run / "sites-shared.json",
         "FORWARDS_SHARED": run / "forwards-shared.json",
         "GUEST_SHARED": run / "guest-shared.json",
+        "VPN_SHARED": run / "vpn-shared.json",
+        "VPN_DNSMASQ_CONF": run / "dnsmasq-vpn.conf",
+        "VPN_DNSMASQ_PID": run / "dnsmasq-vpn.pid",
+        "HAD_WALL": etc / "had-wall",
         "GUEST_HOSTAPD_CONF": run / "guest-hostapd.conf",
         "GUEST_HOSTAPD_PID": run / "guest-hostapd.pid",
         "GUEST_DNSMASQ_CONF": run / "guest-dnsmasq.conf",
@@ -106,6 +110,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "LEGACY_RUN_DIR": root / "run-apsta",
         "SYSFS_NET": root / "sys" / "class" / "net",
         "IP_FORWARD": root / "ip_forward",
+        "IPV4_CONF": root / "ipv4-conf",
         "IPV6_CONF": root / "ipv6-conf",
         "MACHINE_ID": etc / "machine-id",
         "RESOLV_CONF": etc / "resolv.conf",
@@ -113,7 +118,9 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
     # A path added to core/paths.py but not here would be the real one: tests would write /run.
     for name in dir(paths):
         value = getattr(paths, name)
-        kept = isinstance(value, Path) and any(value.is_relative_to(d) for d in (paths.RUN_DIR, paths.DATA_DIR))
+        kept = isinstance(value, Path) and any(
+            value.is_relative_to(d) for d in (paths.CONFIG_DIR, paths.RUN_DIR, paths.DATA_DIR)
+        )
         if kept and name not in values:
             raise AssertionError(f"isolate_paths doesn't move paths.{name}")
     values["SYSFS_NET"].mkdir(parents=True, exist_ok=True)

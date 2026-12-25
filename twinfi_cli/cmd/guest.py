@@ -6,7 +6,7 @@ import json
 from typing import Optional
 
 from ..config import model, store, validate
-from ..core import lock, output
+from ..core import output
 from ..schema import PersonJson
 from ..services import hotspot
 from .args import Args
@@ -51,7 +51,7 @@ def _on(ssid: Optional[str], password_stdin: bool, as_json: bool) -> int:
     hotspot.require_root("Turning on the guest network")
     ssid = validate.ssid(ssid) if ssid is not None else None
     given = validate.password(read_password_stdin()) if password_stdin else None
-    with lock.command_lock("guest"):
+    with hotspot.changing("guest"):
         problem = hotspot.turn_on_guest(ssid, given, _running_profile())
     return _present(problem, as_json, "The guest network is on" if hotspot.current() else "Guest network saved")
 
@@ -79,7 +79,7 @@ def _present(problem: Optional[str], as_json: bool, done: str) -> int:
 
 def _off() -> int:
     hotspot.require_root("Turning off the guest network")
-    with lock.command_lock("guest"):
+    with hotspot.changing("guest"):
         was_on = hotspot.turn_off_guest(_running_profile())
     if was_on:
         output.ok("The guest network is off")

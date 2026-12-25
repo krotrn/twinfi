@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..config import model, store
-from ..core import lock, output
+from ..core import output
 from ..core.errors import UsageError
 from ..core.output import C
 from ..services import hotspot
@@ -36,7 +36,7 @@ def cmd_profile(args: Args) -> int:
 
     hotspot.require_root("Changing profiles")
     name = required(args.name, "the profile name")
-    with lock.command_lock("profile"):
+    with hotspot.changing("profile"):
         config = store.load()
         if action == "use":
             model.use_profile(config, name)

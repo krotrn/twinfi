@@ -227,7 +227,7 @@ def sync_paused() -> Tuple[List[str], List[str], Dict[str, str]]:
     The caller holds the command lock.
     """
     st = lifecycle.current()
-    if st is None:
+    if st is None or lifecycle.settings_lost(st):
         return [], [], {}
     wanted = offline_now(model.profile_or_active(store.load(), st.profile))
     paused: List[str] = []
@@ -273,6 +273,7 @@ def apply_device_rules() -> Optional[str]:
         _renew(st, connected, rules.addresses)
     try:
         notes = sharing.block_sites(st, rules)
+        sharing.renote(st, notes)
     finally:  # neither the ports nor the guest network depend on it
         try:
             forwards.apply(st.ap_interface, ports)

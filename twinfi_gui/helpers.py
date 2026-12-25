@@ -493,6 +493,7 @@ def sites_problem(data: Status) -> Optional[str]:
 class Problem(NamedTuple):
     title: str
     about: str
+    certain: bool = True  # else only something to look at
 
 
 _FINDING_ICONS = {
@@ -571,6 +572,58 @@ def guest_state(data: Status) -> str:
         return "Not on the air"
     guests = sum(1 for client in data["clients"] if client.get("guest"))
     return f"On · {guests} {'device' if guests == 1 else 'devices'}"
+
+
+def vpn_options(data: Optional[Status]) -> Choices:
+    """The VPNs to choose from: the one that is up, those there are and the one set."""
+    names = {vpn["name"]: vpn["up"] for vpn in data["vpns"]} if data else {}
+    vpn = data["vpn"] if data else None
+    if vpn is not None and vpn["setting"] != "auto":
+        names.setdefault(vpn["setting"], False)
+    found = [Choice(name, name if up else f"{name} (not connected)") for name, up in names.items()]
+    return Choices([Choice("auto", "The one that is connected"), *found])
+
+
+def vpn_problem(data: Status) -> Optional[Problem]:
+    """Why devices that go through the VPN have no internet, or can't be sent through it here; or what to look
+    at if something doesn't work."""
+    hotspot, vpn = data["hotspot"], data["vpn"]
+    if hotspot is not None and other_profile_runs(data):
+        about = f"It runs another profile ({hotspot['profile']}). Switch to that one on the Hotspot tab to change this."
+        return Problem("Not on this hotspot", about)
+    if vpn is None:
+        return None
+    if vpn["problem"] is None:
+        return Problem("Worth checking", vpn["hint"], certain=False) if vpn["hint"] else None
+    if vpn["state"] == "not_applied":
+        return Problem("Not protected", vpn["problem"])
+    if hotspot is None:
+        return Problem("Not connected now", f"{vpn['problem']} Devices will have no internet until it is.")
+    return Problem("Needs attention" if vpn["interface"] else "No internet for these devices", vpn["problem"])
+
+
+def vpn_state(data: Status) -> str:
+    """What the VPN does for the devices, under its switch."""
+    vpn = data["vpn"]
+    if vpn is None or other_profile_runs(data):
+        return "Off"
+    if data["hotspot"] is None:
+        return "Applies when the hotspot runs"
+    if vpn["state"] == "not_applied":
+        return "Not applied: devices may go past it"
+    who = "Every device" if vpn["devices"] is None else _devices(len(vpn["devices"]))
+    return f"{who} through {vpn['interface']}" if vpn["interface"] else f"{who} without internet until it is back"
+
+
+def _devices(count: int) -> str:
+    return "1 device" if count == 1 else f"{count} devices"
+
+
+def vpn_newcomers(data: Status) -> Dict[str, str]:
+    """MAC -> title of the devices that could be sent through the VPN: connected, or with a name."""
+    chosen = (data["vpn"]["devices"] if data["vpn"] else None) or []
+    macs = dict.fromkeys([*(client["mac"] for client in data["clients"] or []), *data["config"]["device_names"]])
+    return {mac: device_title(mac, data) for mac in macs if mac not in chosen}
 
 
 def people_devices(data: Status) -> Dict[str, str]:

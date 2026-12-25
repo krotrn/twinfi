@@ -7,6 +7,7 @@ The work is done in:
 * :mod:`.starting`: choosing interface, channel and method, and starting;
 * :mod:`.live`: blocked devices and speed limits, on a running hotspot and saved;
 * :mod:`.guest`: the network for guests;
+* :mod:`.vpn`: the devices that go through a VPN;
 * :mod:`.overview`: ``twinfi status`` and the details phones join with.
 
 Those modules call each other through the module (``lifecycle.current()``), so a
@@ -27,14 +28,19 @@ from .guest import (
 )
 from .lifecycle import (
     StartOptions,
+    StartRefused,
     StartResult,
     StopRequested,
+    changing,
     current,
     is_alive,
     load_settings,
+    make_way,
     request_stop,
     require_root,
+    settings_lost,
     stop,
+    stop_if,
 )
 from .live import (
     NETWORK_KEYS,
@@ -83,11 +89,38 @@ from .starting import (
     start,
     with_resume_options,
 )
+from .vpn import (
+    PastTheVpn,
+    apply_saved_vpn,
+    available_vpns,
+    choose_vpn,
+    follow_restored,
+    follow_vpn_frozen,
+    frozen_is_well,
+    mend_vpn,
+    require_vpn,
+    vpn_info,
+    vpn_is_well,
+    vpn_through,
+)
 
 __all__ = [
+    "PastTheVpn",
+    "apply_saved_vpn",
+    "available_vpns",
+    "choose_vpn",
+    "follow_restored",
+    "follow_vpn_frozen",
+    "frozen_is_well",
+    "mend_vpn",
+    "vpn_info",
+    "require_vpn",
+    "vpn_is_well",
+    "vpn_through",
     "ChannelChoice",
     "StartOptions",
     "StartResult",
+    "StartRefused",
     "StopRequested",
     "apply_device_rules",
     "apply_groups",
@@ -105,6 +138,7 @@ __all__ = [
     "remember_person",
     "build_context",
     "choose_channel",
+    "changing",
     "current",
     "ensure_password",
     "give_pass",
@@ -119,6 +153,7 @@ __all__ = [
     "is_alive",
     "join_details",
     "load_settings",
+    "make_way",
     "remember_address",
     "remember_block",
     "remember_block_ads",
@@ -138,10 +173,12 @@ __all__ = [
     "resume_options",
     "runs_other_profile",
     "screen_time_today",
+    "settings_lost",
     "select_interface",
     "start",
     "status",
     "stop",
+    "stop_if",
     "sync_paused",
     "with_resume_options",
     "with_running_state",

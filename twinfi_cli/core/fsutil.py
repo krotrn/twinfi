@@ -41,6 +41,25 @@ def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
         raise
 
 
+def copy_new(path: Path, copy: Path, mode: int = 0o600) -> None:
+    """Copy ``path`` to ``copy``, which isn't there yet: whole and on the disk, or OSError and no copy."""
+    data = path.read_bytes()
+    fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        directory = os.open(copy.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)  # its name too
+        finally:
+            os.close(directory)
+    except BaseException:
+        remove(copy)
+        raise
+
+
 def remove(path: Path) -> None:
     try:
         Path(path).unlink()
