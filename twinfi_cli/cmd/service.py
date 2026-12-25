@@ -40,6 +40,31 @@ def twinfi_binary() -> str:
     return shell.which("twinfi") or PACKAGED_BINARY
 
 
+def lasting_binary() -> str:
+    """:func:`twinfi_binary` for a file that stays, such as a unit that root runs at boot.
+
+    A path in the Nix store is of one version: an update leaves it behind, a clean-up removes it.
+    The profile of the whole computer always leads to the installed one. A user's own profile isn't
+    used: that user could put anything there, and root would run it. (A watcher started now may run
+    from the store: Nix keeps what runs, and no one can change it.)
+    """
+    binary = twinfi_binary()
+    real = Path(os.path.realpath(binary))
+    if not real.is_relative_to(paths.NIX_STORE.resolve()):
+        return binary
+    stable = paths.NIX_PROFILE / "bin" / "twinfi"
+    if Path(os.path.realpath(stable)) == real and fsutil.only_root_can_replace(stable):
+        return str(stable)
+    raise TwinfiError(
+        "This twinfi runs from the Nix store, where an update or a clean-up would remove it.",
+        hints=[
+            "Install it for the whole computer: "
+            f"sudo nix profile add --profile {paths.NIX_PROFILE} github:krotrn/twinfi",
+            f"Then run the command again with that one: sudo {stable}",
+        ],
+    )
+
+
 def render(name: str, binary: str) -> str:
     return data_file(name).replace(PACKAGED_BINARY, binary)
 
@@ -52,6 +77,15 @@ def _run(argv: List[str], what: str) -> None:
 def _install(path: Path, text: str, mode: int) -> None:
     fsutil.atomic_write(path, text, mode=mode)
     output.ok(f"Installed {path}")
+
+
+def _leave_to_nixos(at_boot: str) -> None:
+    """On NixOS, say where to set this: /etc/systemd/system is part of the built system there."""
+    if paths.NIXOS.exists():
+        raise TwinfiError(
+            "On NixOS, the system's configuration says what starts at boot.",
+            hints=[f"Set programs.twinfi.startAtBoot = {at_boot}; there, then run: sudo nixos-rebuild switch"],
+        )
 
 
 # ── systemd ───────────────────────────────────────────────────────────────────
@@ -163,6 +197,7 @@ DISABLE = {"systemd": _disable_systemd, "openrc": _disable_openrc, "runit": _dis
 
 def cmd_enable(args: Args) -> int:
     hotspot.require_root("Enabling the service")
+    _leave_to_nixos("true")
     output.head("twinfi — Enabling the hotspot service")
     init = detect_init()
     output.info(f"Init system: {init}")
@@ -171,7 +206,7 @@ def cmd_enable(args: Args) -> int:
             "Unsupported init system.",
             hints=["Start `twinfi run --wait-sta 30` at boot, after NetworkManager, under your supervisor."],
         )
-    binary = twinfi_binary()
+    binary = lasting_binary()
     ENABLE[init](binary)
     if init != "systemd" and PM_SLEEP_HOOK.parent.is_dir():
         _install(PM_SLEEP_HOOK, render("twinfi-sleep", binary), 0o755)
@@ -189,6 +224,9 @@ def boot_service_present() -> bool:
 
 
 def disable_boot_service() -> None:
+    if paths.NIXOS.exists():  # its configuration has the service; here it can only be stopped
+        _run(["systemctl", "stop", "twinfi.service"], "Stopped twinfi.service")
+        return
     init = detect_init()
     if init in DISABLE:
         DISABLE[init]()
@@ -198,6 +236,7 @@ def disable_boot_service() -> None:
 
 def cmd_disable(args: Args) -> int:
     hotspot.require_root("Disabling the service")
+    _leave_to_nixos("false")
     output.head("twinfi — Disabling the hotspot service")
     disable_boot_service()
     output.blank()

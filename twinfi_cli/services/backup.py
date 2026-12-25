@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import __version__
 from ..config import model, store, validate, window
@@ -99,7 +99,7 @@ def _schedule(wanted: ScheduleTimes) -> window.Schedule:
     return window.parse(f"{wanted['on']}-{wanted['off']}", wanted["days"])
 
 
-def restore_schedule(wanted: ScheduleJson, binary: str) -> List[str]:
+def restore_schedule(wanted: ScheduleJson, find_binary: Callable[[], str]) -> List[str]:
     """Have the hotspot start and stop as ``wanted`` says, or by hand only; notes on what went wrong.
     A scheduled start may be waiting for the command lock, so the caller doesn't hold it."""
     if wanted == schedule.info():
@@ -110,7 +110,8 @@ def restore_schedule(wanted: ScheduleJson, binary: str) -> List[str]:
         elif detect_init() != "systemd":
             return ["The schedule wasn't restored: it needs systemd timers."]
         else:
-            schedule.install(_schedule(wanted), binary)
+            schedule.leave_to_nixos()
+            schedule.install(_schedule(wanted), find_binary())
     except (TwinfiError, OSError) as exc:
         reason = exc.message if isinstance(exc, TwinfiError) else exc.strerror
         return [f"The schedule wasn't restored: {reason}"]

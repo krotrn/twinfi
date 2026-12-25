@@ -23,6 +23,7 @@ HOW = {
     "pacman": "from the twinfi pacman repository",
     "deb": "from the .deb package",
     "rpm": "from the .rpm package",
+    "nix": "with Nix",
     "source": "with install.sh",
     "checkout": "from a git checkout",
     "pip": "with pip",
@@ -31,10 +32,28 @@ PIP_HINTS = {
     "update": ["sudo pipx upgrade --global twinfi", "or: pip install --upgrade twinfi"],
     "uninstall": ["sudo pipx uninstall --global twinfi", "or: pip uninstall twinfi"],
 }
+NIX_HINTS = {
+    "update": [
+        "NixOS: nix flake update twinfi, then: sudo nixos-rebuild switch",
+        "or, in a profile: nix profile upgrade twinfi",
+    ],
+    "uninstall": [
+        "NixOS: take programs.twinfi out of the configuration, then: sudo nixos-rebuild switch",
+        "or, in a profile: nix profile remove twinfi",
+    ],
+}
+# zypper's exit codes for "done, but": reboot or restart needed, a repository skipped, a scriptlet failed.
+ZYPPER_DONE = (0, 102, 103, 106, 107)
 
 
 def _run(argv: List[str], what: str, env: Optional[Dict[str, str]] = None) -> None:
     shell.run_visible(argv, env=env).check(what)
+
+
+def _zypper(argv: List[str], what: str) -> None:
+    result = shell.run_visible(["zypper", "--non-interactive", *argv])
+    if result.returncode not in ZYPPER_DONE:
+        result.check(what)
 
 
 # ── update ────────────────────────────────────────────────────────────────────
@@ -58,12 +77,18 @@ def _update_deb(inst: Installation, release: Release, tmp: Path) -> None:
 
 
 def _update_rpm(inst: Installation, release: Release, tmp: Path) -> None:
+    if installation.from_copr():
+        _run(["dnf", "upgrade", "--refresh", "-y", "twinfi"], "Updating the package")
+        return
     name = release.asset(".noarch.rpm")
     if name is None:
         raise TwinfiError(f"twinfi {release.version} has no .rpm package.")
     output.info(f"Downloading {name}")
     rpm = installation.download_asset(release, name, tmp)
-    _run(["dnf", "install", "-y", str(rpm)], "Updating the package")
+    if shell.have("dnf"):
+        _run(["dnf", "install", "-y", str(rpm)], "Updating the package")
+    else:  # openSUSE. The package has no signature; its checksum was checked.
+        _zypper(["install", "--allow-unsigned-rpm", str(rpm)], "Updating the package")
 
 
 def _update_source(inst: Installation, release: Release, tmp: Path) -> None:
@@ -91,6 +116,8 @@ def cmd_update(args: Args) -> int:
         raise TwinfiError("twinfi runs from a git checkout; update it with git.", hints=[f"git -C {inst.root} pull"])
     if inst.method == "pip":
         raise TwinfiError("twinfi was installed with pip; update it the same way.", hints=PIP_HINTS["update"])
+    if inst.method == "nix":
+        raise TwinfiError("twinfi was installed with Nix; update it the same way.", hints=NIX_HINTS["update"])
     hotspot.require_root("Updating twinfi")
     output.head("twinfi — Update")
     release = installation.latest_release()
@@ -139,7 +166,10 @@ def _remove_deb(inst: Installation, tmp: Path) -> None:
 
 def _remove_rpm(inst: Installation, tmp: Path) -> None:
     # Only twinfi: dnf would take what it needed along too, such as systemd-udev.
-    _run(["dnf", "remove", "-y", "--setopt=clean_requirements_on_remove=False", "twinfi"], "Removing the package")
+    if shell.have("dnf"):
+        _run(["dnf", "remove", "-y", "--setopt=clean_requirements_on_remove=False", "twinfi"], "Removing the package")
+    else:
+        _zypper(["remove", "--no-clean-deps", "twinfi"], "Removing the package")
 
 
 def _remove_source(inst: Installation, tmp: Path) -> None:
@@ -153,6 +183,12 @@ def _remove_pip(inst: Installation, tmp: Path) -> None:
         output.hint(hint)
 
 
+def _remove_nix(inst: Installation, tmp: Path) -> None:
+    output.warn("twinfi was installed with Nix; remove the package the same way:")
+    for hint in NIX_HINTS["uninstall"]:
+        output.hint(hint)
+
+
 def _remove_checkout(inst: Installation, tmp: Path) -> None:
     output.info(f"twinfi runs from the git checkout in {inst.root}; delete it yourself when you no longer need it.")
 
@@ -161,6 +197,7 @@ REMOVE: Dict[str, Callable[[Installation, Path], None]] = {
     "pacman": _remove_pacman,
     "deb": _remove_deb,
     "rpm": _remove_rpm,
+    "nix": _remove_nix,
     "source": _remove_source,
     "checkout": _remove_checkout,
     "pip": _remove_pip,

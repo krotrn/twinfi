@@ -10,15 +10,17 @@ from typing import List, Optional, Tuple
 from tests.support import FakeShell, as_root, isolate_paths
 from twinfi_cli import cli
 from twinfi_cli.cmd import completion, detect, registry, service, usb
+from twinfi_cli.cmd import schedule as schedule_cmd
 from twinfi_cli.cmd.args import Args, from_namespace
-from twinfi_cli.core import paths, shell
+from twinfi_cli.core import fsutil, paths, shell
+from twinfi_cli.core.errors import TwinfiError
 from twinfi_cli.core.shell import Result as shell_result
 from twinfi_cli.hw import capability, interfaces
 from twinfi_cli.hw import usb as hw_usb
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.hw.usb import USB_CHIPSET_DB, UsbWifiDevice
-from twinfi_cli.services import autostart, guard
+from twinfi_cli.services import autostart, backup, guard
 from twinfi_cli.services import detect as detect_service
 from twinfi_cli.services import hotspot as hotspot_service
 
@@ -523,6 +525,98 @@ class ServiceCommandTests(unittest.TestCase):
         ):
             service.cmd_enable(Args())
         self.assertFalse(service.SYSTEMD_LOCAL_UNIT.exists())
+
+    def nix(self, in_profile: str = "") -> str:
+        """Run twinfi from the Nix store; ``in_profile``: that version is in root's default profile."""
+        run_from = paths.NIX_STORE / "a-twinfi/bin/twinfi"
+        for version in ("a-twinfi", "b-twinfi"):
+            (paths.NIX_STORE / version / "bin").mkdir(parents=True)
+            (paths.NIX_STORE / version / "bin/twinfi").touch()
+        if in_profile:
+            paths.NIX_PROFILE.parent.mkdir(parents=True)
+            paths.NIX_PROFILE.symlink_to(paths.NIX_STORE / in_profile)
+        binary = mock.patch.object(service, "twinfi_binary", return_value=str(run_from))
+        binary.start()
+        self.addCleanup(binary.stop)
+        return str(paths.NIX_PROFILE / "bin/twinfi")
+
+    def test_a_file_that_stays_names_the_nix_profile(self) -> None:
+        """The path in the store is of one version: gone after an update and a clean-up."""
+        stable = self.nix(in_profile="a-twinfi")
+        with (
+            mock.patch.object(fsutil, "only_root_can_replace", return_value=True) as checked,
+            mock.patch.object(service, "detect_init", return_value="systemd"),
+        ):
+            service.cmd_enable(Args())
+        checked.assert_called_once_with(Path(stable))
+        for file in (service.SYSTEMD_LOCAL_UNIT, service.SLEEP_HOOK):
+            self.assertIn(stable, file.read_text())
+            self.assertNotIn(str(paths.NIX_STORE), file.read_text())
+
+    def test_nothing_stays_without_a_nix_profile_of_roots(self) -> None:
+        self.nix()
+        self.refused_from_nix(only_root=True)
+
+    def test_another_twinfi_in_the_nix_profile(self) -> None:
+        self.nix(in_profile="b-twinfi")
+        self.refused_from_nix(only_root=True)
+
+    def test_a_nix_profile_a_user_can_change(self) -> None:
+        """Root would run whatever that user puts there."""
+        self.nix(in_profile="a-twinfi")
+        self.refused_from_nix(only_root=False)
+
+    def refused_from_nix(self, only_root: bool) -> None:
+        with (
+            mock.patch.object(fsutil, "only_root_can_replace", return_value=only_root),
+            mock.patch.object(service, "detect_init", return_value="systemd"),
+            self.assertRaises(TwinfiError) as raised,
+        ):
+            service.cmd_enable(Args())
+        self.assertIn(f"--profile {paths.NIX_PROFILE}", " ".join(raised.exception.hints))
+        self.assertFalse(service.SYSTEMD_LOCAL_UNIT.exists() or service.SLEEP_HOOK.exists())
+        self.assertEqual(self.sh.calls, [])
+
+    def test_schedule_and_restore_need_a_path_that_stays_too(self) -> None:
+        self.nix()
+        with (
+            mock.patch("twinfi_cli.cmd.schedule.detect_init", return_value="systemd"),
+            self.assertRaises(TwinfiError),
+        ):
+            schedule_cmd.cmd_schedule(Args(window="08:00-23:00", days="daily"))
+        with mock.patch.object(backup, "detect_init", return_value="systemd"):
+            notes = backup.restore_schedule({"on": "08:00", "off": "23:00", "days": "daily"}, service.lasting_binary)
+        self.assertIn("Nix store", " ".join(notes))
+        self.assertFalse(paths.SYSTEMD_UNIT_DIR.exists())
+
+    def test_nixos_says_where_its_timers_go(self) -> None:
+        """There twinfi is always in the store, and no profile would help."""
+        self.nix()
+        paths.NIXOS.touch()
+        with (
+            mock.patch("twinfi_cli.cmd.schedule.detect_init", return_value="systemd"),
+            mock.patch.object(backup, "detect_init", return_value="systemd"),
+        ):
+            with self.assertRaisesRegex(TwinfiError, "system's configuration"):
+                schedule_cmd.cmd_schedule(Args(window="08:00-23:00", days="daily"))
+            notes = backup.restore_schedule({"on": "08:00", "off": "23:00", "days": "daily"}, service.lasting_binary)
+        self.assertIn("system's configuration", " ".join(notes))
+
+    def test_nixos_decides_in_its_configuration(self) -> None:
+        """/etc/systemd/system is part of the system there: read-only, and replaced as a whole."""
+        paths.NIXOS.touch()
+        unit = service.SYSTEMD_LOCAL_UNIT
+        unit.parent.mkdir(parents=True)
+        unit.write_text("NixOS's")
+        for wanted, change in (("true", self.enable), ("false", self.disable)):
+            with self.assertRaises(TwinfiError) as raised:
+                change("systemd")
+            self.assertIn(f"programs.twinfi.startAtBoot = {wanted};", " ".join(raised.exception.hints))
+        self.assertEqual(self.sh.calls, [])
+        service.disable_boot_service()  # `twinfi uninstall`: it must not start the hotspot again
+        self.assertTrue(self.sh.called("systemctl", "stop", "twinfi.service"))
+        self.assertFalse(self.sh.called("systemctl", "disable"))
+        self.assertEqual(unit.read_text(), "NixOS's")
 
     def test_openrc(self) -> None:
         service.PM_SLEEP_HOOK.parent.mkdir(parents=True, exist_ok=True)

@@ -16,8 +16,9 @@ All notable changes to this project are documented here. The format follows
   and how many devices are connected. The packages and `install.sh` install both;
   the README says how to turn them on. `twinfi-gtk --settings` opens the app's
   settings.
-- A package for Fedora: `twinfi-*.noarch.rpm` in every release, used by `get.sh`,
-  `sudo twinfi update` and `sudo twinfi uninstall`.
+- A package for Fedora and openSUSE: `twinfi-*.noarch.rpm` in every release, used by
+  `get.sh`, `sudo twinfi update` and `sudo twinfi uninstall`.
+- A Nix flake: `nix run github:krotrn/twinfi`, and a NixOS module, `programs.twinfi`.
 - `twinfi why-slow --speed`, *Measure* in the app under *Is it slow?*, measures the
   internet connection and the hotspot's Wi-Fi to each device, and says which one is
   the slow part.

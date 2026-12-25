@@ -21,6 +21,7 @@ import shutil
 from pathlib import Path
 
 from .core import fsutil, log, output, paths, shell
+from .core.errors import TwinfiError
 from .services import autostart
 
 SYSTEMD_LOCAL_UNIT = Path("/etc/systemd/system/apsta.service")
@@ -109,7 +110,11 @@ def _replace_boot_service() -> None:
             from .cmd import service  # it loads the hotspot services: only when there is a service to move
 
             output.info("Moving the apsta boot service to twinfi.service")
-            service._enable_systemd(service.twinfi_binary(), now=False)
+            try:
+                service._enable_systemd(service.lasting_binary(), now=False)
+            except TwinfiError as exc:  # from the Nix store
+                output.warn(exc.message)
+                _hint_enable("systemd")
     if OPENRC_SCRIPT.exists():
         shell.run(["rc-update", "del", "apsta", "default"])
         fsutil.remove(OPENRC_SCRIPT)

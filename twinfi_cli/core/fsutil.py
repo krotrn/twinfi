@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -45,3 +46,34 @@ def remove(path: Path) -> None:
         Path(path).unlink()
     except FileNotFoundError:
         pass  # already absent, which is the goal
+
+
+def only_root_can_replace(path: Path) -> bool:
+    """Whether no one but root can change what ``path`` leads to: each directory on the way, and
+    each link followed, is root's. What root runs by itself, at boot say, must be such a path."""
+    ahead = list(reversed(Path(os.path.abspath(path)).parts))
+    here = Path()
+    for _ in range(200):  # links can go round in circles
+        if not ahead:
+            return True
+        part = ahead.pop()
+        if part == "..":
+            here = here.parent
+            continue
+        here /= part
+        try:
+            found = os.lstat(here)
+            target = os.readlink(here) if stat.S_ISLNK(found.st_mode) else None
+        except OSError:
+            return False
+        if found.st_uid != 0:
+            return False
+        if target is not None:
+            here = here.parent
+            ahead += reversed(Path(target).parts)  # an absolute one starts at / again
+            continue
+        # In a sticky directory, others can't replace what isn't theirs.
+        shared = stat.S_ISDIR(found.st_mode) and found.st_mode & stat.S_ISVTX
+        if found.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not shared:
+            return False
+    return False

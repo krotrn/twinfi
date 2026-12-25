@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the Fedora package from git HEAD into packaging/rpm/out/.
-# Used by .github/workflows/packages.yml; also runs in a fedora container.
+# Build the package for Fedora and openSUSE, and its source package, from git HEAD
+# into packaging/rpm/out/. Used by .github/workflows/packages.yml; also runs in a
+# fedora or opensuse container.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,6 +19,6 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -C "$root" archive --prefix="twinfi-$version/" -o "$work/twinfi-$version.tar.gz" HEAD
-rpmbuild -bb --define "_topdir $work" --define "_sourcedir $work" "$here/twinfi.spec"
-cp "$work"/RPMS/noarch/*.rpm "$out/"
+rpmbuild -ba --define "_topdir $work" --define "_sourcedir $work" "$here/twinfi.spec"
+cp "$work"/RPMS/noarch/*.rpm "$work"/SRPMS/*.rpm "$out/"
 ls -1 "$out"

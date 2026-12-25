@@ -11,7 +11,7 @@ from ..core.errors import UsageError
 from ..services import backup, hotspot
 from .args import Args, required
 from .files import private_file
-from .service import twinfi_binary
+from .service import lasting_binary
 
 
 def cmd_backup(args: Args) -> int:
@@ -40,7 +40,7 @@ def cmd_restore(args: Args) -> int:
     with lock.command_lock("restore"):
         schedule, notes = backup.restore(text, args.undo)
         running = hotspot.current() is not None
-    notes += backup.restore_schedule(schedule, twinfi_binary())
+    notes += backup.restore_schedule(schedule, lasting_binary)
     output.ok("Restored the settings")
     for note in notes:
         output.warn(note)

@@ -14,7 +14,7 @@ from ..services.autostart import detect_init
 from ..services.lifecycle import StopRequested
 from . import hotspot as hotspot_cmd
 from .args import Args
-from .service import twinfi_binary
+from .service import lasting_binary
 
 START_WAIT = 30.0  # seconds a scheduled start waits for the WiFi, which may be coming up
 TRIES = 5  # a start or stop that failed (no WiFi yet, the lock busy) is tried this many times in all
@@ -41,7 +41,8 @@ def cmd_schedule(args: Args) -> int:
             "A schedule needs systemd timers.",
             hints=["Elsewhere, run `twinfi start` and `twinfi stop` from cron at the times you want."],
         )
-    schedule.install(wanted, twinfi_binary())
+    schedule.leave_to_nixos()
+    schedule.install(wanted, lasting_binary())
     output.ok(f"The hotspot starts at {wanted.on} and stops at {wanted.off}, {_days(wanted.days)}.")
     return 0
 

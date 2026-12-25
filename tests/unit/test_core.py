@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 
 from tests.support import as_root, isolate_paths
 from twinfi_cli.core import fsutil, lock, log, output, paths, shell
@@ -76,6 +76,16 @@ class ShellTests(unittest.TestCase):
         self.assertIn("Doing x failed: boom", ctx.exception.message)
         self.assertEqual(shell.Result(["x"], 2, "", "").message(), "exit code 2")
 
+    def test_networkmanagers_runtime_directory(self) -> None:
+        """It loads a keyfile only by the path it was built with, even where /var/run is /run."""
+        self.assertEqual(paths.nm_run_dir(nixos=False), "/run/NetworkManager")
+        self.assertEqual(paths.nm_run_dir(nixos=True), "/var/run/NetworkManager")
+
+    def test_nixos_system_tools_are_found(self) -> None:
+        """A service's PATH there has no firewall-cmd, for one."""
+        with mock.patch.dict(os.environ, {"PATH": "/x", "TWINFI_PATH": ""}):
+            self.assertIn("/run/current-system/sw/bin", shell._search_path().split(":"))
+
     def test_pinned_search_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tool = Path(td) / "fancytool"
@@ -86,6 +96,59 @@ class ShellTests(unittest.TestCase):
                 self.assertIsNone(shell.which("ls"))
                 self.assertEqual(shell.out(["fancytool"]), "fake")
                 self.assertTrue(shell.have("fancytool"))
+
+
+class RootAloneTests(unittest.TestCase):
+    """fsutil.only_root_can_replace, with a user that owns nothing standing in for root's id."""
+
+    def setUp(self) -> None:
+        self.root = isolate_paths(self).resolve()
+        self.owners: Dict[str, int] = {}
+        self.modes: Dict[str, int] = {}
+        real = os.lstat
+
+        def lstat(path: "os.PathLike[str]") -> os.stat_result:
+            found = real(path)
+            mode = stat.S_IFMT(found.st_mode) | self.modes.get(str(path), 0o755)
+            return os.stat_result((mode, *found[1:4], self.owners.get(str(path), 0), *found[5:]))
+
+        patcher = mock.patch("twinfi_cli.core.fsutil.os.lstat", side_effect=lstat)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for folder in ("store/x/bin", "profiles"):
+            (self.root / folder).mkdir(parents=True)
+        self.tool = self.root / "store/x/bin/twinfi"
+        self.tool.write_text("")
+        (self.root / "profiles/default-1").symlink_to("../store/x")
+        (self.root / "profiles/default").symlink_to("default-1")
+        self.path = self.root / "profiles/default/bin/twinfi"
+
+    def test_a_chain_that_is_roots(self) -> None:
+        self.assertTrue(fsutil.only_root_can_replace(self.path))
+
+    def test_someone_elses_part_anywhere_in_the_chain(self) -> None:
+        for part in (
+            "profiles",
+            "profiles/default",
+            "profiles/default-1",
+            "store",
+            "store/x/bin",
+            "store/x/bin/twinfi",
+        ):
+            self.owners = {str(self.root / part): 1000}
+            self.assertFalse(fsutil.only_root_can_replace(self.path), part)
+
+    def test_writable_by_others(self) -> None:
+        self.modes = {str(self.root / "store"): 0o1775}  # as Nix has it: others can't replace what is root's in it
+        self.assertTrue(fsutil.only_root_can_replace(self.path))
+        for part, mode in (("store", 0o775), ("profiles", 0o777), ("store/x/bin/twinfi", 0o1777)):
+            self.modes = {str(self.root / part): mode}
+            self.assertFalse(fsutil.only_root_can_replace(self.path), part)
+
+    def test_missing_or_endless(self) -> None:
+        self.assertFalse(fsutil.only_root_can_replace(self.root / "nothing"))
+        (self.root / "loop").symlink_to("loop")
+        self.assertFalse(fsutil.only_root_can_replace(self.root / "loop"))
 
 
 class FsUtilTests(unittest.TestCase):

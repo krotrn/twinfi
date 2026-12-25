@@ -47,7 +47,8 @@ def _search_path() -> str:
     pinned = os.environ.get("TWINFI_PATH")
     if pinned:
         return pinned
-    extra = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    # The last one is NixOS's: a service there finds none of the system's tools, such as firewall-cmd.
+    extra = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin"
     return os.pathsep.join(filter(None, [os.environ.get("PATH"), extra]))
 
 

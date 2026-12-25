@@ -182,7 +182,7 @@ passes:
 ```mermaid
 flowchart LR
     V["verify<br/>versions + changelog"] --> CI["CI<br/>lint, tests,<br/>GUI on 7 distros,<br/>Python build"]
-    V --> PK["packages<br/>Arch, .deb, .rpm,<br/>install tests, lintian"]
+    V --> PK["packages<br/>Arch, .deb, .rpm, Nix,<br/>install tests, lintian"]
     CI --> AT["attest<br/>build provenance"]
     PK --> AT
     AT --> PYPI["PyPI"]
@@ -190,6 +190,7 @@ flowchart LR
     AT --> PAC["pacman repo"]
     AT --> AUR["AUR"]
     AT --> PPA["Launchpad PPA"]
+    AT --> COPR["COPR"]
 ```
 
 | Target         | Needs                                                                     |
@@ -199,6 +200,7 @@ flowchart LR
 | pacman repo    | nothing (`ARCH_GPG_PRIVATE_KEY` to sign it)                               |
 | AUR            | `AUR_SSH_PRIVATE_KEY`                                                     |
 | Launchpad PPA  | `LAUNCHPAD_GPG_PRIVATE_KEY` (+ `LAUNCHPAD_GPG_PASSPHRASE`), `vars.PPA`    |
+| COPR           | `COPR_API_CONFIG`; `vars.COPR` if it isn't `krotrn/twinfi`                |
 
 Targets whose secret is missing are skipped with a notice. Every release
 file carries a build-provenance attestation:
@@ -206,7 +208,28 @@ file carries a build-provenance attestation:
 
 Build packages locally with `packaging/arch/ci-build.sh local` (Arch) or
 `packaging/deb/ci-build.sh binary` (on Ubuntu) or `packaging/rpm/ci-build.sh`
-(on Fedora).
+(on Fedora or openSUSE). `nix flake check` builds the Nix package and tries it on a
+NixOS virtual machine (`packaging/nix/test.nix`); nothing is published for Nix, as the
+flake is read from this repository. `nix flake update` moves its `flake.lock` to a newer
+nixpkgs; do that now and then.
+
+#### Setting up COPR (once)
+
+1. Sign in to [COPR](https://copr.fedorainfracloud.org) with a Fedora account and
+   make a project named `twinfi`. As chroots, tick `x86_64` and `aarch64` of every
+   current Fedora release and `rawhide`, and tick *Follow Fedora branching*, which
+   adds new releases by itself. No build-time network access is needed.
+2. If the project isn't `krotrn/twinfi`, set the repository variable `COPR` to
+   `account/project`.
+3. Open <https://copr.fedorainfracloud.org/api>, and save the whole text it shows
+   (from `[copr-cli]` on) as the repository secret `COPR_API_CONFIG`.
+4. Once the first release has been built there, tell people in the README, under
+   *Fedora*: `sudo dnf copr enable krotrn/twinfi`, then `sudo dnf install twinfi`.
+   `sudo twinfi update` already knows a package from COPR and updates it with dnf.
+
+The token expires after 180 days: before a release, make a new one on the same page
+and update the secret. With an expired one only the COPR job fails; run it again after
+the update.
 
 ### Automation
 

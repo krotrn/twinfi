@@ -55,6 +55,10 @@ class DetectTests(unittest.TestCase):
         self.assertEqual(installation.detect(Path("/usr/share/twinfi")).method, "rpm")
         self.assertTrue(self.sh.called("rpm", "-qf", "/usr/share/twinfi/twinfi_cli/__init__.py"))
 
+    def test_nix(self) -> None:
+        root = Path("/nix/store/0abc-twinfi-0.15.0/lib/python3.13/site-packages")
+        self.assertEqual(installation.detect(root).method, "nix")
+
     def test_git_checkout_and_pip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
@@ -175,7 +179,7 @@ class UpdateTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate_paths(self)
         as_root(self)
-        self.sh = FakeShell().install(self)
+        self.sh = FakeShell(["dnf"]).install(self)
         self.sh.on("/usr/bin/twinfi", "--version", stdout=f"twinfi {NEWER}\n")
         self.visible = mock.patch.object(shell, "run_visible", return_value=shell.Result([], 0, "", "")).start()
         self.addCleanup(mock.patch.stopall)
@@ -231,6 +235,32 @@ class UpdateTests(unittest.TestCase):
             run_cli("update")
         self.assertEqual(download.call_args.args[1], f"twinfi-{NEWER}-1.noarch.rpm")
         self.assertEqual(self.commands(), [["dnf", "install", "-y", "/tmp/x/twinfi.rpm"]])
+
+    def test_rpm_without_dnf_uses_zypper(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        self.sh.tools.discard("dnf")
+        install = ["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", "/tmp/x/twinfi.rpm"]
+        # 106: installed, though a repository couldn't be refreshed. 4: a dependency is missing.
+        for code, expected in ((0, 0), (106, 0), (4, 1)):
+            self.visible.reset_mock()
+            self.visible.return_value = shell.Result([], code, "", "")
+            with mock.patch.object(installation, "download_asset", return_value=Path("/tmp/x/twinfi.rpm")):
+                self.assertEqual(run_cli("update")[0], expected, code)
+            self.assertEqual(self.commands(), [install])
+
+    def test_rpm_from_copr(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        self.sh.on("rpm", "-q", stdout="Fedora Copr - user krotrn")
+        self.assertEqual(run_cli("update")[0], 0)
+        self.assertEqual(self.commands(), [["dnf", "upgrade", "--refresh", "-y", "twinfi"]])
+
+    def test_nix_points_to_the_flake(self) -> None:
+        self.installed("nix", Path("/nix/store/x/lib/python3.13/site-packages"))
+        code, _, err = run_cli("update")
+        self.assertEqual(code, 1)
+        self.assertIn("nix flake update twinfi", err)
+        self.assertIn("nixos-rebuild switch", err)
+        self.visible.assert_not_called()
 
     def test_package_source_behind_the_release(self) -> None:
         self.installed("pacman")
@@ -294,7 +324,7 @@ class UninstallTests(unittest.TestCase):
     def setUp(self) -> None:
         root = isolate_paths(self)
         as_root(self)
-        self.sh = FakeShell().install(self)
+        self.sh = FakeShell(["dnf"]).install(self)
         self.visible = mock.patch.object(shell, "run_visible", return_value=shell.Result([], 0, "", "")).start()
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(installation, "EXTRA_FILES", (root / "bash_completion.d" / "twinfi",)).start()
@@ -352,6 +382,22 @@ class UninstallTests(unittest.TestCase):
             self.visible.call_args.args[0],
             ["dnf", "remove", "-y", "--setopt=clean_requirements_on_remove=False", "twinfi"],
         )
+
+    def test_rpm_without_dnf_uses_zypper(self) -> None:
+        self.installed("rpm", Path("/usr/share/twinfi"))
+        self.sh.tools.discard("dnf")
+        self.assertEqual(run_cli("uninstall", "-y")[0], 0)
+        self.assertEqual(
+            self.visible.call_args.args[0], ["zypper", "--non-interactive", "remove", "--no-clean-deps", "twinfi"]
+        )
+
+    def test_nixos_stops_the_service_and_says_how_to_remove_the_package(self) -> None:
+        self.installed("nix", Path("/nix/store/x/lib/python3.13/site-packages"))
+        code, _, err = run_cli("uninstall", "-y")
+        self.assertEqual(code, 0)
+        self.visible.assert_not_called()
+        self.assertIn("programs.twinfi", err)
+        self.assertFalse(paths.CONFIG_DIR.exists())
 
     def test_keep_config(self) -> None:
         self.installed("deb")

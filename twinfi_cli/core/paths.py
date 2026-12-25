@@ -72,9 +72,19 @@ GUEST_LEASES = RUN_DIR / "guest-dnsmasq.leases"
 # wpa_supplicant's control sockets (NetworkManager starts it with -O here).
 WPA_CTRL_DIR = _env("TWINFI_WPA_CTRL_DIR", "/run/wpa_supplicant")
 
+NIXOS = Path("/etc/NIXOS")  # there on NixOS, whose configuration writes /etc/systemd/system
+NIX_STORE = Path("/nix/store")
+NIX_PROFILE = Path("/nix/var/nix/profiles/default")  # of the whole computer: root's
+
+
+def nm_run_dir(nixos: bool) -> str:
+    """NetworkManager loads a keyfile only by the path it was built with: NixOS's says /var/run."""
+    return "/var/run/NetworkManager" if nixos else "/run/NetworkManager"
+
+
 # NetworkManager reads volatile keyfiles from /run too, so nmcli-mode
 # connections disappear on reboot instead of accumulating in /etc.
-NM_RUNTIME_KEYFILE_DIR = _env("TWINFI_NM_KEYFILE_DIR", "/run/NetworkManager/system-connections")
+NM_RUNTIME_KEYFILE_DIR = _env("TWINFI_NM_KEYFILE_DIR", f"{nm_run_dir(NIXOS.exists())}/system-connections")
 NM_RUNTIME_CONF_DIR = _env("TWINFI_NM_CONF_DIR", "/run/NetworkManager/conf.d")
 
 LOG_PATH = _env("TWINFI_LOG_PATH", "/var/log/twinfi.log")
