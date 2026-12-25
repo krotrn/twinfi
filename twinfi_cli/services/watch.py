@@ -40,7 +40,7 @@ import signal
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Callable, Dict, List, Mapping, Optional, Set, Tuple
@@ -55,7 +55,7 @@ from ..hw import interfaces
 from ..net import channels, clients, nm, usage
 from ..schema import CapDay, PendingHistory
 from ..state import HotspotState
-from . import hotspot, live, phone
+from . import hotspot, live, phone, vpnfiles
 
 POLL_SECONDS = 5.0
 STA_LOST_GRACE = 20.0
@@ -84,6 +84,7 @@ class Observation:
 
 @dataclass
 class Memory:
+    vpn_keeper: vpnfiles.Keeper = field(default_factory=vpnfiles.Keeper)
     sta_lost_since: Optional[float] = None
     idle_since: Optional[float] = None  # when the hotspot was last seen with no device, if it has none
     idle_checked: float = float("-inf")  # when idle_stop last looked
@@ -550,6 +551,7 @@ class Watcher:
         """Do for a hotspot that is up what its settings ask for now; True if that stopped it."""
         self._keep_out(st)
         self._keep_phones(st)  # its settings are its own
+        self._keep_connected(mem)  # and so are the VPNs' made from a file
         if self._frozen(st, mem):
             self._keep_frozen(st, mem)
             return mem.past_vpn is not None and self._stop_frozen(mem.past_vpn, st)
@@ -801,6 +803,16 @@ class Watcher:
     def _stop_phones(self) -> None:
         if self.phones is not None:
             self.phones.stop()
+
+    @staticmethod
+    def _keep_connected(mem: Memory) -> None:
+        """Connect the VPN that was made from a file, and connect it again when it drops."""
+        try:
+            name = mem.vpn_keeper.look(time.monotonic())
+            if name is not None:
+                output.info(f"Connecting the VPN {name}")
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("connecting the VPN", exc)
 
     def _keep_to_vpn(self, st: HotspotState, mem: Memory) -> None:
         """Follow the VPN when it goes down, comes back or changes, and put back what keeps devices to it."""

@@ -1,4 +1,6 @@
-"""vpn: send devices through a VPN of this computer, or cut their internet while it is down."""
+"""vpn: send devices through a VPN of this computer, or cut their internet while it is down.
+
+Adding one from a file and connecting it is in .vpnfile."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ from ..core import output
 from ..core.errors import UsageError
 from ..schema import Settings, VpnJson, VpnStatus
 from ..services import hotspot
+from . import vpnfile
 from .args import Args
 from .clients import mac_of
 
@@ -21,6 +24,14 @@ def cmd_vpn(args: Args) -> int:
         return _on(args.interface, args.only, args.all_devices)
     if args.action == "off":
         return _off()
+    if args.action == "import":
+        return vpnfile.import_file(args)
+    if args.action == "connect":
+        return vpnfile.connect(args.vpn)
+    if args.action == "disconnect":
+        return vpnfile.disconnect(args.vpn)
+    if args.action == "delete":
+        return vpnfile.delete(args.vpn)
     if args.action == "add":
         return _add(args.client or "")
     if args.action == "remove":
@@ -54,7 +65,8 @@ def _list(as_json: bool) -> int:
         shown = ", ".join(vpn["name"] + ("" if vpn["up"] else " (down)") for vpn in found["vpns"])
         output.info(f"VPNs of this computer: {shown}")
     else:
-        output.info("This computer has no VPN up. twinfi doesn't connect one: use your VPN's program for that.")
+        output.info("This computer has no VPN up. Connect one with its own program, or add one from its file:")
+        output.detail("sudo twinfi vpn import FILE.ovpn (or WireGuard's .conf)")
     return 0
 
 

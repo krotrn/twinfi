@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -97,6 +98,13 @@ class NmConnection(TypedDict):
     active: bool
 
 
+class SavedVpn(TypedDict):
+    name: str  # its interface's too
+    file: str
+    keyfile: str
+    active: bool
+
+
 class _World(TypedDict):
     phy_info: str  # `iw phy` output
     ifaces: Dict[str, Iface]
@@ -124,6 +132,10 @@ class World(_World, total=False):
     ipv6_uplink: bool  # the computer's own connection has IPv6 (a default route)
     ip6tables: List[str]  # rules, as iptables has them
     vpns: List[str]  # WireGuard interfaces that are up
+    saved: Dict[str, SavedVpn]  # NetworkManager's connections made from a VPN's file, by UUID
+    vpn_fails: str  # what NetworkManager says when it is to connect one
+    no_openvpn: bool  # its OpenVPN plugin isn't installed
+    nm_refuses: bool  # it doesn't take a VPN's keyfile
     policy: List[str]  # what `ip rule` and `ip route ... table` were given, as `ip` shows it
     addrs6: List[str]  # IPv6 addresses twinfi added
 
@@ -378,6 +390,11 @@ NM_SCANS = {
 
 
 def nmcli(w: World, a: List[str]) -> Output:
+    said = _nm_vpn(w, a)
+    return said if said is not None else _nm_other(w, a)
+
+
+def _nm_other(w: World, a: List[str]) -> Output:
     if a[:2] == ["device", "set"]:
         return ""
     if a[:1] == ["connection"]:
@@ -400,6 +417,81 @@ def nmcli(w: World, a: List[str]) -> Output:
     if a[:2] == ["-t", "-f"] and a[2] in NM_SCANS:
         return NM_SCANS[a[2]]
     fail(f"fake nmcli: unsupported {a}")
+
+
+def _nm_vpn(w: World, a: List[str]) -> Optional[str]:
+    """``nmcli`` about the connections of VPNs, which twinfi names by their UUID; None if it is about another."""
+    saved = w.setdefault("saved", {})
+    if a[:3] == ["connection", "import", "--temporary"]:
+        return _nm_import(w, Path(a[-1]))
+    if a[:2] == ["connection", "load"] and not a[2].endswith("twinfi-hotspot.nmconnection"):
+        text = Path(a[2]).read_text()
+        if not w.get("nm_refuses"):
+            name = setting("id", text)
+            saved[setting("uuid", text)] = {"name": name, "file": a[2], "keyfile": text, "active": False}
+        return ""
+    if a == ["-e", "no", "-g", "UUID,FILENAME", "connection", "show"]:
+        return "\n".join(f"{uuid}:{each['file']}" for uuid, each in saved.items())
+    if a == ["-g", "UUID", "connection", "show", "--active"]:
+        return "\n".join(uuid for uuid, each in saved.items() if each["active"])
+    if a == ["-t", "-f", "RUNNING", "general"]:
+        return "running"
+    return _nm_one(w, saved, a) if a[-2:-1] == ["uuid"] else None
+
+
+def _nm_one(w: World, saved: Dict[str, SavedVpn], a: List[str]) -> str:
+    """Connect, disconnect, delete or show the one whose UUID comes last."""
+    vpn = saved.get(a[-1])
+    if vpn is None:
+        fail(f"Error: unknown connection '{a[-1]}'.", 10)
+    if "GENERAL.STATE" in a:
+        return "activated" if vpn["active"] else ""
+    if "up" in a:
+        if vpn["active"]:
+            fail(f"Error: Connection activation failed: Connection '{vpn['name']}' is already active", 4)
+        if w.get("vpn_fails"):
+            fail(f"Error: Connection activation failed: {w['vpn_fails']}\nHint: use 'journalctl'", 4)
+        _nm_switch(w, vpn, True)
+    elif "down" in a or "delete" in a:
+        _nm_switch(w, vpn, False)
+        if "delete" in a:
+            Path(saved.pop(a[-1])["file"]).unlink(missing_ok=True)
+    return a[-1]
+
+
+def _nm_switch(w: World, vpn: SavedVpn, on: bool) -> None:
+    vpn["active"] = on
+    w["vpns"] = [name for name in w.get("vpns", []) if name != vpn["name"]] + ([vpn["name"]] if on else [])
+    statistics = sysfs() / vpn["name"] / "statistics"
+    if on:
+        statistics.mkdir(parents=True, exist_ok=True)
+        (statistics / "rx_bytes").write_text("92\n")
+    elif statistics.exists():
+        shutil.rmtree(statistics.parent)
+
+
+def _nm_import(w: World, config: Path) -> str:
+    """What the plugin makes of an OpenVPN file, cut to what the tests look at."""
+    if w.get("no_openvpn"):
+        fail('Error: failed to load VPN plugin: unknown VPN plugin "org.freedesktop.NetworkManager.openvpn".', 1)
+    text = config.read_text()
+    if "cipher WRONG" in text:
+        fail(f"Error: failed to import '{config}': configuration error: unsupported cipher (line 3).", 1)
+    uuid = "0a3517b8-7dd6-4a9d-be00-381bca6063dd"
+    data = [f"{line.split()[0]}={line.split()[1]}" for line in text.splitlines() if len(line.split()) > 1]
+    made = config.parent / "made.nmconnection"
+    made.write_text(
+        f"[connection]\nid={config.stem}\nuuid={uuid}\ntype=vpn\n\n[vpn]\n"
+        + "\n".join([*data, "password-flags=1", "service-type=org.freedesktop.NetworkManager.openvpn"])
+        + "\n\n[ipv4]\nmethod=auto\n"
+    )
+    w.setdefault("saved", {})[uuid] = {
+        "name": config.stem,
+        "file": str(made),
+        "keyfile": made.read_text(),
+        "active": False,
+    }
+    return f"Connection '{config.stem}' ({uuid}) successfully added."
 
 
 def _nm_connection(w: World, a: List[str]) -> Output:

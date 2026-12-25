@@ -211,6 +211,7 @@ omit = [
   "twinfi_gui/guide.py",
   "twinfi_gui/protocols.py",
   "twinfi_gui/share.py",
+    "twinfi_gui/vpnfile.py",
   "twinfi_gui/tray/bus.py",
   "twinfi_gui/tray/item.py",
   "twinfi_gui/tray/pixmaps.py",

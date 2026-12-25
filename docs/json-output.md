@@ -259,7 +259,7 @@ The same for the guest network: what guests join with, and why they can't now.
     "problem": null,
     "hint": null
   },
-  "vpns": [{"name": "wg0", "kind": "wireguard", "up": true}]
+  "vpns": [{"name": "wg0", "kind": "wireguard", "up": true, "imported": false, "wanted": false}]
 }
 ```
 
@@ -272,7 +272,9 @@ without root that still reads `on`. `interface` is the VPN they use now, `null` 
 `on`, and `dns` the servers asked for them. `problem` says what is wrong, also when not
 all of the internet is reached, or when the settings of the running hotspot are lost (these
 keys then say how it runs, and only the VPN it used counts). `hint` is what to look at if devices get no DNS, as another
-program's firewall rules may drop their questions. `vpns` are this computer's.
+program's firewall rules may drop their questions. `vpns` are this computer's, and those
+added from a file (`imported`), which twinfi can connect and delete; `kind` is `openvpn` or `wireguard`
+for one of these that isn't up. `wanted`: it is connected while a hotspot runs.
 
 ## `twinfi backup -`
 

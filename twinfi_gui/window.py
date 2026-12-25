@@ -11,8 +11,11 @@ from typing import Callable, List, NamedTuple, Optional, TypeVar
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from twinfi_cli import __version__
+from twinfi_cli.config.vpnfile import name_for
+from twinfi_cli.core.errors import UsageError
 from twinfi_cli.schema import ClientJson, Detect, Join, PhoneJson, Status, UsageDays
 
+from . import vpnfile
 from .backend import Result, TwinfiBackend
 from .compat import (
     Spinner,
@@ -454,6 +457,37 @@ class TwinfiWindow(Adw.ApplicationWindow):
             self.toast("That isn't a text file.")
             return
         chosen(text)
+
+    def add_vpn(self, added: Callable[[str], object]) -> None:
+        ask_what_to_open(self, lambda file: self._ask_about_vpn(file, added))
+
+    def _ask_about_vpn(self, file: Gio.File, added: Callable[[str], object]) -> None:
+        try:
+            vpn = vpnfile.read(file)
+        except UsageError as exc:
+            vpnfile.RefusedDialog(self, exc).present()
+            return
+
+        def add(name: str, text: str, close: Callable[[], object], failed: Callable[[Result], object]) -> None:
+            def done() -> None:
+                close()
+                added(name)
+
+            def tell(result: Result) -> None:
+                if dialog.dialog.closed:
+                    self.toast(result.message)
+                failed(result)
+
+            if self.busy:
+                failed(Result(False, "Please wait for the current action to finish."))
+                return
+            backend = self.backend
+            self.run_privileged(
+                lambda: backend.import_vpn(name, text), done, undo=lambda: backend.delete_vpn(name), on_failure=tell
+            )
+
+        dialog = vpnfile.VpnFileDialog(self, vpn, name_for(file.get_basename() or ""), add)
+        dialog.present()
 
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         ShareDialog(self, join, title, note).present()

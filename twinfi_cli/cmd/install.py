@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 from .. import __version__
 from ..core import log, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
-from ..services import guard, hotspot, installation, schedule
+from ..services import guard, hotspot, installation, schedule, vpnfiles
 from ..services.installation import Installation, Release
 from .args import Args
 from .service import boot_service_present, disable_boot_service, twinfi_binary
@@ -233,6 +233,9 @@ def cmd_uninstall(args: Args) -> int:
     if boot_service_present():
         disable_boot_service()
 
+    if not args.keep_config:
+        for name in vpnfiles.delete_all():
+            output.ok(f"Deleted the VPN {name}")
     with tempfile.TemporaryDirectory() as tmp:
         REMOVE[inst.method](inst, Path(tmp))
     log.stop()  # its messages would recreate the log being removed

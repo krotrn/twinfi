@@ -25,7 +25,7 @@ CONNECTION_ID = "twinfi-hotspot"
 METERED_YES, METERED_NO = 1, 2
 
 
-def _escape(value: str) -> str:
+def escape(value: str) -> str:
     """Escape a GKeyFile string value."""
     out = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     if out.startswith(" "):
@@ -79,7 +79,7 @@ def render_keyfile(
         "proto=rsn;",
         "pairwise=ccmp;",
         "group=ccmp;",
-        f"psk={_escape(password)}",
+        f"psk={escape(password)}",
         "",
         "[ipv4]",
         "method=shared",

@@ -40,6 +40,8 @@ Recommends:
  iptables | nftables,
  pkexec | policykit-1,
  librsvg2-common
+Suggests:
+ network-manager-openvpn
 Description: Smart AP+STA Wi-Fi hotspot manager for Linux
  twinfi lets you broadcast a Wi-Fi hotspot while staying connected to your
  existing Wi-Fi network simultaneously, without dropping your connection.

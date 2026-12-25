@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A VPN from its file: `sudo twinfi vpn import FILE` takes OpenVPN's `.ovpn` and WireGuard's
+  `.conf`, asks for the login if there is one, and connects it through NetworkManager.
+  `twinfi vpn connect`, `disconnect` and `delete` do the rest, and while the hotspot runs the
+  VPN is connected again when it drops. A file that would run commands on this computer is
+  refused. In the app: *Settings → VPN → Add a VPN File…*.
 - Devices through a VPN: `sudo twinfi vpn on` sends the hotspot's devices, all or only
   those you choose, through a VPN this computer is connected to, with their DNS. While
   the VPN is down they have no internet, so nothing gets past it. Restored settings

@@ -434,15 +434,17 @@ class TunnelJson(TypedDict):
     """A VPN interface of this computer."""
 
     name: str
-    kind: str  # "wireguard", "tun", "ppp", ...
+    kind: str  # "wireguard", "tun", "ppp", ...; "openvpn" for one made from a file that isn't up
     up: bool
+    imported: bool  # made from a file, with `twinfi vpn import`: twinfi can connect and delete it
+    wanted: bool  # one that is imported: connected while the hotspot runs, and again when it drops
 
 
 class VpnStatus(TypedDict):
     """``vpn --json``."""
 
     vpn: Optional[VpnJson]  # None: devices don't go through a VPN
-    vpns: List[TunnelJson]  # those of this computer
+    vpns: List[TunnelJson]  # those of this computer, and those made from a file
 
 
 class Status(TypedDict):

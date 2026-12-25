@@ -194,6 +194,22 @@ def _vpn_arguments(p: argparse.ArgumentParser) -> None:
         ("remove", "Let a device past it"),
     ):
         actions.add_parser(name, help=text).add_argument("client", metavar="device", help="its name, MAC or address")
+    add = actions.add_parser("import", help="Add a VPN from its OpenVPN (.ovpn) or WireGuard (.conf) file")
+    add.add_argument("file", help="the file; - reads it from standard input")
+    add.add_argument("--name", help="what to call it, up to 15 letters (default: from the file's name)")
+    add.add_argument("--username", metavar="NAME", help="the name to sign in with, if the VPN asks for one")
+    add.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="read the password from standard input; that of a locked key in the next line",
+    )
+    add.add_argument("--no-connect", action="store_true", help="only add it")
+    for name, text in (
+        ("connect", "Connect a VPN added from a file, and keep it connected while the hotspot runs"),
+        ("disconnect", "Disconnect it, until you connect it again"),
+    ):
+        actions.add_parser(name, help=text).add_argument("vpn", nargs="?", help="its name (default: the only one)")
+    actions.add_parser("delete", help="Delete a VPN added from a file").add_argument("vpn", help="its name")
 
 
 def _why_slow_arguments(p: argparse.ArgumentParser) -> None:
@@ -419,7 +435,7 @@ COMMANDS: Tuple[Command, ...] = (
         "Send devices through a VPN of this computer, or not at all",
         "vpn:cmd_vpn",
         _vpn_arguments,
-        changes=_but(),
+        changes=_but("connect", "disconnect"),  # they change none of the hotspot's settings
     ),
     Command(
         "config",
