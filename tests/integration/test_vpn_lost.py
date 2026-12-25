@@ -514,10 +514,39 @@ class LostSettingsTests(VpnTestCase):
         self.twinfi_ok("phone", "off")
         self.assertFalse(json.loads(self.twinfi_ok("phone", "--json"))["on"])
 
+    def test_status_says_why_nothing_starts(self) -> None:
+        why = "doesn't start by itself"
+        self.twinfi_ok("stop")
+        self.assertFalse(self.status_json()["settings_lost"])
+        self.assertNotIn(why, self.twinfi_ok("status"))
+        for how in ("damaged", "missing"):
+            self.lose(how)
+            for look in ("first", "second"):  # the first look moves a damaged file aside
+                with self.subTest(how, look=look):
+                    _, out, err = self.twinfi("status")
+                    self.assertIn(why, out + err)
+                    self.assertIn("sudo twinfi restore FILE", out + err)
+                    self.assertTrue(self.status_json()["settings_lost"])
+            self.twinfi_ok("restore", "-", stdin=self.good)
+            self.assertFalse(self.status_json()["settings_lost"])
+
+    def test_status_says_so_without_a_vpn_too(self) -> None:
+        self.twinfi_ok("vpn", "off")
+        self.lose()
+        _, out, err = self.twinfi("status")  # it runs on, but won't come back at the next boot
+        self.assertIn("doesn't start by itself", out + err)
+        self.assertNotIn("sudo twinfi start", out + err)
+        self.twinfi_ok("stop")
+        _, out, err = self.twinfi("status")
+        self.assertIn("sudo twinfi start", out + err)
+        self.twinfi_ok("start")  # someone's: the defaults are chosen now
+        self.assertFalse(self.status_json()["settings_lost"])
+
     def test_a_fresh_install_starts_by_itself(self) -> None:
         self.twinfi_ok("vpn", "off")
         self.twinfi_ok("stop")
         self.lose("missing")
+        self.assertFalse(self.status_json()["settings_lost"])
         paths.STOP_REQUEST.unlink()
         hotspot.start(BY_ITSELF)
 

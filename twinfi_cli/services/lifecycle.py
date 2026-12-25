@@ -112,9 +112,8 @@ def begin_anew(opts: StartOptions) -> None:
 def refuse_without_settings(opts: StartOptions) -> None:
     """StartRefused, with nothing trying again, if the start ``opts``, which no one asked for, would take
     the defaults or another profile for settings that are damaged, or that kept devices to a VPN."""
-    had_wall = paths.HAD_WALL.exists()
     gone = opts.profile is not None and model.active_name(load_settings(opts)) != opts.profile
-    if store.config_damaged() or (had_wall and (store.lost() or gone)):
+    if store.needs_someone() or (gone and paths.HAD_WALL.exists()):
         request_stop()
         raise StartRefused(
             "The hotspot isn't started by itself: its settings are damaged or gone.",

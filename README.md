@@ -506,7 +506,7 @@ VPN they used counts, with the DNS servers it had. If that one is down or change
 something needs a repair, the devices have no internet, and `twinfi vpn` says why. If the
 hotspot needs a restart, or a repair that other devices need too, it stops instead, and doesn't come back by itself. No hotspot starts by
 itself (at boot, after sleep, on schedule) while `config.json` is damaged, or gone after a
-hotspot that kept devices to a VPN.
+hotspot that kept devices to a VPN; `twinfi status` and the app say so.
 
 Block ads, sites and apps, for everyone or for one device:
 

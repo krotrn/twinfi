@@ -128,6 +128,7 @@ def status() -> Status:
     return {
         "active": live is not None,
         "stale": st is not None and live is None,
+        "settings_lost": store.needs_someone(),
         "hotspot": live.to_dict() if live else None,
         "clients": connected,
         "idle_stop_at": idle_stop_at(live, config) if live else None,
