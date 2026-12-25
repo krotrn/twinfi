@@ -30,7 +30,7 @@ from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import adlist
-from twinfi_cli.schema import ClientJson, DeviceGroup, Finding, HotspotJson, Status
+from twinfi_cli.schema import ClientJson, DeviceGroup, Finding, HotspotJson, Status, VpnJson
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 
@@ -902,6 +902,48 @@ class BackendTests(unittest.TestCase):
         hotspot["profile"] = "travel"
         self.assertIn("another profile", str(helpers.people_problem(data)))
 
+    def test_vpn(self) -> None:
+        off = documents.status(vpns=[{"name": "wg0", "kind": "wireguard", "up": True}])
+        self.assertEqual((helpers.vpn_state(off), helpers.vpn_problem(off)), ("Off", None))
+        self.assertEqual(helpers.vpn_options(off).labels, ["The one that is connected", "wg0"])
+        vpn: VpnJson = {
+            "setting": "tun0",
+            "devices": None,
+            "state": "waiting",
+            "interface": None,
+            "dns": [],
+            "problem": "It isn't up.",
+            "hint": None,
+        }
+        config = documents.status_config(profiles=["default", "travel"], device_names={"bb": "TV"})
+        waiting = documents.status(vpn=vpn, config=config)
+        self.assertIn("tun0 (not connected)", helpers.vpn_options(waiting).labels)
+        self.assertIn("when the hotspot runs", helpers.vpn_state(waiting))
+        self.assertIn("until it is", str(helpers.vpn_problem(waiting)))
+        hotspot = documents.hotspot(profile="default")
+        data = documents.status(hotspot=hotspot, clients=[documents.client("aa", hostname="pixel")], config=config)
+        data["vpn"] = vpn
+        vpn["state"] = "not_applied"
+        self.assertEqual(helpers.vpn_state(data), "Not applied: devices may go past it")
+        self.assertIn("Not protected", str(helpers.vpn_problem(data)))
+        vpn["state"] = "down"
+        self.assertIn("without internet", helpers.vpn_state(data))
+        self.assertIn("No internet", str(helpers.vpn_problem(data)))
+        self.assertEqual(helpers.vpn_newcomers(data), {"aa": "pixel", "bb": "TV"})
+        vpn.update({"state": "on", "interface": "tun0", "devices": ["aa"], "problem": "Only some addresses."})
+        self.assertEqual(helpers.vpn_state(data), "1 device through tun0")
+        self.assertIn("Needs attention", str(helpers.vpn_problem(data)))
+        vpn.update({"problem": None, "hint": "If devices get no DNS: allow UDP."})
+        found = helpers.vpn_problem(data)
+        assert found is not None
+        self.assertEqual(found, helpers.Problem("Worth checking", "If devices get no DNS: allow UDP.", certain=False))
+        vpn["hint"] = None
+        self.assertIsNone(helpers.vpn_problem(data))
+        self.assertEqual(helpers.vpn_newcomers(data), {"bb": "TV"})
+        hotspot["profile"] = "travel"
+        self.assertEqual(helpers.vpn_state(data), "Off")
+        self.assertIn("another profile", str(helpers.vpn_problem(data)))
+
     def test_guest_network(self) -> None:
         off = documents.status()
         self.assertEqual((helpers.guest_state(off), helpers.guest_problem(off, None)), ("Off", None))
@@ -1597,6 +1639,22 @@ class BackendTests(unittest.TestCase):
             options = helpers.phone_options(data, allowed)
             self.assertEqual(options.labels if options else None, offered)
         self.assertIsNone(helpers.phone_options(data, [phone, tv]))
+
+    def test_vpn_commands(self) -> None:
+        calls: Tuple[Tuple[Callable[[], backend.Result], List[str]], ...] = (
+            (lambda: self.b.turn_on_vpn("wg0", None), ["on", "--all", "--", "wg0"]),
+            (lambda: self.b.turn_on_vpn("wg0", ["aa", "bb"]), ["on", "--only", "aa", "bb", "--", "wg0"]),
+            (self.b.turn_off_vpn, ["off"]),
+            (lambda: self.b.send_only_through_vpn("aa"), ["on", "--only", "aa"]),
+            (self.b.send_all_through_vpn, ["on", "--all"]),
+            (lambda: self.b.add_to_vpn("aa"), ["add", "aa"]),
+            (lambda: self.b.remove_from_vpn("aa"), ["remove", "aa"]),
+        )
+        for call, args in calls:
+            answer = completed(err="  ⚠  They have no internet now.\n")
+            with self.subTest(args), mock.patch.object(subprocess, "run", return_value=answer) as run:
+                self.assertIn("no internet now", call().message)
+                self.assertEqual(run.call_args[0][0][2:], ["vpn", *args])
 
     def test_guest_network_commands(self) -> None:
         join = {"ssid": "S", "password": "p4ssword", "hidden": False}

@@ -12,7 +12,7 @@ from ..hw import interfaces
 from ..net import adlist, clients, usage
 from ..schema import CapDay, ClientJson, Config, Join, JoinStatus, Status
 from ..state import HotspotState
-from . import autostart, lifecycle, schedule
+from . import autostart, lifecycle, schedule, vpn
 
 
 def join_details(config: Config) -> Optional[JoinStatus]:
@@ -135,6 +135,8 @@ def status() -> Status:
         "total_cap_bytes": cap,
         "total_cap_used_bytes": cap_used,
         "ad_list": adlist.info(),
+        "vpn": vpn.vpn_info(config, live),
+        "vpns": vpn.available_vpns(),
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
         "schedule": schedule.info(),

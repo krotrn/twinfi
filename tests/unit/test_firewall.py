@@ -483,6 +483,27 @@ class NftablesTests(unittest.TestCase):
         with self.assertRaises(SetupError):
             firewall.detect()
 
+    def test_whether_other_rules_drop_what_is_sent_here(self) -> None:
+        def dropped(rules: str, *ports: int) -> bool:
+            sh = FakeShell(["nft"]).install(self)
+            head = "type filter hook input priority filter; policy drop;"
+            sh.on("nft", "list", "ruleset", stdout=f"table inet own {{\n\tchain in {{\n\t\t{head}\n{rules}\t}}\n}}\n")
+            return firewall.input_dropped(AP, ports)
+
+        self.assertTrue(dropped("", 10153))
+        for let_in in (
+            "udp dport 10153 accept",
+            f'iifname "{AP}" udp dport 10153 counter packets 3 bytes 180 accept',
+            "udp dport { 53, 10053-10200 } accept",
+            "meta l4proto { tcp, udp } th dport { 10053, 10153 } accept",
+        ):
+            with self.subTest(let_in):
+                self.assertFalse(dropped(f"\t\t{let_in}\n", 10153))
+                self.assertTrue(dropped(f"\t\t{let_in}\n", 10153, 20000))
+        for other in ("udp dport 53 accept", 'iifname "eth0" udp dport 10153 accept', "udp dport 10153 drop"):
+            with self.subTest(other):
+                self.assertTrue(dropped(f"\t\t{other}\n", 10153))
+
 
 if __name__ == "__main__":
     unittest.main()

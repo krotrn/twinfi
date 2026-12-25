@@ -10,7 +10,7 @@ from ..config import validate
 from ..core import output
 from ..core.errors import UsageError
 from ..core.output import C
-from ..schema import InterfaceJson, Status
+from ..schema import InterfaceJson, Status, VpnJson
 from ..services import hotspot
 from .args import Args
 
@@ -64,6 +64,8 @@ def _show_hotspot(data: Status) -> None:
         output.detail(f"Subnet {hs['subnet']}, gateway {hs['gateway']}")
     if hs["guest"]:
         output.detail(f"Guest network {hs['guest']['ssid']}, {hs['guest']['subnet']}")
+    if data["vpn"]:
+        output.detail(_vpn_text(data["vpn"]))
     v6 = hs["ipv6"]
     if "prefix" in v6:
         output.detail(f"IPv6 {v6['prefix']}, gateway {v6.get('gateway')}")
@@ -78,11 +80,22 @@ def _show_hotspot(data: Status) -> None:
     stops = units.clock(data["idle_stop_at"])
     if stops:
         output.detail(f"Stops at {stops} unless a device connects (idle_stop)")
-    if hs.get("notes"):
+    _show_notes(hs["notes"])
+
+
+def _show_notes(notes: Sequence[str]) -> None:
+    if notes:
         output.blank()
         output.info("Why it runs this way:")
-        for note in hs["notes"]:
+        for note in notes:
             output.detail(note)
+
+
+def _vpn_text(vpn: VpnJson) -> str:
+    who = "every device" if vpn["devices"] is None else f"{len(vpn['devices'])} chosen"
+    if vpn["state"] == "not_applied":
+        return f"VPN isn't applied: devices may go past it ({who})"
+    return f"VPN {vpn['interface']} ({who})" if vpn["interface"] else f"VPN down: no internet ({who})"
 
 
 def _show_interfaces(ifaces: Sequence[InterfaceJson]) -> None:

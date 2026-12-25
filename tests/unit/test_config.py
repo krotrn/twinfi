@@ -5,12 +5,12 @@ import unittest
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tests.support import as_root, isolate_paths
 from twinfi_cli.config import model, store, validate
 from twinfi_cli.core import paths
-from twinfi_cli.core.errors import UsageError
+from twinfi_cli.core.errors import SettingsLost, SetupError, UsageError
 
 
 class ValidateTests(unittest.TestCase):
@@ -545,6 +545,119 @@ class StoreTests(unittest.TestCase):
         backups = list(paths.CONFIG_DIR.glob("config.json.corrupt-*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "{not json")
+
+    def test_a_damaged_config_is_known_until_settings_are_saved(self) -> None:
+        as_root(self)
+        paths.CONFIG_DIR.mkdir(parents=True)
+        self.assertEqual((store.lost(), store.config_damaged()), (True, False))  # a fresh install
+        store.begin_anew()
+        self.assertFalse(paths.CONFIG_PATH.exists())
+        paths.SECRETS_PATH.write_text(json.dumps({"default": "keep-this-1", "work": "keep-this-2"}))
+        for damaged in ("{not json", "", "[]", "{}"):
+            with self.subTest(damaged):
+                paths.CONFIG_PATH.write_text(damaged)
+                self.assertEqual((store.lost(), store.config_damaged()), (True, True))
+                store.load()  # may move it aside
+                self.assertEqual((store.lost(), store.config_damaged()), (True, True))
+                store.begin_anew()
+                self.assertEqual((store.lost(), store.config_damaged()), (False, False))
+        self.assertIn("keep-this-2", paths.SECRETS_PATH.read_text())
+
+    def test_the_defaults_do_not_replace_lost_settings_that_keep_devices_to_a_vpn(self) -> None:
+        cfg = model.normalize({})
+        store.save(cfg)
+        paths.RUN_DIR.mkdir(parents=True, exist_ok=True)
+        paths.VPN_SHARED.write_text("{}")
+        store.save(cfg)  # the settings are there
+        paths.CONFIG_PATH.unlink()
+        with self.assertRaises(SettingsLost):
+            store.save(cfg)
+        self.assertFalse(paths.CONFIG_PATH.exists())
+
+    def test_saving_over_lost_settings_keeps_a_copy_of_what_they_named(self) -> None:
+        """The defaults know one profile: the passwords, people and guest networks of the others would be gone."""
+        as_root(self)
+        config = store.load()
+        model.create_profile(config, "Home", None)
+        config["profiles"]["Home"]["password"] = "homepassword"
+        store.save(config)
+        store.save_person(config, "Home", "Ana", "anaspassword")
+        store.save_guest(config, "Home", "Guests", "guestpassword")
+        files = {path: path.read_text() for path in (paths.SECRETS_PATH, paths.PEOPLE_PATH, paths.GUESTS_PATH)}
+
+        def by_person() -> None:
+            store.save_person(store.load(), "default", "Ben", "benspassword")
+
+        def by_restore() -> None:
+            store.replace(model.normalize({}), {}, {})
+
+        def by_save() -> None:
+            store.save(store.load())
+
+        ways: Tuple[Callable[[], None], ...] = (by_save, store.begin_anew, by_person, by_restore)
+        for how in ways:
+            for damaged in (True, False):
+                if how is store.begin_anew and not damaged:
+                    continue
+                with self.subTest(how=how, damaged=damaged):
+                    for path, text in files.items():
+                        path.write_text(text)
+                    if damaged:
+                        paths.CONFIG_PATH.write_text("{ damaged")
+                    else:
+                        paths.CONFIG_PATH.unlink()
+                    how()
+                    store.save(store.load())  # no copy more, as nothing is lost now
+                    for path, text in files.items():
+                        kept = list(paths.CONFIG_DIR.glob(f"{path.name}.lost-*"))
+                        self.assertEqual([copy.read_text() for copy in kept], [text])
+                        self.assertEqual(kept[0].stat().st_mode & 0o777, 0o600)
+                        kept[0].unlink()
+
+    def test_nothing_is_overwritten_without_a_whole_copy(self) -> None:
+        as_root(self)
+        paths.CONFIG_DIR.mkdir(parents=True)
+        text = json.dumps({"default": "keep-this-1", "work": "keep-this-2"})
+        paths.SECRETS_PATH.write_text(text)
+        real = os.fsync
+        synced: List[str] = []
+
+        def fsync(fd: int) -> None:
+            what = Path(os.readlink(f"/proc/self/fd/{fd}"))
+            synced.append("directory" if what.is_dir() else "copy" if ".lost-" in what.name else "file")
+            if synced[-1] == broken:
+                raise OSError(28, "No space left on device")
+            real(fd)
+
+        for broken in ("copy", "directory"):
+            with self.subTest(broken), mock.patch.object(os, "fsync", fsync), self.assertRaises(SetupError) as failed:
+                store.save(store.load())
+            self.assertIn("No space left", failed.exception.message)
+            self.assertEqual([path.name for path in paths.CONFIG_DIR.iterdir()], [paths.SECRETS_PATH.name])
+            self.assertEqual(paths.SECRETS_PATH.read_text(), text)
+        broken = ""
+        synced.clear()
+        with mock.patch.object(os, "fsync", fsync):
+            store.save(store.load())
+        self.assertEqual(synced[:3], ["copy", "directory", "file"])
+
+    def test_a_first_save_copies_nothing(self) -> None:
+        config = store.load()
+        store.save_person(config, "default", "Ana", "anaspassword")
+        store.save(config)
+        self.assertEqual(sorted(p.name for p in paths.CONFIG_DIR.glob("*.lost-*")), [])
+
+    def test_damaged_passwords_of_people_are_kept(self) -> None:
+        for path in (paths.PEOPLE_PATH, paths.GUESTS_PATH, paths.SECRETS_PATH):
+            with self.subTest(path.name):
+                store.save(store.load())
+                path.write_text("{ damaged")
+                store.save_person(store.load(), "default", "Ana", "anaspassword")
+                store.save_guest(store.load(), "default", "Guests", "guestpassword")
+                store.save(store.load())
+                (kept,) = paths.CONFIG_DIR.glob(f"{path.name}.lost-*")
+                self.assertEqual(kept.read_text(), "{ damaged")
+                kept.unlink()
 
     def test_corrupt_secrets(self) -> None:
         paths.CONFIG_DIR.mkdir(parents=True)

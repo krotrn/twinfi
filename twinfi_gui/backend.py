@@ -294,6 +294,33 @@ class TwinfiBackend:
         result.phones = data
         return result
 
+    def _by_vpn(self, *args: str, success: str) -> Result:
+        """``twinfi vpn ...``, saying so when the devices have no internet now."""
+        result = self.privileged("vpn", *args, success=success)
+        if result.ok:
+            result.message = " ".join([result.message, *warnings_in(result.stderr)])
+        return result
+
+    def turn_on_vpn(self, name: str, devices: Optional[Sequence[str]]) -> Result:
+        """Send ``devices`` (None: all) through the VPN ``name`` ("auto": the one that is up)."""
+        whose = ["--only", *devices] if devices is not None else ["--all"]
+        return self._by_vpn("on", *whose, "--", name, success="Devices go through the VPN, or have no internet.")
+
+    def turn_off_vpn(self) -> Result:
+        return self._by_vpn("off", success="Devices use this computer's own connection.")
+
+    def send_only_through_vpn(self, client: str) -> Result:
+        return self._by_vpn("on", "--only", client, success="Only that device goes through the VPN.")
+
+    def send_all_through_vpn(self) -> Result:
+        return self._by_vpn("on", "--all", success="Every device goes through the VPN.")
+
+    def add_to_vpn(self, client: str) -> Result:
+        return self._by_vpn("add", client, success="The device goes through the VPN.")
+
+    def remove_from_vpn(self, client: str) -> Result:
+        return self._by_vpn("remove", client, success="The device goes past the VPN now.")
+
     def make_backup(self) -> Result:
         """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""
         return self.privileged("backup", "-", success="")

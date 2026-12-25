@@ -386,6 +386,44 @@ any accept could count, and is there before the interface is. Its record
 (`guest-shared.json`) is what `clean_up()` takes everything down by. Speed
 limits, pauses and blocks are put on both interfaces (`clients.py`).
 
+Devices that go through a VPN (`net/vpnlink.py` finds it, `net/vpnwall.py` does it) are
+kept to it by the firewall, not by routes, which other programs change. The way in has
+two halves. `vpnwall.close()` drops whatever these devices would send anywhere but to
+each other; every strategy calls it before a device can join, and there is no hotspot if
+it fails. `open_up()` then lets them out by the VPN's interface alone: marked packets use
+a routing table of their own that otherwise ends nowhere. So a VPN that drops, a twinfi
+that is killed or routes another program flushed leave devices without internet, not past
+the VPN; only one that empties the whole firewall opens it, until the watcher looks. DNS is
+the other way out: a dnsmasq of their own asks the VPN's servers from the hotspot's
+address, which may leave only by the VPN, and the hotspot's main one doesn't answer them
+(`sitefilter.py` sends each device to the right one, blocked sites included). `vpn-shared.json` is what everything is taken down by, after the hotspot is
+gone: `vpnwall.fall()` refuses while the network is on the air, also after a failed or
+killed start, which registers it as the first thing to undo, so the last undone. The watcher
+compares it with the kernel every few seconds, follows the VPN, and stops the hotspot if
+the wall can't be put back. It compares the devices and interfaces in the loaded rules,
+as a twinfi killed halfway may have written down others.
+
+Settings that are lost read as the defaults, which have no VPN. So when a wall is
+remembered and `config.json` is missing or damaged, or the running profile is gone
+(`lifecycle.settings_lost()`), the hotspot is frozen: the watcher does nothing the
+settings ask for, and only lets devices out by the VPN in the record, while that is up with
+the DNS servers it had (`vpnwall.follow()`). Another VPN, other DNS servers, or anything else
+that isn't as it was set up closes the wall; the record says why, and the watcher looks
+again. The hotspot stops if the wall can't be closed, if devices outside it (with chosen
+ones) lost their DNS rules or the guests' wall, or if it needs a restart:
+`lifecycle.stop_if()` looks once more under the command lock, as a `restore` may have been
+faster. Each entry of `cmd/registry.py` says when it changes something, and `cli.main` then
+raises `SettingsLost` before its code runs. `hotspot.changing()`, by which commands take the
+command lock, looks again, as they may have waited for it; `store` refuses to save over what
+is lost, too. Only a start by hand takes what is left, once that hotspot is gone.
+`restore` ends it, and so does `stop`. A start no one asked for (`automatic` or `unattended`
+in `StartOptions`) is refused while `config.json` is damaged, or missing after a hotspot that
+had a wall. `had-wall`, next to `config.json`, says so also after a reboot; turning the VPN
+off removes it, or a start by hand without one. It isn't part of a backup.
+
+The top of `vpnwall.py` lists each way past the VPN that was thought of, and what is done
+about it.
+
 The network itself changes on a running hostapd too. `hostapd.render()` writes
 the options of the radio, which only a start can change, and those of the
 network (`hostapd.Network`: name, passwords, security, lists).
@@ -507,7 +545,7 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   hotspot.py    status card + start/stop, the hotspot in numbers, connection details, profile switcher
   clients.py    device rows that open the device's page, blocked list, what is saved for devices not connected (SavedGroup)
   device.py     one device's page: numbers, data cap used, name, speed limit, data cap, pause, screen time, downtime, guest pass, disconnect, block
-  people.py, guest.py, sites.py  the Settings pages for people's passwords, the guest network and blocked sites
+  people.py, guest.py, vpn.py, sites.py  the Settings pages for people's passwords, the guest network, the VPN and blocked sites
   slow.py       why the hotspot is slow, in place of the Hotspot tab, with buttons to fix it
   usage.py      data used: totals, a graph of the last 30 days, by device, day by day
   charts.py     the bar chart (drawn with Gtk.Snapshot; no cairo or plotting library)

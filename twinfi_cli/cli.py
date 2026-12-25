@@ -40,6 +40,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 legacy.migrate()
             command = BY_NAME[args.command]
             _check_tools(command)
+            if command.changes(args):
+                from .services import lifecycle  # `twinfi status` does without
+
+                lifecycle.require_settings()  # before anything is written: not half of it
             return load_handler(command)(args)
         except TwinfiError as exc:
             output.err(exc.message)

@@ -197,15 +197,24 @@ class FilterTests(unittest.TestCase):
     def test_what_works_is_left_alone(self) -> None:
         sh = FakeShell(["iptables", "dnsmasq"]).install(self)
         self.apply(sh)
-        calls = len(sh.calls)
+        added = [call for call in sh.calls if "-I" in call]
+        for table in ("nat", "filter"):  # what iptables-save makes of them
+            rules = [f"-A {call[5]} {' '.join(call[7:])}" for call in added if call[3] == table]
+            sh.on("iptables-save", "-t", table, stdout="\n".join(rules))
         with mock.patch.object(supervisor.PidfileSupervisor, "running", return_value=True):
             self.apply(sh)
-            self.assertEqual(len(sh.calls), calls)
+            self.assertEqual([call for call in sh.calls if "-I" in call], added)
+            self.assertTrue(sitefilter.stands("pidfile", None))
+            self.assertFalse(sitefilter.stands("pidfile", {"port": 10153, "macs": None}))
+            sh.on("iptables-save", "-t", "nat", stdout="")  # another program emptied the firewall
+            self.assertFalse(sitefilter.stands("pidfile", None))
+            self.apply(sh)
+            self.assertEqual(sum("-I" in call for call in sh.calls), 2 * len(added))
             self.apply(sh, everyone=False)
-        self.assertGreater(len(sh.calls), calls)
         calls = len(sh.calls)
         self.apply(sh, everyone=False)  # a dnsmasq that died is started again
         self.assertGreater(len(sh.calls), calls)
+        self.assertFalse(sitefilter.stands("pidfile", None))
 
     def test_a_failed_change_keeps_what_was_blocked(self) -> None:
         sh = FakeShell(["iptables", "dnsmasq"]).install(self)
@@ -275,6 +284,10 @@ class FilterTests(unittest.TestCase):
         own = loaded.index(f'iifname "{AP}" ether saddr {A} udp dport 53 redirect to :')
         self.assertLess(own, loaded.index(f'iifname "{AP}" udp dport 53 redirect to :53'))
         self.assertIn(f"table ip6 {sitefilter.TABLE}", loaded)
+        with mock.patch.object(supervisor.PidfileSupervisor, "running", return_value=True):
+            for text, stands in ((loaded, True), (loaded.replace("redirect to", "accept"), False), ("", False)):
+                sh.on("nft", "list", "table", stdout=text)
+                self.assertEqual(sitefilter.stands("pidfile", None), stands)
         sitefilter.clean_up()
         for family in ("ip", "ip6"):
             self.assertTrue(sh.called("nft", "delete", "table", family, sitefilter.TABLE))

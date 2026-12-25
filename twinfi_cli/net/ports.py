@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from ..core import paths
@@ -24,3 +25,13 @@ def in_use(port: int, protocol: str) -> bool:
             if open_ and not loopback and int(local_port, 16) == port:
                 return True
     return False
+
+
+def wait_until_used(port: int, protocol: str, timeout: float = 3.0) -> bool:
+    """Whether a program answers on ``port``, or does soon."""
+    deadline = time.monotonic() + timeout
+    while not in_use(port, protocol):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
