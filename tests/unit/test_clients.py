@@ -145,6 +145,12 @@ class ActionTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate_paths(self)
 
+    def test_hostapd_can_answer_the_boot_service(self) -> None:
+        """hostapd answers at a socket of hostapd_cli's: in /tmp, by default, and the service has its own /tmp."""
+        sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
+        clients.disconnect(st(), PHONE, block=False)
+        self.assertTrue(sh.called("hostapd_cli", "-s", str(paths.RUN_DIR), "-p"))
+
     def test_disconnect_hostapd(self) -> None:
         sh = FakeShell().on("hostapd_cli", stdout="OK").install(self)
         clients.disconnect(st(), PHONE, block=False)

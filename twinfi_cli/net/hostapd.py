@@ -191,7 +191,9 @@ def people_connected(ap_iface: str, names: Iterable[str]) -> Dict[str, str]:
 
 
 def _cli(ap_iface: str, *args: str) -> shell.Result:
-    return shell.run(["hostapd_cli", "-p", str(paths.HOSTAPD_CTRL_DIR), "-i", ap_iface, *args])
+    # -s: where hostapd answers. By default in /tmp, but twinfi.service has a /tmp of its own.
+    where = ["-s", str(paths.RUN_DIR), "-p", str(paths.HOSTAPD_CTRL_DIR)]
+    return shell.run(["hostapd_cli", *where, "-i", ap_iface, *args])
 
 
 def _ok(result: shell.Result) -> bool:
