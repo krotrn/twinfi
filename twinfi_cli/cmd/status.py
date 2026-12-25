@@ -39,6 +39,11 @@ def cmd_status(args: Args) -> int:
     output.head("twinfi — Status")
     output.blank()
     _show_hotspot(data)
+    if data["settings_lost"]:
+        output.warn("The hotspot doesn't start by itself: its settings are damaged or gone.")
+        output.detail("Put them back: sudo twinfi restore FILE")
+        if not data["active"]:
+            output.detail("Or start it with what is left: sudo twinfi start")
     output.blank()
     _show_interfaces(data["interfaces"])
     output.blank()

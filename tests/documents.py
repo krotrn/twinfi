@@ -272,11 +272,13 @@ def status(
     schedule: ScheduleJson = None,
     config: Optional[StatusConfig] = None,
     stale: bool = False,
+    settings_lost: bool = False,
 ) -> Status:
     """``twinfi status --json``: on with ``hotspot``, else off."""
     return {
         "active": hotspot is not None,
         "stale": stale,
+        "settings_lost": settings_lost,
         "hotspot": hotspot,
         "clients": list(clients),
         "idle_stop_at": idle_stop_at,

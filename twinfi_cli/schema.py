@@ -448,6 +448,7 @@ class VpnStatus(TypedDict):
 class Status(TypedDict):
     active: bool
     stale: bool
+    settings_lost: bool  # damaged, or gone after a VPN: no hotspot starts by itself until they are back
     hotspot: Optional[HotspotJson]
     clients: List[ClientJson]
     # When idle_stop will stop the hotspot (ISO 8601, UTC) if no device connects; None: it won't.

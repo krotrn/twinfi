@@ -124,6 +124,12 @@ def config_damaged() -> bool:
     return reads is False or (reads is None and any(paths.CONFIG_DIR.glob(f"{paths.CONFIG_PATH.name}.corrupt-*")))
 
 
+def needs_someone() -> bool:
+    """Are the settings lost so that no hotspot may start by itself? It would come back with the defaults.
+    Missing ones only count after a hotspot that kept devices to a VPN: a fresh install has none either."""
+    return config_damaged() or (paths.HAD_WALL.exists() and lost())
+
+
 def begin_anew() -> None:
     """Take the defaults in place of a damaged config.json: someone started a hotspot with them."""
     if config_damaged():

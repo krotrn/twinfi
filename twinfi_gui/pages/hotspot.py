@@ -211,7 +211,12 @@ class HotspotPage:
         text, cls = "", "dim-label"
         hotspot = data.get("hotspot") if data else None
         verdict = detect.get("verdict") if detect else None
-        if data and hotspot:
+        if data and data.get("settings_lost"):
+            text = (
+                "The settings are damaged or gone, so the hotspot doesn't start by itself. Restore a backup in Settings"
+            )
+            text, cls = text + ("." if hotspot else ", or start it with what is left."), "warning"
+        elif data and hotspot:
             ssid = uplink(data)
             if ssid:
                 text, cls = f"Still connected to {ssid}", "success"

@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows
   *Settings → VPN*.
 - A hotspot doesn't start by itself (at boot, after sleep, on schedule, by the watcher)
   while `config.json` is damaged: it would come back with the default settings.
+  `twinfi status` and the app say so.
 - Changing something while `config.json` is damaged or gone no longer loses the passwords,
   people and guest networks of the other profiles: they are kept in `/etc/twinfi`
   (`secrets.json.lost-TIME` and the like).

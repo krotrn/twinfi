@@ -212,6 +212,7 @@ SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
     "off": (smoke_status(None), DETECT_OK),
     # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
     "off-blocked": (smoke_status(None, config=smoke_config(blocked_macs=["de:ad:be:ef:00:01"])), DETECT_OK),
+    "off-settings-lost": (documents.status(settings_lost=True, config=smoke_config()), DETECT_OK),
     "off-single-radio": (smoke_status(None, stale=True), DETECT_SINGLE),
     "unavailable": (None, None),
 }
