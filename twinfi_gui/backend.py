@@ -294,9 +294,13 @@ class TwinfiBackend:
         result.phones = data
         return result
 
-    def _by_vpn(self, *args: str, success: str) -> Result:
+    def _by_vpn(self, *args: str, success: str, timeout: float = 120) -> Result:
         """``twinfi vpn ...``, saying so when the devices have no internet now."""
-        result = self.privileged("vpn", *args, success=success)
+        return self._warned(self.privileged("vpn", *args, success=success, timeout=timeout))
+
+    @staticmethod
+    def _warned(result: Result) -> Result:
+        """Say what the CLI warns of, too."""
         if result.ok:
             result.message = " ".join([result.message, *warnings_in(result.stderr)])
         return result
@@ -320,6 +324,24 @@ class TwinfiBackend:
 
     def remove_from_vpn(self, client: str) -> Result:
         return self._by_vpn("remove", client, success="The device goes past the VPN now.")
+
+    def import_vpn(self, name: str, text: str) -> Result:
+        """Add the VPN in ``text``, with its login, as ``name``, and connect it."""
+        result = self.privileged(
+            "vpn", "import", "-", "--name", name, stdin=text, success=f"{name} is added.", timeout=300
+        )
+        if result.ok and "and connected it" in result.stdout:
+            result.message = f"{name} is added and connected."
+        return self._warned(result)
+
+    def connect_vpn(self, name: str) -> Result:
+        return self._by_vpn("connect", name, success=f"{name} is connected.", timeout=300)
+
+    def disconnect_vpn(self, name: str) -> Result:
+        return self._by_vpn("disconnect", name, success=f"{name} is disconnected, until you connect it.")
+
+    def delete_vpn(self, name: str) -> Result:
+        return self._by_vpn("delete", name, success=f"{name} is deleted.")
 
     def make_backup(self) -> Result:
         """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""

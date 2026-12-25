@@ -14,7 +14,7 @@ from ..net.strategies import sharing
 from ..net.strategies.base import DeviceRules, VpnChoice
 from ..schema import Config, Settings, TunnelJson, VpnJson, VpnRecord
 from ..state import HotspotState
-from . import guest, lifecycle
+from . import guest, lifecycle, vpnfiles
 
 # What the VPN does for the devices (VpnJson.state).
 ON, DOWN, NOT_APPLIED, WAITING = "on", "down", "not_applied", "waiting"
@@ -253,7 +253,24 @@ def _show(info: VpnJson, record: VpnRecord, live: HotspotState, frozen: bool) ->
 
 
 def available_vpns() -> List[TunnelJson]:
-    return [{"name": tunnel.name, "kind": tunnel.kind, "up": tunnel.up} for tunnel in vpnlink.tunnels()]
+    """This computer's VPNs, and those made from a file that aren't up."""
+    ours = {vpn.name: vpn for vpn in vpnfiles.imported()}
+    found: List[TunnelJson] = []
+    for tunnel in vpnlink.tunnels():
+        made = ours.pop(tunnel.name, None)
+        wanted = made is not None and made.wanted
+        found.append(
+            {
+                "name": tunnel.name,
+                "kind": tunnel.kind,
+                "up": tunnel.up,
+                "imported": made is not None,
+                "wanted": wanted,
+            }
+        )
+    for vpn in ours.values():
+        found.append({"name": vpn.name, "kind": vpn.kind, "up": False, "imported": True, "wanted": vpn.wanted})
+    return found
 
 
 def vpn_through() -> Optional[str]:

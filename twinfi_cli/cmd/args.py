@@ -56,6 +56,9 @@ class Args:
     # vpn
     only: Optional[List[str]] = None  # the devices that go through it
     all_devices: bool = False
+    vpn: Optional[str] = None  # one added from a file
+    username: Optional[str] = None
+    no_connect: bool = False
     # schedule, clients downtime
     window: Optional[str] = None  # "08:00-23:00" or "off"
     days: Optional[str] = None
@@ -161,6 +164,9 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         switch=_text(values, "switch"),
         only=_texts(values, "only"),
         all_devices=_flag(values, "all_devices"),
+        vpn=_text(values, "vpn"),
+        username=_text(values, "username"),
+        no_connect=_flag(values, "no_connect"),
         window=_text(values, "window"),
         days=_text(values, "days"),
         assignments=_texts(values, "assignments"),

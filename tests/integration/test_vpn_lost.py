@@ -4,20 +4,18 @@ Everything stays as it is, or the way out is closed: nothing is set up anew from
 """
 
 import dataclasses
-import io
 import json
 import os
 import shutil
 import signal
 import time
 import unittest.mock as mock
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager
 from itertools import chain, repeat
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from tests.integration.base import PHONE, alive
-from tests.integration.test_vpn import VpnTestCase
-from tests.integration.test_watcher import GIVE_UP, FakeClock
+from tests.integration.test_vpn import VpnTestCase, watch_for
 from twinfi_cli import state as state_store
 from twinfi_cli.config import store
 from twinfi_cli.config.window import Schedule
@@ -68,19 +66,7 @@ class LostSettingsTests(VpnTestCase):
 
     def watch(self, events: Optional[Dict[float, Callable[[], None]]] = None, until: float = 40.0) -> str:
         """Watch the hotspot that runs, as `twinfi run` does, for ``until`` simulated seconds; what it says."""
-        self.update_world(calls=[])  # the record of them makes each tool slower
-        clock, log = FakeClock({**(events or {}), until: lambda: clock.set()}), io.StringIO()
-        watcher = watch.Watcher(hotspot.StartOptions())
-        watcher.stop_event = clock
-        with (
-            mock.patch.object(watch, "time", clock),
-            mock.patch.object(watcher, "_finish"),
-            redirect_stdout(log),
-            redirect_stderr(log),
-        ):
-            watcher.run()
-        self.assertLess(clock.now, GIVE_UP)
-        return log.getvalue()
+        return watch_for(self, until, events)
 
     def assert_stopped_for_good(self, said: str) -> None:
         self.assertIn("damaged or gone", said)

@@ -584,6 +584,16 @@ def vpn_options(data: Optional[Status]) -> Choices:
     return Choices([Choice("auto", "The one that is connected"), *found])
 
 
+def vpn_files(data: Status) -> Dict[str, Tuple[bool, str]]:
+    """The VPNs added from a file: name -> whether it is connected, and how it is, in words."""
+    waits = "Not connected now, twinfi keeps trying" if data["hotspot"] else "Connects when the hotspot runs"
+    return {
+        vpn["name"]: (vpn["up"], "Connected" if vpn["up"] else waits if vpn["wanted"] else "Not connected")
+        for vpn in data["vpns"]
+        if vpn["imported"]
+    }
+
+
 def vpn_problem(data: Status) -> Optional[Problem]:
     """Why devices that go through the VPN have no internet, or can't be sent through it here; or what to look
     at if something doesn't work."""

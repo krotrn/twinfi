@@ -1,7 +1,7 @@
 """The VPN connections this computer has: which are up, and which one the hotspot's devices go through.
 
-twinfi neither starts a VPN nor holds its keys: NetworkManager, wg-quick, OpenVPN or the VPN's own
-program does. A VPN is an interface here, such as wg0 or tun0.
+Who connects a VPN makes no difference here: NetworkManager (for those made from a file, .nmvpn), wg-quick,
+OpenVPN or the VPN's own program. A VPN is an interface, such as wg0 or tun0.
 """
 
 from __future__ import annotations

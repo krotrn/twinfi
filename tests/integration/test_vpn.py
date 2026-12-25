@@ -1,10 +1,13 @@
 """End-to-end: devices through a VPN of this computer, against the simulated network stack."""
 
+import io
 import json
 import unittest.mock as mock
-from typing import List, Optional
+from contextlib import redirect_stderr, redirect_stdout
+from typing import Callable, Dict, List, Optional
 
 from tests.integration.base import PHONE, FakeWorldTestCase, alive
+from tests.integration.test_watcher import GIVE_UP, FakeClock
 from tests.integration.test_wifi_direct import WifiDirectWorld
 from tests.support import schema_errors
 from twinfi_cli.config import store
@@ -17,6 +20,23 @@ from twinfi_cli.schema import VpnJson, VpnRecord, VpnStatus, conforms
 from twinfi_cli.services import hotspot, watch
 
 LAPTOP = "11:22:33:44:55:77"
+
+
+def watch_for(test: FakeWorldTestCase, until: float, events: Optional[Dict[float, Callable[[], None]]] = None) -> str:
+    """Watch the hotspot that runs, as `twinfi run` does, for ``until`` simulated seconds; what it says."""
+    test.update_world(calls=[])  # the record of them makes each tool slower
+    clock, log = FakeClock({**(events or {}), until: lambda: clock.set()}), io.StringIO()
+    watcher = watch.Watcher(hotspot.StartOptions())
+    watcher.stop_event = clock
+    with (
+        mock.patch.object(watch, "time", clock),
+        mock.patch.object(watcher, "_finish"),
+        redirect_stdout(log),
+        redirect_stderr(log),
+    ):
+        watcher.run()
+    test.assertLess(clock.now, GIVE_UP)
+    return log.getvalue()
 
 
 class VpnTestCase(FakeWorldTestCase):
@@ -141,7 +161,9 @@ class VpnTests(VpnTestCase):
         self.assertEqual(schema_errors(document, VpnStatus), [])
         assert conforms(document, VpnStatus) and document["vpn"] is not None
         self.assertEqual(document["vpn"]["problem"], "The VPN proton0 isn't up.")
-        self.assertEqual(document["vpns"], [{"name": "wg0", "kind": "wireguard", "up": True}])
+        self.assertEqual(
+            document["vpns"], [{"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False}]
+        )
         self.assertEqual(json.loads(self.twinfi_ok("vpn", "list", "--json")), document)
 
     def test_settings_change_at_once(self) -> None:

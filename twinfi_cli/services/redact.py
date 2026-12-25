@@ -14,7 +14,7 @@ from typing import Dict, Iterable, List, Tuple
 # Names that give no one away, and that a reader needs: twinfi's own words, those this module writes,
 # and distributions (often the computer's name).
 COMMON = frozenset(
-    ("adapter", "address", "key", "mac", "name", "network", "password", "root", "site", "user", "uuid")
+    ("adapter", "address", "key", "mac", "name", "network", "password", "root", "site", "user", "uuid", "vpn")
     + ("apsta", "default", "guest", "guests", "hotspot", "localhost", "twinfi", "twinfi-hotspot", "wi-fi", "wifi")
     + ("arch", "archlinux", "debian", "fedora", "linux", "manjaro", "mint", "pop-os", "ubuntu")
 )
