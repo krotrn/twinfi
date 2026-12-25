@@ -99,6 +99,14 @@ class UnitTests(unittest.TestCase):
     def unit(self, name: str) -> str:
         return (paths.SYSTEMD_UNIT_DIR / name).read_text()
 
+    def test_nixos_takes_no_timers_from_twinfi(self) -> None:
+        paths.NIXOS.touch()
+        with self.assertRaises(TwinfiError) as raised:
+            schedule.install(window.Schedule("08:00", "23:00", "daily"), "/run/current-system/sw/bin/twinfi")
+        self.assertIn("startAt", " ".join(raised.exception.hints))
+        self.assertFalse(paths.SYSTEMD_UNIT_DIR.exists())
+        self.assertEqual(self.shell.calls, [])
+
     def test_units(self) -> None:
         units = schedule.units(window.Schedule("08:00", "23:00", "mon-fri"), "/opt/bin/twinfi")
         self.assertEqual(sorted(units), ["twinfi-off.timer", "twinfi-on.timer", "twinfi-schedule.service"])

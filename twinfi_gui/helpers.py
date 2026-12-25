@@ -1590,8 +1590,18 @@ def desktop_exec_arg(arg: str) -> str:
     return arg.replace("\\", "\\\\")
 
 
+NIX_STORE = "/nix/store/"
+
+
+def _lasting_app() -> str:
+    """Where the app is found at the next login too. In the Nix store, which comes first in the PATH of
+    an app from there, is only this version: an update leaves it behind."""
+    places = [each for each in os.get_exec_path() if not f"{each}/".startswith(NIX_STORE)]
+    return shutil.which("twinfi-gtk", path=os.pathsep.join(places)) or "twinfi-gtk"
+
+
 def login_entry(exe: Optional[str] = None) -> str:
-    exe = exe or shutil.which("twinfi-gtk") or "twinfi-gtk"
+    exe = exe or _lasting_app()
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"

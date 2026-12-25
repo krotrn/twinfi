@@ -92,6 +92,15 @@ class MigrateTests(unittest.TestCase):
         self.assertTrue(paths.LEGACY_CONFIG_DIR.exists())
         self.assertEqual(paths.CONFIG_PATH.read_text(), "{}")
 
+    def test_from_the_nix_store_the_boot_service_is_left_to_you(self) -> None:
+        legacy.SYSTEMD_WANTS_LINK.parent.mkdir(parents=True)
+        legacy.SYSTEMD_LOCAL_UNIT.write_text("[Unit]\n")
+        legacy.SYSTEMD_WANTS_LINK.symlink_to(legacy.SYSTEMD_LOCAL_UNIT)
+        with mock.patch("twinfi_cli.cmd.service.twinfi_binary", return_value=str(paths.NIX_STORE / "x/bin/twinfi")):
+            said = migrate()
+        self.enable.assert_not_called()
+        self.assertIn("sudo twinfi enable", said)
+
     def test_enabled_systemd_unit_is_enabled_under_the_new_name_without_starting(self) -> None:
         legacy.SYSTEMD_WANTS_LINK.parent.mkdir(parents=True)
         legacy.SYSTEMD_LOCAL_UNIT.write_text("[Unit]\n")

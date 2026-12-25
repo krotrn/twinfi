@@ -8,6 +8,7 @@ import dataclasses
 import importlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -411,6 +412,21 @@ class HelperTests(unittest.TestCase):
         menu = self.menu(helpers.tray_state(documents.status(config=config))[3])
         self.assertTrue(menu["band:auto"].checked)
         self.assertFalse(menu["band:a"].checked or menu["band:bg"].checked)
+
+    def test_login_entry_from_nix(self) -> None:
+        """The app's own PATH starts with its version in the store, which an update leaves behind."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store, profile = Path(tmp) / "store", Path(tmp) / "profile" / "bin"
+            for folder in (store / "x/bin", profile):
+                folder.mkdir(parents=True)
+                (folder / "twinfi-gtk").touch(0o755)
+            with mock.patch.object(helpers, "NIX_STORE", f"{store}/"):
+                for path, expected in (
+                    (f"{store}/x/bin:{profile}", f"Exec={profile}/twinfi-gtk --background\n"),
+                    (f"{store}/x/bin", "Exec=twinfi-gtk --background\n"),
+                ):
+                    with mock.patch.dict(os.environ, {"PATH": path}):
+                        self.assertIn(expected, helpers.login_entry())
 
     def test_login_entry(self) -> None:
         path = helpers.login_entry_path({"XDG_CONFIG_HOME": "/cfg"})
