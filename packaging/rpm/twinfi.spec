@@ -78,6 +78,7 @@ install -Dm644 twinfi_gui/data/com.github.twinfi.Gtk.metainfo.xml -t %{buildroot
 for kind in scalable symbolic; do
     install -Dm644 twinfi_gui/data/icons/hicolor/$kind/apps/*.svg -t %{buildroot}%{_datadir}/icons/hicolor/$kind/apps/
 done
+panel/install.sh %{buildroot}%{_datadir}
 
 export PYTHONDONTWRITEBYTECODE=1
 install -d %{buildroot}%{bash_completions_dir} %{buildroot}%{zsh_completions_dir} %{buildroot}%{fish_completions_dir}
@@ -139,6 +140,13 @@ fi
 %{_metainfodir}/com.github.twinfi.Gtk.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/com.github.twinfi.Gtk*.svg
 %{_datadir}/icons/hicolor/symbolic/apps/com.github.twinfi.Gtk*.svg
+# No dependency on either desktop: their directories are this package's too.
+%dir %{_datadir}/gnome-shell
+%dir %{_datadir}/gnome-shell/extensions
+%{_datadir}/gnome-shell/extensions/twinfi@krotrn.github.io/
+%dir %{_datadir}/plasma
+%dir %{_datadir}/plasma/plasmoids
+%{_datadir}/plasma/plasmoids/com.github.twinfi.plasma/
 %{bash_completions_dir}/twinfi
 %{zsh_completions_dir}/_twinfi
 %{fish_completions_dir}/twinfi.fish

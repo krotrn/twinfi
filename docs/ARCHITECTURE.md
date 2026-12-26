@@ -9,6 +9,7 @@ non-trivial change.
 flowchart TD
     CLI["<b>twinfi_cli/cli.py</b><br/>argparse, dispatch, errors → exit codes"]
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
+    PANEL["<b>panel/</b> (GNOME Shell, Plasma 6)<br/>a client of the CLI too"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
     SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>report.py: a problem report, redact.py: with no one in it<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
@@ -17,7 +18,7 @@ flowchart TD
     CORE["<b>core/</b><br/>shell (argv only), paths, fsutil (atomic)<br/>lock, output, log, errors"]
 
     CLI --> CMD
-    GUI -. "runs twinfi" .-> CMD
+    GUI & PANEL -. "runs twinfi" .-> CMD
     CMD --> SVC
     SVC --> CFG & NET & HW
     CFG & NET & HW --> CORE
@@ -470,6 +471,7 @@ can't put the system into states the CLI can't explain.
 ```
 app.py        Adw.Application: actions (refresh, about, quit), shortcuts,
               startup fixes (bundled icons, missing font DPI), --background,
+              --settings,
               AppTray (tray menu actions → window)
 window.py     main window: header, tabs, toasts, busy spinner, 5 s refresh loop,
               run_async / run_privileged helpers used by every page,
@@ -554,6 +556,26 @@ install); runs from source send just `IconPixmap`, which every tray draws.
 while the hotspot is off* (stored per user in `$XDG_CONFIG_HOME/twinfi/gui.json`),
 which lets the panel hide the item; it stays `Active` while busy or when the
 status is unknown.
+
+### The panel switches are clients of the CLI too
+
+`panel/` has a GNOME Shell extension (`gnome/`) and a Plasma 6 widget
+(`plasma/`). They run inside the desktop's shell, so nothing there may wait:
+every command runs asynchronously. `logic.mjs` is what both share: which commands
+to run and when (one status read at a time, no second click while one is being
+done), the words shown, and what a failure means. It needs no desktop, so
+`tests/unit/test_panel.py` runs it with node or gjs, and compares its error
+messages with the app's. It must stay readable for QML's engine, which knows less
+JavaScript than node. Plasma's engine for commands answers one it ran a moment before
+with the old output, so the widget makes each command another by a number after it.
+
+They read `twinfi status --json` when `/run/twinfi/state.json` changes, and every
+5 seconds only while their menu is open, as devices come and go without touching
+that file. Closed, they run nothing. To act they run
+`pkexec /usr/bin/twinfi start` or `stop`, by the full path the polkit action
+names: the first `twinfi` in `$PATH` could be a file the user's programs can write.
+`panel/install.sh` copies them into a data directory, for `install.sh` and the
+packages alike, and puts in another path when twinfi isn't in `/usr/bin`.
 Menu clicks go through the same `run_privileged` path as the window's
 buttons. With no tray on the bus nothing is registered, and closing the
 window quits as before; if the tray goes away while the window is hidden,
@@ -634,6 +656,9 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   on a fake clock (its stop event moves time on by each poll), so idle_stop is
   tested from the first poll to the stop in moments.
 
+- `tests/unit/test_panel.py`: the panel switches' shared logic, in node or gjs
+  (skipped without either), and where they are installed. The parts that need a
+  desktop, `extension.js` and `main.qml`, have to be tried in one.
 - `tests/unit/test_gui.py`: the GUI's non-GTK parts (`backend.py`,
   `helpers.py`) and a portability check that GTK code outside `compat.py`
   uses only libadwaita 1.1 API.

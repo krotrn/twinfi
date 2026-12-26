@@ -107,9 +107,10 @@ class AppTray:
 
 
 class TwinfiApp(Adw.Application):
-    def __init__(self, backend: TwinfiBackend, background: bool = False):
+    def __init__(self, backend: TwinfiBackend, background: bool = False, page: str = ""):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.backend = backend
+        self.page = page  # the tab the window opens on; "": the first
         self.background = background  # start hidden in the tray (e.g. at login)
         self.tray: Optional[AppTray] = None
         self.connect("activate", self._on_activate)
@@ -118,6 +119,8 @@ class TwinfiApp(Adw.Application):
             ("about", lambda _action, _parameter: show_about(self.get_active_window(), __version__, APP_ID)),
             # A "device joined" notification's click.
             ("show-devices", lambda _action, _parameter: self.show_page("clients")),
+            # `twinfi-gtk --settings` while the app runs.
+            ("show-settings", lambda _action, _parameter: self.show_page("settings")),
         ]
         device = Gio.SimpleAction.new("show-device", GLib.VariantType.new("s"))  # a new one's notification
         device.connect("activate", self._on_show_device)
@@ -171,6 +174,8 @@ class TwinfiApp(Adw.Application):
 
                 GLib.timeout_add_seconds(TRAY_GRACE, check_tray)
             else:
+                if self.page:
+                    window.show_page(self.page)
                 window.present()
 
     def on_tray_change(self, available: bool) -> None:
@@ -181,5 +186,9 @@ class TwinfiApp(Adw.Application):
 
 
 def main() -> None:
-    background = "--background" in sys.argv[1:]
-    raise SystemExit(TwinfiApp(TwinfiBackend(), background=background).run(sys.argv[:1]))
+    options = sys.argv[1:]
+    settings = "--settings" in options
+    app = TwinfiApp(TwinfiBackend(), background="--background" in options, page="settings" if settings else "")
+    if settings and app.register(None) and app.get_is_remote():
+        app.activate_action("show-settings", None)  # in the one that runs; run() brings its window up
+    raise SystemExit(app.run(sys.argv[:1]))

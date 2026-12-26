@@ -102,6 +102,8 @@ Verdict
 - **Desktop app** (GTK 4/libadwaita) with a guide for the first start, the speed now, a page for each
   device, guest passes, data use by day, QR-code sharing and a system tray
   icon.
+- **A switch in the panel**: a Quick Settings toggle for GNOME and a widget for
+  KDE Plasma 6 turn the hotspot on and off, without the app running.
 
 ## Install
 
@@ -643,6 +645,25 @@ Ubuntu). Bars that only support the old XEmbed tray, such as i3bar and polybar,
 need [snixembed](https://git.sr.ht/~steef/snixembed). Without a tray, the app
 works as before: closing the window quits it.
 
+**A switch in the panel.** GNOME 45 or later can have the hotspot in Quick
+Settings, and Plasma 6 as a widget: turn it on or off, see its name and how many
+devices are connected, and open the app or its settings. They work without the
+app running. The packages and `install.sh` install both (`pip` doesn't), and they
+stay off until you turn them on:
+
+- **GNOME**: log out and in again after installing twinfi, then turn on *Hotspot
+  (twinfi)* in the *Extensions* app, or run
+  `gnome-extensions enable twinfi@krotrn.github.io`.
+- **KDE Plasma**: right-click the panel, *Add or Manage Widgets…*, and drag
+  *Hotspot (twinfi)* to the panel. To have it in the system tray instead,
+  right-click the tray's arrow, *Configure System Tray…*, *Entries*. There, the
+  icon moves behind the arrow while the hotspot is off.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/panel-gnome.png" alt="GNOME's Quick Settings with the hotspot on: its name, 3 devices connected, Open twinfi and Settings" width="330">
+  <img src="https://raw.githubusercontent.com/krotrn/twinfi/main/docs/screenshots/panel-plasma.png" alt="The Plasma widget with the hotspot on: a switch, its name, 3 devices connected, Open twinfi and Settings" width="330">
+</p>
+
 Starting, stopping and changing settings ask for your password through
 polkit. It's remembered for a few minutes, so you aren't asked on every click.
 
@@ -756,7 +777,8 @@ language, with the common problems and fixes. For the design, see
 - Settings changes apply to the next start; stop and start the hotspot.
 - *No tray icon*: your panel needs StatusNotifierItem support. On GNOME,
   install and turn on the *AppIndicator and KStatusNotifierItem Support*
-  extension; on i3bar or polybar, run `snixembed`. Window managers such as
+  extension, or use twinfi's own switch in Quick Settings, which needs no tray
+  (*A switch in the panel*, above); on i3bar or polybar, run `snixembed`. Window managers such as
   Hyprland and Sway have no tray of their own: use a bar with one (waybar's
   `tray` module). Without a tray the app still works, it just quits when you
   close the window.
@@ -843,7 +865,8 @@ starts and stops the hotspot, shares it, switches profile or band and opens
 Settings. Turn on *Show in the tray at login* in Settings to have it there
 after every login. It works on KDE Plasma, Xfce, Cinnamon, MATE, Budgie,
 LXQt, waybar and other Wayland bars, and on GNOME with the AppIndicator
-extension.
+extension. GNOME's Quick Settings and KDE Plasma can also have a switch that works
+without the app: see [Desktop app](#desktop-app).
 
 ### Is twinfi an alternative to create_ap?
 
