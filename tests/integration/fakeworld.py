@@ -135,6 +135,7 @@ class World(_World, total=False):
     vpns: List[str]  # WireGuard interfaces that are up
     saved: Dict[str, SavedVpn]  # NetworkManager's connections made from a VPN's file, by UUID
     vpn_fails: str  # what NetworkManager says when it is to connect one
+    nm_wifi_only: bool  # it manages nothing else, as on Ubuntu Server
     no_openvpn: bool  # its OpenVPN plugin isn't installed
     nm_refuses: bool  # it doesn't take a VPN's keyfile
     policy: List[str]  # what `ip rule` and `ip route ... table` were given, as `ip` shows it
@@ -416,7 +417,8 @@ def _nm_other(w: World, a: List[str]) -> Output:
     if a[:3] == ["general", "reload", "conf"]:
         return ""
     if a[:2] == ["-g", "GENERAL.STATE"]:
-        return "30 (disconnected)" if a[-1] in w["ifaces"] else ""
+        known = a[-1] in w["ifaces"] or any(vpn["name"] == a[-1] for vpn in w.get("saved", {}).values())
+        return "30 (disconnected)" if known else ""
     if a[:1] == ["--wait"]:
         con = w["nm"].get(a[-1])
         if con is None:
@@ -463,6 +465,14 @@ def _nm_one(w: World, saved: Dict[str, SavedVpn], a: List[str]) -> str:
     if "up" in a:
         if vpn["active"]:
             fail(f"Error: Connection activation failed: Connection '{vpn['name']}' is already active", 4)
+        # Of a key that is there twice in one file NetworkManager takes the last.
+        confs = (root() / "run" / "NetworkManager-conf.d").glob("*.conf")
+        lists = [conf.read_text().rpartition("\nunmanaged-devices+=")[2].splitlines()[0].split(";") for conf in confs]
+        if any(all(device.startswith("except:") for device in each) for each in lists):
+            fail("With nothing but exceptions, NetworkManager manages no other device any more")
+        managed = "type=vpn" in vpn["keyfile"] or any(f"except:interface-name:{vpn['name']}" in each for each in lists)
+        if w.get("nm_wifi_only") and not managed:
+            fail("Error: Connection activation failed: Activation failed because the device is unmanaged", 4)
         if w.get("vpn_fails"):
             fail(f"Error: Connection activation failed: {w['vpn_fails']}\nHint: use 'journalctl'", 4)
         _nm_switch(w, vpn, True)
