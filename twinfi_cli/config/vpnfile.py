@@ -652,7 +652,7 @@ class _WireGuardReader:
 
 
 def _is_endpoint(value: str) -> bool:
-    match = re.fullmatch(r"(?:\[([0-9A-Fa-f:.%\w]+)\]|([^\s:\[\]/]+)):(\d{1,5})", value)
+    match = re.fullmatch(r"(?:\[([\w:.%]+)\]|([^\s:\[\]/]+)):(\d{1,5})", value)
     return match is not None and 0 < int(match.group(3)) < 65536
 
 
