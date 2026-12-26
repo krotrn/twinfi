@@ -381,6 +381,11 @@ def copy_to_clipboard(widget: Gtk.Widget, text: str) -> None:
     widget.get_clipboard().set(text)
 
 
+def open_address(parent: Gtk.Window, url: str) -> None:
+    """Open ``url`` in the browser."""
+    Gtk.show_uri(parent, url, Gdk.CURRENT_TIME)
+
+
 def show_about(parent: Optional[Gtk.Window], version: str, app_id: str) -> None:
     name, comments = "twinfi", "Run a Wi-Fi hotspot while staying connected to Wi-Fi."
     website, issues = "https://github.com/krotrn/twinfi", "https://github.com/krotrn/twinfi/issues"

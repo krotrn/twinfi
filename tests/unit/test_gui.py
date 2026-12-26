@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from twinfi_gui.tray.menu import Menu
 
 GUI_DIR = Path(__file__).resolve().parents[2] / "twinfi_gui"
+ISSUE_FORM = GUI_DIR.parent / ".github/ISSUE_TEMPLATE/bug_report.yml"
 
 
 def completed(rc: int = 0, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
@@ -1534,6 +1535,19 @@ class BackendTests(unittest.TestCase):
         )
         with mock.patch.object(subprocess, "run", return_value=completed(2, err="✘ That isn't a twinfi backup.")):
             self.assertEqual(self.b.restore_backup("x").message, "That isn't a twinfi backup.")
+
+    def test_problem_report(self) -> None:
+        with mock.patch.object(subprocess, "run", return_value=completed(out="all of it")) as run:
+            self.assertEqual(self.b.make_report().stdout, "all of it")
+            self.assertEqual(run.call_args[0][0][2:], ["report", "-"])
+        self.assertEqual(
+            helpers.new_issue_url("0.16.0"),
+            "https://github.com/krotrn/twinfi/issues/new?template=bug_report.yml&version=twinfi+0.16.0",
+        )
+
+    @unittest.skipUnless(ISSUE_FORM.exists(), "packages are built without .github")
+    def test_the_issue_form_has_the_field_the_address_fills_in(self) -> None:
+        self.assertIn("id: version", ISSUE_FORM.read_text())
 
     def test_guest_network_commands(self) -> None:
         join = {"ssid": "S", "password": "p4ssword", "hidden": False}

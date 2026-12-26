@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Collection, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypedDict
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
 from twinfi_cli import units
@@ -1392,6 +1393,14 @@ class Shortcut(NamedTuple):
     title: str
     accels: Tuple[str, ...]
     action: str = ""  # "": a page handles the keys itself
+
+
+WEBSITE = "https://github.com/krotrn/twinfi"
+
+
+def new_issue_url(version: str) -> str:
+    """The form for a bug report, with what is known filled in."""
+    return f"{WEBSITE}/issues/new?{urlencode({'template': 'bug_report.yml', 'version': f'twinfi {version}'})}"
 
 
 SHORTCUTS = (

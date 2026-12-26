@@ -257,6 +257,8 @@ class FakeBackend(TwinfiBackend):
             return Result(True, success, "Restart the hotspot to apply: sudo twinfi restart")
         if self.fail_start and args[0] == "start":
             return Result(False, self.fail_start)
+        if args == ("report", "-"):
+            return Result(True, success, "the report")
         if args == ("backup", "-"):
             return Result(True, success, "the backup")
         if args[:3] == ("config", "--json", "--show-password"):
@@ -814,7 +816,11 @@ def check_export(win: TwinfiWindow, backend: FakeBackend, page: UsagePage) -> No
     """Export asks where to save the CSV file, and says so when it can't be read or written."""
     asked: List[Tuple[str, str]] = []
     save_file = win.save_file
-    win.save_file = lambda name, text, private=False: asked.append((name, text))  # type: ignore[method-assign]
+
+    def ask(name: str, text: str, private: bool = False, saved: Optional[Callable[[str], object]] = None) -> None:
+        asked.append((name, text))
+
+    win.save_file = ask  # type: ignore[method-assign]
     page._on_export()
     pump(0.3)
     assert asked == [(f"twinfi-usage-{date.today().isoformat()}.csv", backend.csv)], asked
@@ -1845,6 +1851,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("setup guide", lambda: check_guide(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("keyboard shortcuts", lambda: check_shortcuts(app, out)),
+        ("problem report", lambda: check_report(app, out)),
         ("about window", lambda: check_about(app, out)),
         ("system tray", lambda: check_tray(app)),
         ("tray icons", check_tray_icons),
@@ -2176,6 +2183,32 @@ def check_slow(app: Adw.Application, out: Path) -> None:
     assert not slow.rows and "Could not check" in (slow.group.get_description() or "")
     page.update({**status, "active": False, "hotspot": None, "clients": []}, None)
     assert page.widget.get_visible_child_name() == "hotspot", "still open once the hotspot is off"
+    win.close()
+
+
+def check_report(app: Adw.Application, out: Path) -> None:
+    """The report is saved for this user alone, and the way to the issue form offered."""
+    win = TwinfiWindow(app, FakeBackend(*SCENARIOS["on"]))
+    win.present()
+    pump(0.5)
+    backend = win.backend
+    assert isinstance(backend, FakeBackend)
+    with tempfile.TemporaryDirectory() as folder:
+        file = Gio.File.new_for_path(f"{folder}/twinfi-report.txt")
+        with (
+            mock.patch("twinfi_gui.window.ask_where_to_save", side_effect=lambda _parent, _name, chosen: chosen(file)),
+            mock.patch("twinfi_gui.window.open_address") as opened,
+        ):
+            win.activate_action("win.report", None)
+            pump(0.5)
+            assert backend.ran("report") == ("report", "-"), backend.commands
+            saved = Path(f"{folder}/twinfi-report.txt")
+            assert saved.read_text() == "the report" and saved.stat().st_mode & 0o777 == 0o600
+            toast = win.last_toast
+            assert toast is not None and toast.get_button_label() == "New Issue", "no way to the issue form"
+            screenshot(win, out / "report.png")
+            win.activate_action(toast.get_action_name() or "", toast.get_action_target_value())
+            assert opened.call_args[0][1].startswith("https://github.com/krotrn/twinfi/issues/new?"), opened.call_args
     win.close()
 
 

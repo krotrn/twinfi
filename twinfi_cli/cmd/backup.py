@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from ..core import lock, output, paths
-from ..core.errors import TwinfiError, UsageError
+from ..core.errors import UsageError
 from ..services import backup, hotspot
 from .args import Args, required
+from .files import private_file
 from .service import twinfi_binary
 
 
@@ -22,38 +22,11 @@ def cmd_backup(args: Args) -> int:
         output.reveal_document(text.rstrip("\n"))
         return 0
     path = Path(args.file or f"twinfi-backup-{datetime.now():%Y-%m-%d}.json")
-    _create(path, text)
+    private_file(path, text)
     output.ok(f"Saved every setting to {path}")
     output.warn("Your passwords are in it: keep it where only you can read it.")
     output.info(f"To put them back, here or on another computer: sudo twinfi restore {path}")
     return 0
-
-
-def _create(path: Path, text: str) -> None:
-    """Write a new file only its owner can read: whoever ran sudo."""
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        raise UsageError(f"{path} exists already. Give another name.") from None
-    except OSError as exc:
-        raise TwinfiError(f"Could not write {path}: {exc.strerror}") from exc
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            _give_to_sudo_user(f.fileno())
-    except OSError as exc:  # a full disk
-        path.unlink()
-        raise TwinfiError(f"Could not write {path}: {exc.strerror}") from exc
-
-
-def _give_to_sudo_user(fd: int) -> None:
-    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
-    if uid.isdecimal() and gid.isdecimal():
-        try:
-            os.fchown(fd, int(uid), int(gid))
-        except OSError:  # a USB stick's file system may have no owners
-            output.warn("The file belongs to root: its file system wouldn't give it to you.")
 
 
 def cmd_restore(args: Args) -> int:
