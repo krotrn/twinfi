@@ -299,10 +299,11 @@ class FirewalldBackend:
             ],
             FENCED: [["2", *fence(ap_iface), "-j", "DROP"]],
         }[mark]
-        for rule in rules:
-            result = FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", *rule)
-            if not result.ok and action == "add":
-                break
+        change = ("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD")
+        result = FirewalldBackend._fw(*change, *rules[0])
+        for rule in rules[1:]:
+            if result.ok or action == "remove":
+                result = FirewalldBackend._fw(*change, *rule)
         return result
 
     def uplink_zones(self) -> List[str]:
