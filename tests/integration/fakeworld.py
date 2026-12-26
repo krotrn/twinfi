@@ -29,6 +29,7 @@ from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, 
 from twinfi_cli.schema import conforms, problems
 
 TOOLS = (
+    "env",
     "iw",
     "ip",
     "nmcli",
@@ -141,6 +142,10 @@ class World(_World, total=False):
     nm_refuses: bool  # it doesn't take a VPN's keyfile
     policy: List[str]  # what `ip rule` and `ip route ... table` were given, as `ip` shows it
     addrs6: List[str]  # IPv6 addresses twinfi added
+    in_range: List[Link]  # the networks a scan finds
+    scan_fails: bool  # the driver doesn't scan while a hotspot runs
+    known: Dict[str, str]  # the Wi-Fi networks NetworkManager saved: name by UUID
+    wifi_reason: str  # why NetworkManager's Wi-Fi is off, as `nmcli -g GENERAL.REASON` says it
     calls: List[List[str]]  # every tool run, as argv; only in what load() returns (CALLS)
 
 
@@ -289,6 +294,24 @@ def _stations(w: World, name: str) -> List[Station]:
     return [s for s in w["stations"] if s.get("guest", False) == _is_guest(name)]
 
 
+def _iw_station(w: World, name: str, cmd: List[str]) -> str:
+    if cmd == ["dump"]:
+        return "\n".join(_station_dump(s, name) for s in _stations(w, name))
+    if cmd[:1] == ["del"]:
+        w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[1]]
+        return ""
+    fail(f"fake iw: unsupported station {cmd}")
+
+
+def _iw_scan(w: World, name: str) -> str:
+    if w.get("scan_fails"):
+        fail("command failed: Operation not supported (-95)", 161)
+    return "".join(
+        f"BSS aa:bb:cc:dd:ee:{n:02x}(on {name})\n\tfreq: {seen['freq']}.0\n\tsignal: -{50 + n}.00 dBm\n\tSSID: {seen['ssid']}\n"
+        for n, seen in enumerate(w.get("in_range", []))
+    )
+
+
 def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
     """``iw dev NAME ...``."""
     iface = w["ifaces"].get(name)
@@ -304,6 +327,8 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
             return "Not connected."
         signal = "\tsignal: -75 dBm\n"
         return f"Connected to aa:bb:cc:dd:ee:ff (on {name})\n\tSSID: {link['ssid']}\n\tfreq: {link['freq']}.0\n{signal}"
+    if cmd[:1] == ["scan"]:
+        return _iw_scan(w, name)
     if cmd[:2] == ["interface", "add"]:
         # Like real drivers: "type AP" right away, but no SSID until something
         # actually brings the AP up.
@@ -313,11 +338,8 @@ def _iw_dev(w: World, name: str, cmd: List[str]) -> Output:
         del_iface(w, name)
         w["addrs"] = w["addrs"][: 2 if _is_guest(name) else 1]  # its address goes with it; the WiFi's stays
         return ""
-    if cmd == ["station", "dump"]:
-        return "\n".join(_station_dump(s, name) for s in _stations(w, name))
-    if cmd[:2] == ["station", "del"]:
-        w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[2]]
-        return ""
+    if cmd[:1] == ["station"]:
+        return _iw_station(w, name, cmd[1:])
     fail(f"fake iw: unsupported dev {name} {cmd}")
 
 
@@ -408,8 +430,28 @@ NM_SCANS = {
 
 
 def nmcli(w: World, a: List[str]) -> Output:
-    said = _nm_vpn(w, a)
+    said = _nm_saved_wifi(w, a)
+    said = said if said is not None else _nm_vpn(w, a)
     return said if said is not None else _nm_other(w, a)
+
+
+def _nm_saved_wifi(w: World, a: List[str]) -> Optional[str]:
+    """``nmcli`` about the computer's own Wi-Fi connections; None if it is about something else."""
+    if a[:2] == ["-g", "GENERAL.STATE,GENERAL.REASON,GENERAL.AUTOCONNECT"]:
+        return f"30 (disconnected)\n{w.get('wifi_reason', '53 (The Wi-Fi network could not be found)')}\nyes"
+    if a == ["-t", "-f", "UUID,TYPE", "connection", "show"]:
+        return "".join(f"{uuid}:802-11-wireless\n" for uuid in w.get("known", {}))
+    if a[:4] == ["-e", "no", "-t", "-f"]:
+        return "".join(
+            f"connection.uuid:{uuid}\nconnection.autoconnect:yes\nconnection.interface-name:\n802-11-wireless.ssid:{name}\n"
+            "802-11-wireless.mode:infrastructure\n\n"
+            for uuid, name in w.get("known", {}).items()
+        )
+    if a[:5] == ["--wait", "0", "connection", "up", "uuid"] and a[5] in w.get("known", {}):
+        return ""  # it tries; a test says whether the Wi-Fi comes back
+    if a == ["--wait", "0", "device", "connect", "wlo1"]:
+        return ""
+    return None
 
 
 def _nm_other(w: World, a: List[str]) -> Output:
@@ -687,6 +729,7 @@ def silent(w: World, a: List[str]) -> Output:
 
 
 TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
+    "env": lambda w, a: TOOL_HANDLERS[a[1]](w, a[2:]),  # env NAME=VALUE tool ...
     "iw": iw,
     "ip": ip,
     "nmcli": nmcli,

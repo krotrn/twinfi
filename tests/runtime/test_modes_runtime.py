@@ -13,6 +13,7 @@ from typing import Dict, Optional, cast
 
 from tests.runtime.case import RuntimeCase, gateway, runtime, set_up, tear_down
 from tests.runtime.lab import INET, LAB_DIR, SSID, Phone, inet, json_document, run, stays_false, wait_until
+from twinfi_cli.net import nm
 from twinfi_cli.schema import Detect, HotspotJson, StartJson
 
 HOME, HOME_PASSWORD = "twinfi-home", "home-password"
@@ -132,9 +133,15 @@ class WifiTest(WifiCase):
         self.phone.join()
         self.phone_online_by_wifi(hotspot)
 
-        # The router picks another channel: the card can only go there without the hotspot, which moves along.
+        # The router goes off: the hotspot stays, while twinfi looks for the Wi-Fi now and then.
+        self.stop_wifi()
+        started = hotspot["started_at"]
+        self.assertTrue(stays_false(lambda: self.hotspot()["started_at"] != started, 60), "it was started again")
+        self.assertEqual(self.phone.wpa_status().get("wpa_state"), "COMPLETED", "a look cost the phone its connection")
+
+        # Back on another channel, which the card can only join without the hotspot: that moves along.
         self.wifi_on(11)
-        wait_until(lambda: self.channel_now() is None, 60, "the hotspot to step aside")
+        wait_until(lambda: self.channel_now() is None, 200, "the hotspot to step aside")
         self.try_wifi_again()
         wait_until(
             lambda: self.on_wifi() and self.channel_now() == 11,
@@ -210,14 +217,12 @@ class FiveGhzTest(RuntimeCase):
                 self.phone.leave()
 
 
-@runtime
-class NetworkManagerTest(RuntimeCase):
-    """NetworkManager's own hotspot, on an interface of its own and on the card itself."""
+class NetworkManagerCase(RuntimeCase):
+    """NetworkManager runs, and has the card."""
 
     needs = ("nmcli",)
 
-    def setUp(self) -> None:
-        super().setUp()
+    def manage(self) -> None:
         self.service("NetworkManager")
         wait_until(lambda: self.nmcli("general") is not None, 30, "NetworkManager")
         self.addCleanup(self.nmcli, "device", "set", self.lab.ap_if, "managed", "no")
@@ -231,6 +236,60 @@ class NetworkManagerTest(RuntimeCase):
     def states(self) -> Dict[str, str]:
         rows = (self.nmcli("-f", "DEVICE,STATE", "device") or "").splitlines()
         return dict(row.split(":", 1) for row in rows if ":" in row)
+
+
+@runtime
+class ManagedWifiTest(NetworkManagerCase, WifiCase):
+    """The Wi-Fi is NetworkManager's, as on most computers; the card is on one channel at a time."""
+
+    def join_wifi(self) -> None:
+        self.manage()
+        self.addCleanup(self.nmcli, "connection", "delete", "id", HOME)
+        security = ("wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", HOME_PASSWORD)
+        address = ("ipv4.method", "manual", "ipv4.addresses", self.own_address, "ipv6.method", "ignore")
+        of_its_own = ("type", "wifi", "ifname", self.lab.ap_if, "con-name", HOME, "ssid", HOME)
+        # Only in memory: Ubuntu saves it with netplan, which then has NetworkManager take over the wired card too.
+        self.assertIsNotNone(self.nmcli("connection", "add", "save", "no", *of_its_own, *security, *address))
+        wait_until(self.on_wifi, 90, "NetworkManager to join the Wi-Fi")
+
+    def test_the_hotspot_makes_room_once_the_wifi_is_back(self) -> None:
+        hotspot = self.start_as_it_likes()
+        self.assertEqual((hotspot["method"], hotspot["channel"]), ("hostapd", 6))
+        self.wifi_on(11)
+        wait_until(
+            lambda: self.on_wifi() and self.channel_now() == 11,
+            300,
+            "the Wi-Fi and the hotspot to be back on the new channel",
+            poll=2,
+        )
+        self.stop_and_check()
+
+    def test_what_networkmanager_says(self) -> None:
+        """Which networks it joins by itself, and whether the user disconnected the Wi-Fi."""
+        card = self.lab.ap_if
+        self.assertEqual(list(nm.joins_by_itself(card) or []), [HOME])
+        for off, on in (
+            (("device", "disconnect", card), ("device", "connect", card)),
+            (("connection", "down", "id", HOME), ("connection", "up", "id", HOME)),
+        ):
+            with self.subTest(off=off):
+                self.assertIsNotNone(self.nmcli(*off))
+                wait_until(lambda: not self.on_wifi(), 20, "the Wi-Fi to go")
+                self.assertEqual(nm.joins_by_itself(card), {})
+                self.assertIsNotNone(self.nmcli(*on))
+                self.assertTrue(nm.joins_by_itself(card))
+        self.stop_wifi()
+        wait_until(lambda: not self.on_wifi(), 30, "the Wi-Fi to be lost")
+        self.assertTrue(stays_false(lambda: not nm.joins_by_itself(card), 30), "it gave the lost Wi-Fi up")
+
+
+@runtime
+class NetworkManagerTest(NetworkManagerCase):
+    """NetworkManager's own hotspot, on an interface of its own and on the card itself."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.manage()
 
     def test_on_an_interface_of_its_own(self) -> None:
         self.used("nmcli")

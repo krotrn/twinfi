@@ -115,7 +115,8 @@ sequenceDiagram
     Note over P,L: both on 2.4 GHz channel 11, hotspot running
     P->>L: "Moving to 5 GHz channel 44"
     L--xP: disconnects (the hotspot holds channel 11)
-    W->>W: notices within ~20 s: WiFi lost or moved
+    W->>W: after 20 s, looks for it while the hotspot runs
+    W->>W: finds it on channel 44
     W->>L: stops the hotspot
     L->>P: reconnects on channel 44, internet is back
     alt card supports a Wi-Fi Direct group on a second channel

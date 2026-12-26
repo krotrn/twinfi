@@ -218,13 +218,33 @@ restarts the hotspot when:
 
 - it went down (resume from suspend, driver reset, hostapd gave up);
 - it shares the WiFi's channel and the WiFi moved to another channel;
-- it shares the WiFi's channel and the WiFi has been gone for 20 s.
-  The AP may be what stops NetworkManager reconnecting on another channel.
+- it shares the WiFi's channel, the WiFi is gone, and a network this computer
+  knows is there on another channel, which the AP keeps it from joining
+  (`services/rejoin.py`, see below);
 - with `metered=auto`, this computer's connection has turned metered or
   unmetered (`metered_changed()`, on two checks a minute apart), and
   `live.set_metered()` can't tell the devices: on a NetworkManager hotspot.
   Otherwise it changes dnsmasq's hint and has the devices join again, since
   they get it only then.
+
+While the WiFi is missing, `Rejoin.look()` scans with the hotspot up: after 20 s,
+then less and less often (at most `LOOK_MAX` apart), since a scan takes the card
+off the hotspot's channel for moments. It looks for the networks NetworkManager
+would connect the card to by itself (`nm.joins_by_itself()`): none once the user
+disconnected the WiFi or turned it off. The one this computer was on comes first,
+unless it didn't connect the last time; another one counts only on a channel
+where the card may run a hotspot. On the hotspot's own channel it is asked to
+join first, with nothing stopped. When one is there, the hotspot stops,
+`nm.join_wifi()` has NetworkManager join it at once (by itself it pauses for
+minutes after a few failed tries), and the hotspot starts again on that channel.
+If the WiFi doesn't come, the next try is 5 minutes later, then up to an hour.
+Where NetworkManager has no say, only the network this computer was on counts,
+and after `TRIES_UNKNOWN` tries in vain the user is taken to have disconnected
+it. On a card that can't scan while it runs a hotspot (`BLIND_AFTER` looks in a
+row fail), the hotspot makes room without having seen a network. A hotspot
+started without WiFi never makes room, except the boot service's, which waited
+for one first, and one that `twinfi restart` or waking up started again: the
+state's `start_options` keep the network's name for them.
 
 With the profile's `idle_stop` set, every `watch.IDLE_CHECK_SECONDS` it also
 reads the setting (so a change applies at once) and asks the radio whether

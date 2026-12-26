@@ -130,6 +130,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The hotspot no longer keeps this computer off its WiFi. On cards that use one channel at a
+  time, a WiFi that was gone for more than about a minute (a router that restarts, say) and came
+  back on another channel than the hotspot's couldn't connect until the hotspot was stopped.
+  Now the hotspot stays up while the WiFi is away, twinfi looks for it and for other networks you
+  saved, and the hotspot moves to its channel once it is there, as on a phone. It doesn't look
+  if you disconnected the WiFi yourself.
 - `twinfi enable` works on Alpine: its service asked for one named `NetworkManager`, which is
   `networkmanager` there, so OpenRC refused to start it.
 - Running `install.sh` again to update works on Ubuntu 26.04. It stopped at the panel toggles,

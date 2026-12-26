@@ -6,8 +6,9 @@ Every few seconds the watcher checks that:
   after suspend/resume or a driver reset;
 * on single-channel radios, the WiFi connection hasn't moved to another
   channel (router channel change, roaming) — the AP must follow it;
-* on single-channel radios, the WiFi connection hasn't been lost for long —
-  the AP may be what blocks NetworkManager from reconnecting elsewhere.
+* on single-channel radios, a lost WiFi connection isn't back within reach on
+  another channel — the AP is what blocks it from connecting there then
+  (:mod:`.rejoin`).
 
 * the devices that go through a VPN (``vpn``) still do, or have no internet:
   it follows the VPN when that goes down, comes back or changes its name;
@@ -55,10 +56,10 @@ from ..hw import interfaces
 from ..net import channels, clients, nm, usage
 from ..schema import CapDay, PendingHistory
 from ..state import HotspotState
-from . import hotspot, live, phone, vpnfiles
+from . import hotspot, live, phone, rejoin, vpnfiles
 
 POLL_SECONDS = 5.0
-STA_LOST_GRACE = 20.0
+STA_LOST_GRACE = rejoin.LOST_GRACE
 TRIAL_SECONDS = 120.0  # trouble this soon after a fast start is blamed on the speed settings
 RETRY_MIN, RETRY_MAX = 10.0, 300.0
 IDLE_CHECK_SECONDS = 30.0  # how often idle_stop looks for connected devices
@@ -149,7 +150,7 @@ def decide(st: Optional[HotspotState], obs: Observation, now: float, mem: Memory
         mem.sta_lost_since = mem.sta_lost_since or now
         if now - mem.sta_lost_since >= STA_LOST_GRACE:
             mem.sta_lost_since = None
-            return "the WiFi connection was lost"
+            return rejoin.LOST
     return None
 
 
@@ -435,19 +436,20 @@ class Watcher:
         self.stop_event = threading.Event()
         self.started: Optional[str] = None  # started_at of the last hotspot this watcher started
         self.refused = False  # a start gave way to `twinfi stop`
+        self.rejoin = rejoin.Rejoin()
         self.phones = phones  # None: no page for phones
 
     def install_signal_handlers(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, lambda *_: self.stop_event.set())
 
-    def _wait_for_wifi(self) -> None:
+    def _wait_for_wifi(self, seconds: float) -> None:
         """Give the WiFi time to (re)connect so the hotspot can share its channel.
 
         Done here rather than through ``StartOptions.wait_sta`` so the command
         lock isn't held meanwhile: ``twinfi stop`` must not have to wait.
         """
-        deadline = time.monotonic() + self.opts.wait_sta
+        deadline = time.monotonic() + seconds
         try:
             name = hotspot.select_interface(hotspot.load_settings(self.opts)["interface"], self.opts.interface).name
         except TwinfiError:
@@ -459,12 +461,17 @@ class Watcher:
                 return
 
     def _start(self) -> bool:
-        if self.opts.wait_sta:
-            self._wait_for_wifi()
+        patience = max(self.opts.wait_sta, rejoin.JOIN_SECONDS if self.rejoin.leaving else 0.0)
+        self.rejoin.leaving = False
+        if patience:
+            self._wait_for_wifi(patience)
             if self.stop_event.is_set():
                 return False
+        wifi = self.rejoin.ssid
+        if wifi is None and self.started is None and self.opts.wait_sta:
+            wifi = ""  # it waited for one: should that come later, it is welcome
         try:
-            result = hotspot.start(dataclasses.replace(self.opts, wait_sta=0.0, unattended=True))
+            result = hotspot.start(dataclasses.replace(self.opts, wait_sta=0.0, unattended=True, wifi=wifi))
         except AlreadyRunning:
             output.info("Adopting the hotspot that is already running.")
             return True
@@ -516,6 +523,7 @@ class Watcher:
             if self.stop_event.is_set() or not supervised() or not self._wait_while_stopped():
                 return 0
             self.refused = False
+            self.rejoin = rejoin.Rejoin()
             self.opts = dataclasses.replace(first, automatic=True, wait_sta=0.0)
 
     def _wait_while_stopped(self) -> bool:
@@ -531,14 +539,18 @@ class Watcher:
         while not self.stop_event.wait(self.poll):
             st = state_store.load()
             if st is not None:
+                if mem.hotspot not in (None, st.started_at) and st.started_at != self.started:
+                    self.rejoin = rejoin.Rejoin()  # someone else's: it has nothing to do with the last one's WiFi
                 follow_hotspot(mem, st.started_at, self.started)
             obs = observe(st)
             action = decide(st, obs, time.monotonic(), mem)
             if action == "exit":
                 output.info("The hotspot was stopped.")
                 return
-            if not action and st is not None and not hotspot.settings_lost(st):
-                action = self._metered_change(st, mem)
+            if st is not None and not hotspot.settings_lost(st):
+                action = self._reason_to_restart(action, st, obs, mem)
+            if self.stop_event.is_set():
+                break  # told to while it looked: the hotspot is not to go down for a restart any more
             if action and not self._restart(action, st, obs):
                 if self.refused:
                     return  # it is down, and one started since isn't this watcher's to stop
@@ -546,6 +558,22 @@ class Watcher:
             if not action and st is not None and self._look_after(st, mem):
                 return
         self._finish()
+
+    def _reason_to_restart(
+        self, action: Optional[str], st: HotspotState, obs: Observation, mem: Memory
+    ) -> Optional[str]:
+        """``action`` (from :func:`decide`), or one that takes a look around or at the settings."""
+        if action == rejoin.LOST and not blames_speed(st, obs):
+            action = None  # it stays up until the WiFi is there again
+        return action or self._look_for_wifi(st, obs) or self._metered_change(st, mem)
+
+    def _look_for_wifi(self, st: HotspotState, obs: Observation) -> Optional[str]:
+        """Why to make room for the WiFi now, if it is lost and there again."""
+        try:
+            return self.rejoin.look(st, obs.sta_channel is not None, time.monotonic())
+        except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
+            _report_unexpected("looking for the WiFi", exc)
+            return None
 
     def _look_after(self, st: HotspotState, mem: Memory) -> bool:
         """Do for a hotspot that is up what its settings ask for now; True if that stopped it."""
@@ -584,17 +612,21 @@ class Watcher:
         if st is not None and st.profile:
             # Come back as the same network, even after `twinfi profile use`.
             self.opts = dataclasses.replace(self.opts, profile=st.profile)
-        if blames_speed(st, obs):
+        if blames_speed(st, obs) and not self.rejoin.leaving:
             output.info("Using the most compatible speed settings from now on.")
             self.opts = dataclasses.replace(self.opts, basic_radio=True)
         try:
             hotspot.stop(st.started_at if st is not None else None)  # not one `twinfi restart` started since
         except TwinfiError as exc:  # e.g. another action holds the lock: try again next poll
             output.warn(f"Could not stop the hotspot: {exc.message}")
+            self.rejoin.not_now()
             return True
         except Exception as exc:  # noqa: BLE001 - the watcher outlives any one failure
             _report_unexpected("stopping the hotspot", exc)
+            self.rejoin.not_now()
             return True
+        if st is not None and self.rejoin.leaving:
+            self.rejoin.made_room(st.base_interface, time.monotonic())
         return self._start_with_retry()
 
     def _metered_change(self, st: HotspotState, mem: Memory) -> Optional[str]:

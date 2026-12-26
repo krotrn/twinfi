@@ -635,7 +635,7 @@ class HostapdLifecycleTests(FakeWorldTestCase):
         self.assertEqual(self.twinfi("start", "--method", "hostapd", "--allow-disconnect")[0], 0)
         self.assertEqual(
             self.running().start_options,
-            {"method": "hostapd", "interface": None, "allow_disconnect": True, "profile": "default"},
+            {"method": "hostapd", "interface": None, "allow_disconnect": True, "profile": "default", "wifi": "Home"},
         )
         self.assertEqual(self.twinfi("stop", "--for-resume")[0], 0)
         self.assertIsNone(self.state())

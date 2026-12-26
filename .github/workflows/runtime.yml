@@ -53,7 +53,7 @@ jobs:
           - name: service and update
             tests: system.BootServiceTest system.ScheduleTest upgrade.UpgradeTest
           - name: Wi-Fi and firewalld
-            tests: modes.WifiTest modes.FiveGhzTest modes.NetworkManagerTest system.FirewalldTest
+            tests: modes.WifiTest modes.ManagedWifiTest modes.FiveGhzTest modes.NetworkManagerTest system.FirewalldTest
             packages: network-manager firewalld
           - name: two channels
             tests: modes.OwnChannelTest
