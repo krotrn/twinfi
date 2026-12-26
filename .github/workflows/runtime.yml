@@ -100,11 +100,11 @@ jobs:
           wpa_supplicant -v | head -n 1
 
       - name: Set up the lab (hwsim radios, phones, fake internet)
-        run: sudo -E tests/runtime/setup.sh
+        run: sudo --preserve-env=TWINFI_LAB_CHANNELS tests/runtime/setup.sh
 
       # A phone joins a plain hostapd: when this fails, the runner is to blame, not twinfi.
       - name: Check the lab
-        run: sudo -E TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
+        run: sudo --preserve-env=TWINFI_RT_BIN TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
 
       - name: Runtime tests
         run: |
@@ -112,7 +112,7 @@ jobs:
           for test in $TESTS; do  # hotspot.BlockTest: tests/runtime/test_hotspot_runtime.py's
             names+=("tests.runtime.test_${test%.*}_runtime.${test#*.}")
           done
-          sudo -E TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v "${names[@]}"
+          sudo --preserve-env=TWINFI_RT_BIN,TWINFI_RT_OLD TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v "${names[@]}"
         env:
           TESTS: ${{ matrix.tests }}
 

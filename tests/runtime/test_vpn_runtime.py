@@ -55,6 +55,13 @@ class VpnCase(RuntimeCase):
         inet("ip", "addr", "replace", f"{PUBLIC_DNS}/32", "dev", "lo")
         self.serve_dns(PUBLIC_DNS)
 
+    def key_file(self, key: str) -> str:
+        """A file with ``key`` for wg, which Ubuntu's AppArmor lets read only what is in /etc/wireguard."""
+        with tempfile.NamedTemporaryFile("w", dir="/etc/wireguard", encoding="utf-8", delete=False) as file:
+            self.addCleanup(Path(file.name).unlink)
+            file.write(key)
+        return file.name
+
     def serve_dns(self, address: str) -> None:
         """A DNS server of the VPN's, that knows VPN_NAME."""
         pidfile = LAB_DIR / "vpn-dns.pid"
@@ -76,11 +83,9 @@ class VpnCase(RuntimeCase):
     def wireguard_server(self) -> List[str]:
         """WireGuard's far end; the lines of a file for this end, as a VPN provider gives it."""
         (server, server_public), (client, client_public) = key_pair(), key_pair()
-        key = Path(self.keys.name, "server")
-        key.write_text(server, encoding="utf-8")
         inet("ip", "link", "add", "wgs", "type", "wireguard")
         self.addCleanup(inet, "ip", "link", "del", "wgs", check=False)
-        inet("wg", "set", "wgs", "listen-port", str(WG_PORT), "private-key", str(key))
+        inet("wg", "set", "wgs", "listen-port", str(WG_PORT), "private-key", self.key_file(server))
         inet("wg", "set", "wgs", "peer", client_public, "allowed-ips", f"{WG_CLIENT}/32")
         inet("ip", "addr", "add", f"{WG_SERVER}/24", "dev", "wgs")
         inet("ip", "link", "set", "wgs", "up")
@@ -127,11 +132,9 @@ class WireGuardTest(VpnCase):
     def connect(self) -> None:
         """As wg-quick does, but for this computer's own route."""
         values = dict(line.split(" = ", 1) for line in self.lines if " = " in line)
-        key = Path(self.keys.name, "client")
-        key.write_text(values["PrivateKey"], encoding="utf-8")
         run(["ip", "link", "add", "wg0", "type", "wireguard"])
         peer = ["peer", values["PublicKey"], "endpoint", values["Endpoint"], "allowed-ips", values["AllowedIPs"]]
-        run(["wg", "set", "wg0", "private-key", str(key), *peer])
+        run(["wg", "set", "wg0", "private-key", self.key_file(values["PrivateKey"]), *peer])
         run(["ip", "addr", "add", values["Address"], "dev", "wg0"])
         run(["ip", "link", "set", "wg0", "up"])
 

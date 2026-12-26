@@ -186,6 +186,7 @@ class FiveGhzTest(RuntimeCase):
 
     def setUp(self) -> None:
         super().setUp()
+        run(["iw", "reg", "reload"], check=False)  # the kernel looks for the countries' rules once, maybe too early
         before = run(["iw", "reg", "get"]).stdout.partition("country ")[2][:2]
         run(["iw", "reg", "set", "US"])
         self.addCleanup(run, ["iw", "reg", "set", before or "00"], check=False)
