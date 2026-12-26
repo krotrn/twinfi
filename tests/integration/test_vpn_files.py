@@ -257,14 +257,15 @@ class ImportTests(VpnFileTestCase):
         self.assert_no_trace()
 
     def test_a_server_not_reached_now(self) -> None:
-        for reason, word in (
-            ("The connection attempt timed out", "didn't answer"),
-            ("Could not find source connection.", "isn't online"),
-            ("Something else", "Something else"),
-            ("The VPN service failed to start", "networkmanager-openvpn"),
+        for reason, word, offline in (
+            ("The connection attempt timed out", "didn't answer", False),
+            ("Could not find source connection.", "isn't online", True),
+            ("Could not find source connection.", "it made itself, and it didn't make this computer's", False),
+            ("Something else", "Something else", False),
+            ("The VPN service failed to start", "networkmanager-openvpn", False),
         ):
-            with self.subTest(reason):
-                self.update_world(vpn_fails=reason)
+            with self.subTest(word):
+                self.update_world(vpn_fails=reason, offline=offline)
                 said = self.add()
                 self.assertIn(word, said)
                 self.assertIn("isn't connected yet", said)

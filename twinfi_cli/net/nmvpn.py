@@ -238,7 +238,13 @@ def _why(name: str, said: str) -> SetupError:
     if "timed out" in low or "already active" in low:
         return SetupError("The VPN's server didn't answer.", hints=["Try again later, or another server of the VPN"])
     if "source connection" in low or "base" in low:
-        return SetupError("This computer isn't online, so the VPN can't be reached.")
+        if not shell.out(["ip", "-4", "route", "show", "default"]):
+            return SetupError("This computer isn't online, so the VPN can't be reached.")
+        return SetupError(  # systemd-networkd did, for example, as on Ubuntu Server
+            "NetworkManager connects OpenVPN only over an internet connection it made itself, and it didn't make "
+            "this computer's.",
+            hints=["Connect the VPN with OpenVPN's own program, then: sudo twinfi vpn on"],
+        )
     if "unknown connection" in low:
         return SetupError(
             f"NetworkManager doesn't have the VPN {name} any more.",
