@@ -156,7 +156,9 @@ class StartTests(ServiceTestCase):
         opts = hotspot.StartOptions(method="a", allow_disconnect=True)
         hotspot.start(opts, [FakeStrategy("a")])
         saved = running().start_options
-        self.assertEqual(saved, {"method": "a", "interface": None, "allow_disconnect": True, "profile": "default"})
+        self.assertEqual(
+            saved, {"method": "a", "interface": None, "allow_disconnect": True, "profile": "default", "wifi": "Home"}
+        )
 
         again = hotspot.with_resume_options(hotspot.StartOptions(), saved)
         self.assertEqual(

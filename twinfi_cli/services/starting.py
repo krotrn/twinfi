@@ -275,7 +275,8 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         if result is not None:
             result.generated_password = generated
             result.state.profile = model.active_name(config)
-            result.state.start_options = resume_options(replace(opts, profile=result.state.profile))
+            wifi = result.state.sta_ssid_at_start or opts.wifi
+            result.state.start_options = resume_options(replace(opts, profile=result.state.profile, wifi=wifi))
             guest.follow_guest(result.state, config)
             # Every limit is saved in the profile, so a restart (the watcher's too) keeps them.
             _restore_limits(result.state, config.get("client_limits") or {})
@@ -320,18 +321,21 @@ def resume_options(opts: StartOptions) -> ResumeOptions:
         "interface": opts.interface,
         "allow_disconnect": opts.allow_disconnect,
         "profile": opts.profile,
+        "wifi": opts.wifi,
     }
 
 
 def with_resume_options(opts: StartOptions, saved: Mapping[str, object]) -> StartOptions:
     """``opts`` completed with ``saved`` (from :func:`resume_options`); what ``opts`` sets itself wins."""
     method, interface, profile = saved.get("method"), saved.get("interface"), saved.get("profile")
+    wifi = saved.get("wifi")
     return replace(
         opts,
         profile=opts.profile or (profile if isinstance(profile, str) else None),
         method=opts.method or (method if isinstance(method, str) else None),
         interface=opts.interface or (interface if isinstance(interface, str) else None),
         allow_disconnect=opts.allow_disconnect or saved.get("allow_disconnect") is True,
+        wifi=opts.wifi or (wifi if isinstance(wifi, str) else None),
     )
 
 

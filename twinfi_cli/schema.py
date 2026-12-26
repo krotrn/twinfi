@@ -203,6 +203,7 @@ class ResumeOptions(TypedDict, total=False):
     interface: Optional[str]
     allow_disconnect: bool
     profile: Optional[str]
+    wifi: Optional[str]  # not given, but found: see StartOptions.wifi
 
 
 class Join(TypedDict):

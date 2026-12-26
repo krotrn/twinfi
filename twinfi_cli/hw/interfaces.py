@@ -121,6 +121,47 @@ def sta_link(iface: str) -> Optional[StaLink]:
     return parse_link(shell.out(["iw", "dev", iface, "link"]))
 
 
+def permanent_mac(iface: str) -> str:
+    """The card's own address, whatever one ``iface`` uses now; empty if it isn't known."""
+    try:
+        return (paths.SYSFS_NET / iface / "phy80211" / "macaddress").read_text().strip()
+    except OSError:
+        return ""
+
+
+def parse_scan(text: str) -> List[StaLink]:
+    """The networks in ``iw dev X scan``'s output; one that hides its name has an empty one."""
+    found: List[StaLink] = []
+    for line in text.splitlines():
+        key, _, value = line.strip().partition(":")
+        value = value.strip()
+        if line.startswith("BSS "):
+            found.append(StaLink("", 0))
+        elif not found:
+            continue
+        elif key == "freq":
+            mhz = re.match(r"\d+", value)  # iw >= 6 prints "5180.0"
+            found[-1].freq = int(mhz.group()) if mhz else 0
+        elif key == "signal":
+            dbm = re.match(r"(-?\d+)(\.\d+)? dBm", value)  # some drivers only have a "60/100"
+            found[-1].signal_dbm = int(dbm.group(1)) if dbm else None
+        elif key == "SSID":
+            found[-1].ssid = _name(value)
+    return found
+
+
+SCAN_SECONDS = 20.0
+
+
+def scan(iface: str, *names: str) -> Optional[List[StaLink]]:
+    """The networks around, also those called ``names`` if they hide it; None if the card can't look now."""
+    result = shell.run(["iw", "dev", iface, "scan", "ssid", "", *names], timeout=SCAN_SECONDS)
+    if "(-16)" in result.stderr:  # busy: someone else looks just now
+        result = shell.run(["iw", "dev", iface, "scan", "dump"])
+        return parse_scan(result.stdout) or None  # none at all: busy with the hotspot, rather
+    return parse_scan(result.stdout) if result.ok else None
+
+
 def wait_for_sta(iface: str, timeout: float, poll: float = 1.0) -> Optional[StaLink]:
     """Wait up to ``timeout`` seconds for the STA to associate."""
     deadline = time.monotonic() + max(0.0, timeout)

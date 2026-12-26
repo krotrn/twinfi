@@ -44,6 +44,8 @@ class StartOptions:
     unattended: bool = False
     # A restart someone asked for: a hotspot that kept devices to a VPN doesn't come back without its settings.
     restart: bool = False
+    # The WiFi this computer was on before, for when it is lost now (see rejoin.py); "": it waited for any, in vain.
+    wifi: Optional[str] = None
 
 
 class StartRefused(SetupError):

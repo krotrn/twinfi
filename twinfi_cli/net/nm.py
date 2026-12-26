@@ -15,9 +15,10 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from ..core import fsutil, paths, shell
+from ..hw import interfaces
 from .channels import Channel
 
 CONNECTION_ID = "twinfi-hotspot"
@@ -216,3 +217,49 @@ def scan_names(iface: str) -> str:
 
 def scan(iface: str) -> str:
     return shell.out(["nmcli", "-t", "-f", "FREQ,SIGNAL", "device", "wifi", "list", "ifname", iface])
+
+
+def joins_by_itself(iface: str) -> Optional[Dict[str, str]]:
+    """The Wi-Fi networks NetworkManager would connect ``iface`` to by itself: the UUID of each, by name.
+    None are left once the user disconnected it or turned Wi-Fi off. None where NetworkManager has no
+    say: it isn't installed, or leaves ``iface`` alone."""
+    said = shell.out(["nmcli", "-g", "GENERAL.STATE,GENERAL.REASON,GENERAL.AUTOCONNECT", "device", "show", iface])
+    state, reason, autoconnect = (said.splitlines() + ["", "", ""])[:3]
+    if not state or state.startswith("10 "):
+        return None
+    turned_off = state.startswith("20 ") or reason.startswith("39 ") or autoconnect == "no"
+    return {} if turned_off else _saved_wifi(iface)
+
+
+def _saved_wifi(iface: str) -> Dict[str, str]:
+    listed = shell.out(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"]).splitlines()
+    uuids = [line.partition(":")[0] for line in listed if line.endswith(":802-11-wireless")]
+    if not uuids:
+        return {}
+    wifi = "802-11-wireless"
+    fields = (
+        f"connection.uuid,connection.autoconnect,connection.interface-name,{wifi}.ssid,{wifi}.mode,{wifi}.mac-address"
+    )
+    cards = ("", interfaces.permanent_mac(iface).lower())  # a connection may be tied to one card's address
+    show = ["env", "LC_ALL=C.UTF-8", "nmcli", "-e", "no", "-t", "-f", fields, "connection", "show", *uuids]
+    saved: Dict[str, str] = {}
+    for block in shell.out(show).split("\n\n"):
+        about = {key: value for key, _, value in (line.partition(":") for line in block.splitlines())}
+        if (
+            about.get("connection.autoconnect") == "yes"
+            and about.get("connection.interface-name") in ("", iface)
+            and about.get(f"{wifi}.mode") in ("infrastructure", "")
+            and about.get(f"{wifi}.mac-address", "").lower() in cards
+        ):
+            saved.setdefault(about[f"{wifi}.ssid"], about["connection.uuid"])
+    return saved
+
+
+def join_wifi(iface: str, connection_uuid: str) -> None:
+    """Have NetworkManager connect ``iface`` now. After a few failed tries it waits minutes by itself."""
+    shell.run(["nmcli", "--wait", "0", "connection", "up", "uuid", connection_uuid, "ifname", iface])
+
+
+def join_any_wifi(iface: str) -> None:
+    """Have NetworkManager connect ``iface`` now, to the saved network it finds."""
+    shell.run(["nmcli", "--wait", "0", "device", "connect", iface])

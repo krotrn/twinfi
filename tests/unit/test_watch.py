@@ -304,7 +304,7 @@ class WatcherTests(unittest.TestCase):
                 mock.patch.object(interfaces, "sta_link", return_value=None),
             ):
                 began = time.monotonic()
-                watcher._wait_for_wifi()
+                watcher._wait_for_wifi(30.0)
             self.assertLess(time.monotonic() - began, 1)
 
     def test_adopts_running_hotspot_and_stops_on_signal(self) -> None:
@@ -392,7 +392,7 @@ class WatcherTests(unittest.TestCase):
             mock.patch.object(hotspot, "select_interface", side_effect=TwinfiError("no card")),
             mock.patch.object(interfaces, "sta_link") as link,
         ):
-            watch.Watcher(hotspot.StartOptions(wait_sta=30.0))._wait_for_wifi()
+            watch.Watcher(hotspot.StartOptions(wait_sta=30.0))._wait_for_wifi(30.0)
         link.assert_not_called()
 
     def test_signal_handlers(self) -> None:

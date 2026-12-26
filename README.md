@@ -70,8 +70,9 @@ Verdict
 - **WPA3**: in hostapd mode, WPA3 devices connect with WPA3 and the rest
   with WPA2.
 - **Stays up**: a watcher restarts the hotspot after suspend/resume or a
-  driver reset, moves it when your WiFi changes channel, and steps aside when
-  it would keep your WiFi from reconnecting. With `idle_stop` set, it stops
+  driver reset and moves it when your WiFi changes channel. If your WiFi goes
+  away, the hotspot stays and twinfi looks for it, or another network you saved,
+  and moves to its channel to join it, as phones do. With `idle_stop` set, it stops
   a hotspot nobody has used for a while.
 - **Works with your firewall**: firewalld, iptables (including ufw/docker
   setups) and nftables. Picks a hotspot subnet that doesn't clash with your
