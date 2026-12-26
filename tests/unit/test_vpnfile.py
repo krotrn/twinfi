@@ -103,6 +103,7 @@ class NameTests(unittest.TestCase):
             (".conf", "vpn"),
             ("-", "vpn"),
             ("home_AP.ovpn", "home-AP"),
+            ("home.json.conf", "home-json"),
             ("twinfi-hotspot.conf", "vpn-twinfi-hots"),
             ("abcdefghijklmn-op.ovpn", "abcdefghijklmn"),
         ):
@@ -130,6 +131,7 @@ class NameTests(unittest.TestCase):
             "twinfi-hotspot",
             "wlan0_ap",
             "wlan0_gu",
+            "home.json",
         ):
             with self.subTest(name), self.assertRaises(UsageError):
                 vpnfile.valid_name(name)
@@ -289,6 +291,9 @@ class OpenVpnTests(ReadTestCase):
         self.assertEqual(len(found.notes), 1)
         self.assertIn("pull-filter, route-nopull", found.notes[0])
 
+    def test_ipv6_that_is_not_blocked_is_said(self) -> None:
+        self.assertIn("can't block IPv6", self.openvpn(f"{OVPN}block-ipv6\n").notes[0])
+
     def test_connection_blocks(self) -> None:
         found = self.openvpn(
             "client\n<connection>\nremote a.example 443\nproto tcp\n</connection>\n"
@@ -385,6 +390,8 @@ class WireGuardTests(ReadTestCase):
         for old, new, word in (
             ("10.2.0.2/32, ", "", "IPv4"),
             ("0.0.0.0/0, ::/0", "10.0.0.0/8", "only some addresses"),
+            (", fd00::2/128", "", "own IPv6 connections go past"),
+            (", ::/0", "", "own IPv6 connections go past"),
         ):
             with self.subTest(word):
                 self.assertIn(word, " ".join(self.wireguard(WG.replace(old, new)).notes))

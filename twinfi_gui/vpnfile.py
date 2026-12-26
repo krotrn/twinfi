@@ -41,6 +41,8 @@ def _content(file: Gio.File, link: bool = True) -> bytes:
     if not link and file.query_file_type(Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None) != Gio.FileType.REGULAR:
         raise OSError(0, "it is a link to another file")
     try:
+        if file.query_info("standard::size", Gio.FileQueryInfoFlags.NONE, None).get_size() > vpnfile.LARGEST:
+            raise UsageError("That file is too large to be a VPN's.")
         return bytes(file.load_contents(None)[1])
     except GLib.Error as exc:
         raise OSError(0, exc.message) from exc

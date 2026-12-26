@@ -14,7 +14,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from ..config.vpnfile import OpenVpn, WireGuard
 from ..core import fsutil, paths, shell
@@ -205,11 +205,13 @@ def remove(name: str) -> None:
 # ── connecting ────────────────────────────────────────────────────────────────
 
 
-def up(name: str) -> None:
+def up(name: str, wanted_still: Callable[[], bool] = lambda: True) -> None:
     """Connect it, and wait until it is. LoginRefused, or a SetupError that says why not."""
     wait = CONNECT_SECONDS + 15
     if _arrives(name, wait):  # NetworkManager refuses to connect one that is on its way already
         return
+    if not wanted_still():  # it was on its way, and someone stopped it
+        raise SetupError(f"The VPN {name} was disconnected meanwhile.")
     done = shell.run(["nmcli", "--wait", str(wait), "connection", "up", "uuid", uuid_of(name)], timeout=wait + 5)
     if not done.ok:
         raise _why(name, done.message())

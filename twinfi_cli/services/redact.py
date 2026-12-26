@@ -70,6 +70,22 @@ _IN_TEXT: Tuple[Tuple[str, str], ...] = (
     ("name", r"(?:^|[\s\"])(\S.*?)'s password doesn't work any more"),
     ("name", r"(?:Made|Deleted) the group ([^:\n]+)"),
     ("name", r"\d devices? in (.+)$"),
+    ("vpn", r"(?:Added|Connecting|Connected|Disconnected|Deleted|doesn't connect) the VPN ([\w.\-]*[\w\-])"),
+    ("vpn", r"There is a VPN (\S+) already"),
+    ("vpn", r"The VPN ([\w.\-]+) (?:was disconnected meanwhile|isn't up)"),
+    ("vpn", r"([^/\s'\"]+)\.ovpn\b"),
+    ("vpn", r"(?:such file|Could not read it: [^:\n]*): (?:[^\"\n]*/)?([^/\"\n]+?)(?:\.\w+)?(?=\"|$)"),
+    ("vpn", r"doesn't have the VPN (\S+) any more"),
+    ("vpn", r"([\w.\-]+) (?:wasn't added from a file|is on, but its server)"),
+    ("vpn", r"devices go through ([\w.\-]+)(?= \(profile|\. To send)"),
+    ("vpn", r"VPN can\\?'t be called \\?[\"'](.+?)\\?[\"']\.(?=\s|\W|$)"),
+    ("vpn", r"(?:Which VPN\? |These were: |Several VPNs are up \()([\w.\-]+(?:, [\w.\-]+)*)"),
+    ("vpn", r"network interface (?!wl|en|eth)(\S+) already"),
+    ("vpn", r"connecting the VPN ([\w.\-]*[\w\-])"),
+    ("vpn", r'vpn(?:-connection)?\[[^"\n]*"([^"\n]+)"[^"\]\n]*\]'),  # NetworkManager, also before 1.38
+    ("site", r"Cannot resolve host address: ([^\s:]+)"),  # OpenVPN
+    ("site", r"\[([^\]\s]+)\] Peer Connection Initiated"),
+    ("site", r"\bCN=([^,/\s\"]+)"),
     ("site", r"(\S+\.\S+) (?:is|isn't|wasn't) blocked"),
 )
 
@@ -95,7 +111,8 @@ class Redactor:
         """Hide the names that documents and programs' messages in ``text`` give, too."""
         for kind, pattern in _IN_TEXT:
             for match in re.finditer(pattern, text, re.MULTILINE):
-                self.add(kind, _from_json(match.group(1)))
+                found = _from_json(match.group(1))
+                self.add(kind, *(found.split(", ") if kind == "vpn" else [found]))
 
     def __call__(self, text: str) -> str:
         if self._passwords is not None:

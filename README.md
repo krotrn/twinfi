@@ -525,7 +525,8 @@ twinfi refuses a file that runs commands (`up`, `plugin`, `PostUp` and the like)
 would run as root. Only the usual scripts that set the VPN's DNS are left out instead, since
 NetworkManager does that. It also can't use a VPN that asks for a new code each time, a key on
 a smart card, or an AmneziaWG file: connect those with their own program. If it leaves out
-something else that NetworkManager can't do, it says so.
+something else that NetworkManager can't do, it says so. With a VPN that has no IPv6, this
+computer's own IPv6 connections go past it; the hotspot's devices have none meanwhile.
 
 #### If the settings are lost
 

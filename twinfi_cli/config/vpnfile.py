@@ -29,7 +29,7 @@ _NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.\-]{0,14}\Z")
 _NO_NAMES = frozenset(
     ("auto", "on", "yes", "off", "no", "none", "null", "all", "default", "lo", ".", "..", "twinfi-hotspot")
 )
-_NO_ENDS = ("_ap", "_gu")  # the hotspot's own interfaces (.net.iface)
+_NO_ENDS = ("_ap", "_gu", ".json")  # the hotspot's own interfaces (.net.iface), and the records of others
 _DOMAIN = re.compile(r"~?[\w.\-]+\Z")
 _NOT_ALLOWED = "It would run as root on this computer, so twinfi doesn't take such a file."
 _REMOVE = "If you don't need it, remove that line from the file and try again."
@@ -72,7 +72,7 @@ def name_for(file: str) -> str:
     """A name for the VPN in ``file``."""
     stem = re.sub(r"\.(ovpn|conf)$", "", PurePath(file).name, flags=re.IGNORECASE)
     name = re.sub(r"[^A-Za-z0-9_.]+", "-", stem).strip("-.")[:15].rstrip("-.") or "vpn"
-    name = re.sub(r"_(ap|gu)$", r"-\1", name, flags=re.IGNORECASE)
+    name = re.sub(r"_(ap|gu)$|\.(json)$", lambda end: f"-{end[1] or end[2]}", name, flags=re.IGNORECASE)
     try:
         return valid_name(name)
     except UsageError:
@@ -105,6 +105,7 @@ def _set(options: str) -> FrozenSet[str]:
     return frozenset(options.split())
 
 
+_PAST_BY_SIX = "This computer's own IPv6 connections go past this VPN. The hotspot's devices have none meanwhile."
 # Options that run a program, or load one.
 _COMMANDS = _set(
     "up down route-up route-pre-down ipchange tls-verify auth-user-pass-verify client-connect client-disconnect "
@@ -134,7 +135,7 @@ _NO_MATTER = _set(
     "block-outside-dns register-dns route-method route-delay route-metric redirect-gateway tun-mtu-extra "
     "sndbuf rcvbuf fast-io tls-timeout hand-window reneg-bytes reneg-pkts key-method machine-readable-output "
     "suppress-timestamps persist-local-ip persist-remote-ip management management-hold management-query-passwords "
-    "ip-win32 windows-driver service win-sys disable-dco block-ipv6 dh lport tls-exit ncp-ciphers script-security "
+    "ip-win32 windows-driver service win-sys disable-dco dh lport tls-exit ncp-ciphers script-security "
     "providers engine tls-ciphersuites tls-groups syslog txqueuelen replay-window"
 )
 
@@ -153,6 +154,10 @@ class OpenVpn:
     notes: List[str]
 
     kind = "openvpn"
+
+    @property
+    def servers(self) -> List[str]:
+        return [option[1] for option in self.options if option[0] == "remote"]
 
     @property
     def dns(self) -> List[str]:
@@ -257,6 +262,7 @@ class _OpenVpnReader:
         self.asks_login = False
         self.login = Login()
         self.dns_script = False
+        self.no_six = False  # it is to block IPv6
         self.left_out: List[str] = []
         self.port: List[str] = []  # for the servers in a <connection> that don't say theirs
         self.without_port: List[List[str]] = []
@@ -288,6 +294,8 @@ class _OpenVpnReader:
         notes = []
         if self.dns_script:
             notes.append("Left out the script that sets the VPN's DNS servers: NetworkManager sets them itself.")
+        if self.no_six:
+            notes.append(f"NetworkManager can't block IPv6, as this file asks. {_PAST_BY_SIX}")
         if self.left_out:
             names = ", ".join(dict.fromkeys(self.left_out))
             notes.append(f"NetworkManager can't do everything this file asks for. Left out: {names}.")
@@ -354,6 +362,8 @@ class _OpenVpnReader:
             self.device = value
         elif name == "dev-type":
             self.device_type = value
+        elif name == "block-ipv6":
+            self.no_six = True
         elif name == "key-direction":
             self.direction = value or None
         else:
@@ -480,6 +490,7 @@ class _OpenVpnReader:
 _WG_COMMANDS = ("preup", "postup", "predown", "postdown")
 _AMNEZIA = re.compile(r"(?:jc|jmin|jmax|s[1-4]|h[1-4]|i[1-5])\Z")
 _WHOLE = ({"0.0.0.0/0"}, {"0.0.0.0/1", "128.0.0.0/1"})
+_WHOLE_SIX = ({"::/0"}, {"::/1", "8000::/1"})
 
 
 @dataclass(frozen=True)
@@ -506,6 +517,10 @@ class WireGuard:
     notes: List[str]
 
     kind = "wireguard"
+
+    @property
+    def servers(self) -> List[str]:
+        return [peer.endpoint.rpartition(":")[0].strip("[]") for peer in self.peers if peer.endpoint]
 
     def missing(self) -> List[str]:
         return []
@@ -613,7 +628,8 @@ class _WireGuardReader:
             return ["This VPN has no IPv4 address for this computer, so the hotspot's devices can't use it."]
         allowed = {each for peer in peers for each in peer.allowed}
         if any(whole <= allowed for whole in _WHOLE):
-            return []
+            six = any(":" in address for address in addresses) and any(each <= allowed for each in _WHOLE_SIX)
+            return [] if six else [_PAST_BY_SIX]
         return ["This VPN takes only some addresses (AllowedIPs): the hotspot's devices reach nothing else through it."]
 
     @staticmethod

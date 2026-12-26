@@ -36,8 +36,7 @@ def import_file(args: Args) -> int:
     try:
         doubt = _connect(name)
     except nmvpn.LoginRefused as exc:
-        with hotspot.changing("vpn"):
-            vpnfiles.delete(name)
+        vpnfiles.take_back(name)
         raise SetupError(f"{exc.message} The VPN wasn't added.", hints=exc.hints) from exc
     except vpnfiles.Stopped:
         raise
@@ -83,7 +82,7 @@ def delete(name: Optional[str]) -> int:
 
 
 def _connect(name: str) -> Optional[str]:
-    output.info(f"Connecting {name}…")
+    output.info(f"Connecting the VPN {name}…")
     try:
         return vpnfiles.connect(name)
     finally:

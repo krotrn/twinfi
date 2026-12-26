@@ -66,6 +66,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from tests import documents  # noqa: E402
 from twinfi_cli.config import groups  # noqa: E402
+from twinfi_cli.config.vpnfile import LARGEST  # noqa: E402
 from twinfi_cli.core.errors import UsageError  # noqa: E402
 from twinfi_cli.hw.capability import HardwareCapability  # noqa: E402
 from twinfi_cli.hw.interfaces import StaLink  # noqa: E402
@@ -1696,7 +1697,9 @@ def check_vpn_files(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
 
         choose("client\nremote h\nup /tmp/x.sh\n")
         choose("client\nremote h\nca missing.crt\n")
+        choose("x" * (LARGEST + 1))
         assert "runs a command" in refused[0] and "missing.crt" in refused[1] and not shown, refused
+        assert "too large" in refused[2], refused
         (Path(folder) / "ca.crt").write_text(certificate)
         choose("client\nremote vpn.example.com 1194\nauth-user-pass\nca ca.crt\nroute-nopull\n")
     check_vpn_login(win, vpn, shown[0], out)
@@ -1745,11 +1748,13 @@ def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> 
     data["vpns"] = [
         {"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True},
         {"name": "work", "kind": "wireguard", "up": False, "imported": True, "wanted": False},
+        {"name": "far", "kind": "openvpn", "up": False, "imported": True, "wanted": True},
         {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False},
     ]
     win.refresh()
     pump(0.3)
-    assert list(vpn.file_rows) == ["home", "work"], vpn.file_rows
+    assert list(vpn.file_rows) == ["home", "work", "far"], vpn.file_rows
+    assert [row.stop.get_visible() for row in vpn.file_rows.values()] == [False, False, True]
     vpn.file_rows["work"].switch.grab_focus()
     pump(0.5)
     screenshot(win, out / "vpn-files.png")
@@ -1757,8 +1762,11 @@ def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> 
         vpn.file_rows[name].switch.emit("clicked")
         pump(0.5)
         assert backend.ran("vpn") == ("vpn", action, name), backend.commands
+    vpn.file_rows["far"].stop.emit("clicked")
+    pump(0.5)
+    assert backend.ran("vpn") == ("vpn", "disconnect", "far"), backend.commands
     vpn.file_rows["work"].delete.emit("clicked")
-    assert backend.ran("vpn") == ("vpn", "connect", "work"), "deleted by one click"
+    assert backend.ran("vpn") == ("vpn", "disconnect", "far"), "deleted by one click"
     vpn.file_rows["work"].delete.emit("clicked")
     pump(0.5)
     assert backend.ran("vpn") == ("vpn", "delete", "work"), backend.commands
