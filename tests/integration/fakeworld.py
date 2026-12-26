@@ -295,12 +295,12 @@ def _stations(w: World, name: str) -> List[Station]:
 
 
 def _iw_station(w: World, name: str, cmd: List[str]) -> str:
-    if cmd == ["dump"]:
-        return "\n".join(_station_dump(s, name) for s in _stations(w, name))
     if cmd[:1] == ["del"]:
         w["stations"] = [s for s in w["stations"] if s["mac"] != cmd[1]]
         return ""
-    fail(f"fake iw: unsupported station {cmd}")
+    if cmd != ["dump"]:
+        fail(f"fake iw: unsupported station {cmd}")
+    return "\n".join(_station_dump(s, name) for s in _stations(w, name))
 
 
 def _iw_scan(w: World, name: str) -> str:
