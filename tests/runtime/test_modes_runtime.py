@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, Optional, cast
 
 from tests.runtime.case import RuntimeCase, gateway, runtime, set_up, tear_down
-from tests.runtime.lab import INET, LAB_DIR, SSID, inet, json_document, run, stays_false, wait_until
+from tests.runtime.lab import INET, LAB_DIR, SSID, Phone, inet, json_document, run, stays_false, wait_until
 from twinfi_cli.schema import Detect, HotspotJson, StartJson
 
 HOME, HOME_PASSWORD = "twinfi-home", "home-password"
@@ -238,12 +238,22 @@ class NetworkManagerTest(RuntimeCase):
     def test_on_the_card_itself(self) -> None:
         self.used("nmcli-single", "--allow-disconnect")
 
+    def join_between_scans(self, phone: Phone) -> None:
+        """NetworkManager looks for networks with the card at first, which silences it for up to 10 seconds. A
+        phone that got no answer then ignores the hotspot for up to 2 minutes, unless its user taps on it again."""
+        for _ in range(4):
+            try:
+                return phone.join(timeout=30)
+            except AssertionError:
+                phone.leave()
+        phone.join(timeout=30)
+
     def used(self, method: str, *options: str) -> None:
         document = json_document(self.twinfi("start", "--method", method, *options, "--json").stdout)
         hotspot = cast(StartJson, document)["hotspot"]
         self.assertEqual((hotspot["method"], hotspot["ssid"]), (method, SSID))
         phone = self.phone
-        phone.join(timeout=120)  # NetworkManager looks for networks with the card at first, which silences it
+        self.join_between_scans(phone)
         lease = phone.dhcp()
         url = self.lab.url(self.lab.server_v4)
         wait_until(lambda: phone.fetch_or_none(url) == self.lab.up_v4, 60, "the phone to reach the internet")
