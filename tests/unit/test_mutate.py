@@ -48,6 +48,14 @@ def running(pid: int) -> bool:
         return False
 
 
+def ends(pid: int) -> bool:
+    """One that was killed may take a moment."""
+    deadline = time.monotonic() + 10
+    while running(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not running(pid)
+
+
 class MutantTests(unittest.TestCase):
     def test_each_kind_of_change(self) -> None:
         for source, expected in (
@@ -188,7 +196,7 @@ class RunTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 30)  # it holds the output open, but nobody waits for it
         self.assertEqual((code, " 0 timed out" in out), (0, True))
         for pid in pids.read_text().split() if pids.exists() else []:
-            self.assertFalse(running(int(pid)), pid)
+            self.assertTrue(ends(int(pid)), pid)
 
     def test_a_limit(self) -> None:
         self.write_test(STRONG)
@@ -244,7 +252,7 @@ class RunTests(unittest.TestCase):
         pidfile = self.root.parent / "pid"
         # The unchanged module passes; with a mutant the test waits, so the signal comes in the middle of it.
         self.write_test(
-            f"over(5, 5) and over(6, 5) or (open({str(pidfile)!r}, 'w').write(str(__import__('os').getpid())), "
+            f"over(5, 5) and over(6, 5) or (open({str(pidfile)!r}, 'a').write(f'{{__import__(\"os\").getpid()}}\\n'), "
             "__import__('time').sleep(60))"
         )
         before = self.files()
@@ -265,7 +273,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual((proc.returncode, err.strip()), (130, "Interrupted."))
         self.assertEqual(self.files(), before)
         self.assertEqual(list(self.tmp.iterdir()), [])
-        self.assertFalse(running(int(pidfile.read_text())))  # the test run ended too
+        for pid in pidfile.read_text().split():
+            self.assertTrue(ends(int(pid)), pid)  # the test runs ended too
         pidfile.unlink()
 
     def test_an_interrupted_run_cleans_up(self) -> None:
