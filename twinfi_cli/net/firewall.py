@@ -5,7 +5,9 @@ stored in the runtime state, so teardown removes exactly what was added and
 nothing the user configured.
 
 * firewalld: rules added with iptables/nft are overridden by firewalld's own
-  drop policies, so use firewalld itself (runtime-only changes).
+  drop policies, so use firewalld itself (runtime-only changes). Nor can its
+  zones override iptables' policy, which Docker sets to drop: direct rules
+  let the hotspot's traffic pass there.
 * iptables (legacy or nft shim): rules inserted at the top of each chain,
   tagged ``twinfi``, so they come before ufw/docker policies.
 * nftables: a private ``ip twinfi`` table.
@@ -38,6 +40,8 @@ UndoData = Dict[str, List[str]]
 ISOLATED = "isolated"
 # And the one whose traffic is all this computer may forward (it forwarded nothing before).
 FENCED = "fenced"
+# With firewalld: the one whose traffic iptables lets pass, whatever its policy (Docker's is to drop).
+PASSES = "passes"
 
 logger = logging.getLogger(__name__)
 
@@ -284,10 +288,22 @@ class FirewalldBackend:
         return sorted(set(re.findall(r"\bdev\s+(\S+)", text)))
 
     @staticmethod
-    def _drop(action: str, ap_iface: str, mark: str) -> shell.Result:
-        """Add or remove the drop that ``mark`` stands for: ISOLATED or FENCED."""
-        spec = ["2", *fence(ap_iface)] if mark == FENCED else ["0", "-i", ap_iface, "-o", ap_iface]
-        return FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", *spec, "-j", "DROP")
+    def _direct(action: str, ap_iface: str, mark: str) -> shell.Result:
+        """Add or remove the direct rules that ``mark`` stands for, until one fails; lower numbers go first."""
+        rules = {
+            ISOLATED: [["0", "-i", ap_iface, "-o", ap_iface, "-j", "DROP"]],
+            PASSES: [
+                ["1", "-i", ap_iface, "-j", "ACCEPT"],
+                # DNAT: a forwarded port (net/forwards.py).
+                ["1", "-o", ap_iface, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED,DNAT", "-j", "ACCEPT"],
+            ],
+            FENCED: [["2", *fence(ap_iface), "-j", "DROP"]],
+        }[mark]
+        for rule in rules:
+            result = FirewalldBackend._fw("--direct", f"--{action}-rule", "ipv4", "filter", "FORWARD", *rule)
+            if not result.ok and action == "add":
+                break
+        return result
 
     def uplink_zones(self) -> List[str]:
         zones = set()
@@ -303,7 +319,7 @@ class FirewalldBackend:
     def plan(self, ap_iface: str, isolate: bool = False, fenced: bool = False) -> UndoData:
         """What :meth:`apply` will change, so it can be written down first: undoing it all is safe."""
         self._planned = self.unmasqueraded_zones()
-        return {"masquerade_zones": list(self._planned), **_marks(ap_iface, isolate, fenced)}
+        return {"masquerade_zones": list(self._planned), PASSES: [ap_iface], **_marks(ap_iface, isolate, fenced)}
 
     def apply(self, ap_iface: str, subnet: str, isolate: bool = False, fenced: bool = False) -> UndoData:
         self._fw(f"--zone={AP_ZONE}", f"--add-interface={ap_iface}").check("firewalld: trusting the hotspot interface")
@@ -311,10 +327,12 @@ class FirewalldBackend:
         zones: List[str] = []
         try:
             if isolate:
-                self._drop("add", ap_iface, ISOLATED).check("firewalld: keeping devices apart")
+                self._direct("add", ap_iface, ISOLATED).check("firewalld: keeping devices apart")
                 done[ISOLATED] = [ap_iface]
+            done[PASSES] = [ap_iface]  # some of them, if not all
+            self._direct("add", ap_iface, PASSES)  # fails without iptables, which then has no policy either
             if fenced:
-                result = self._drop("add", ap_iface, FENCED)
+                result = self._direct("add", ap_iface, FENCED)
                 if result.ok:
                     done[FENCED] = [ap_iface]
                 else:  # direct rules need iptables, which may be missing: share anyway (caveats() says so)
@@ -329,9 +347,9 @@ class FirewalldBackend:
 
     def revert(self, ap_iface: str, subnet: str, data: UndoData) -> None:
         self._fw(f"--zone={AP_ZONE}", f"--remove-interface={ap_iface}")
-        for mark in (ISOLATED, FENCED):
+        for mark in (ISOLATED, PASSES, FENCED):
             if ap_iface in data.get(mark, []):
-                self._drop("remove", ap_iface, mark)
+                self._direct("remove", ap_iface, mark)
         for zone in data.get("masquerade_zones", []):
             self._fw(f"--zone={zone}", "--remove-masquerade")
 

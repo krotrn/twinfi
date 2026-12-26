@@ -238,7 +238,8 @@ class KilledStartTests(unittest.TestCase):
         sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
         record = firewall.apply(AP, NET)
         self.assertEqual(len(sh.matching("firewall-cmd", "--zone=public", "--query-masquerade")), 1)
-        self.assertEqual(record["data"], {"masquerade_zones": ["public"], firewall.FENCED: [AP]})
+        zones = {"masquerade_zones": ["public"]}
+        self.assertEqual(record["data"], {**zones, firewall.PASSES: [AP], firewall.FENCED: [AP]})
 
     def test_revert_also_removes_rules_it_finds_written_down_for_another_hotspot(self) -> None:
         saved = firewall.apply(AP, NET)
@@ -399,12 +400,35 @@ class FirewalldTests(unittest.TestCase):
         sh.on("firewall-cmd", "--zone=public", "--query-masquerade", rc=1)
         record = firewall.apply(AP, NET)
         self.assertEqual(record["backend"], "firewalld")
-        self.assertEqual(record["data"], {"masquerade_zones": ["public"]})
-        self.assertFalse(sh.called("firewall-cmd", "--direct"))
+        self.assertEqual(record["data"], {"masquerade_zones": ["public"], firewall.PASSES: [AP]})
         firewall.revert(AP, NET, record)
         self.assertTrue(sh.called("firewall-cmd", "--zone=public", "--remove-masquerade"))
         self.assertFalse(sh.called("firewall-cmd", "--zone=home", "--remove-masquerade"))
         self.assertTrue(sh.called("firewall-cmd", "--zone=trusted", f"--remove-interface={AP}"))
+
+    def test_devices_get_past_what_docker_drops(self) -> None:
+        """Docker sets iptables' FORWARD policy to DROP, which firewalld's own rules can't override."""
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        record = firewall.apply(AP, NET, isolate=True)
+        rules = [
+            ["0", "-i", AP, "-o", AP, "-j", "DROP"],  # by priority: before the accepts
+            ["1", "-i", AP, "-j", "ACCEPT"],
+            ["1", "-o", AP, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED,DNAT", "-j", "ACCEPT"],
+            ["2", "!", "-i", AP, "!", "-o", AP, "-j", "DROP"],
+        ]
+        firewall.revert(AP, NET, record)
+        for action in ("add", "remove"):
+            told = [call[6:] for call in sh.matching("firewall-cmd", "--direct", f"--{action}-rule", "ipv4")]
+            self.assertEqual(sorted(told), sorted(rules))
+
+    def test_without_iptables_nothing_is_dropped_there(self) -> None:
+        paths.IP_FORWARD.write_text("1\n")
+        sh = FakeShell(["firewall-cmd"]).install(self)
+        sh.on("firewall-cmd", "--direct", "--add-rule", rc=1, stderr="COMMAND_FAILED")
+        record = firewall.apply(AP, NET)
+        self.assertEqual(firewall.caveats(AP, record), [])
+        firewall.revert(AP, NET, record)  # one of the two may have been added
+        self.assertEqual(len(sh.matching("firewall-cmd", "--direct", "--remove-rule")), 2)
 
     def test_failure_reverts(self) -> None:
         sh = FakeShell(["firewall-cmd"]).install(self)
