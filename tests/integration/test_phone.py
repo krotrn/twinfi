@@ -49,6 +49,17 @@ class PhoneTests(FakeWorldTestCase):
         self.ok("phone", "off")
         self.assertEqual((self.info()["on"], self.info()["devices"]), (False, [PHONE]))
 
+    def test_what_it_says_while_it_is_off(self) -> None:
+        self.assertIn("can't control", self.ok("phone"))
+        self.assertIn("The page is off", self.ok("phone", "add", PHONE))
+        self.assertEqual(self.twinfi("phone", "remove", "no such phone")[0], 2)
+        self.assertIn("it is off", self.ok("phone", "password", "--password-stdin", stdin="my own words\n"))
+        self.assertFalse(self.info()["on"])
+        self.ok("phone", "remove", PHONE)
+        code, _, error = self.twinfi("phone", "on")
+        self.assertEqual(code, 2)
+        self.assertIn("Which phone", error)
+
     def test_json_without_an_action(self) -> None:
         self.assertEqual(self._json(PhoneJson, "phone", "--json"), self.info())
         self.assertEqual(self._json(PhoneJson, "phone", "--json", "show"), self.info())
@@ -91,6 +102,7 @@ class PhoneTests(FakeWorldTestCase):
         ):
             self.assertEqual(self.twinfi("phone", "serve")[0], 1)
         self.assertEqual(self.info()["problem"], "Another program uses port 8443.")
+        self.assertIn("can't be opened now. Another program", self.ok("phone"))
 
     def test_its_firewall_rule_goes_with_the_hotspot(self) -> None:
         self.ok("start")
