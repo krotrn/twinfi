@@ -75,6 +75,11 @@ class WifiCase(RuntimeCase):
         run(["ip", "addr", "replace", self.own_address, "dev", self.lab.ap_if])
         self.internet_by_wifi()
 
+    def try_wifi_again(self) -> None:
+        """What NetworkManager does by itself. wpa_supplicant alone waits longer after each failed try,
+        up to minutes, and could miss the time the hotspot leaves the card to it."""
+        run(["wpa_cli", "-p", "/run/wpa_supplicant", "-i", self.lab.ap_if, "select_network", "0"])
+
     def internet_by_wifi(self) -> None:
         """The way to the fake internet's servers is the Wi-Fi now, not the cable."""
         cable = ["via", "198.51.100.2", "dev", self.lab.up_if]
@@ -129,6 +134,8 @@ class WifiTest(WifiCase):
 
         # The router picks another channel: the card can only go there without the hotspot, which moves along.
         self.wifi_on(11)
+        wait_until(lambda: self.channel_now() is None, 60, "the hotspot to step aside")
+        self.try_wifi_again()
         wait_until(
             lambda: self.on_wifi() and self.channel_now() == 11,
             180,
@@ -186,7 +193,7 @@ class FiveGhzTest(RuntimeCase):
 
     def setUp(self) -> None:
         super().setUp()
-        run(["iw", "reg", "reload"], check=False)  # the kernel looks for the countries' rules once, maybe too early
+        run(["iw", "reg", "reload"], check=False)  # the kernel looks for wireless-regdb's file once, at boot
         before = run(["iw", "reg", "get"]).stdout.partition("country ")[2][:2]
         run(["iw", "reg", "set", "US"])
         self.addCleanup(run, ["iw", "reg", "set", before or "00"], check=False)
