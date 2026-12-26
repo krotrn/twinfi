@@ -130,6 +130,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `twinfi stop` after a hotspot run by NetworkManager (`method=nmcli`, `nmcli-single`) turns
+  IPv4 forwarding off again if it was off before: NetworkManager leaves it on.
 - The hotspot started at boot (`twinfi enable`, with systemd) can use hostapd mode:
   its service didn't get hostapd's answers, took it for broken, and fell back to a
   NetworkManager hotspot or none.

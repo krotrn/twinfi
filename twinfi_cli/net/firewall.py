@@ -42,6 +42,7 @@ FENCED = "fenced"
 logger = logging.getLogger(__name__)
 
 COMMENT = "twinfi"
+NETWORKMANAGER = "networkmanager"  # in a record: it shares the connection, see remember_forwarding
 
 
 # ── IP forwarding ─────────────────────────────────────────────────────────────
@@ -368,7 +369,7 @@ def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
     # never a second copy of the rules, nor its forwarding taken for how this computer always is.
     _undo_remembered()
     backend = detect()
-    previous = _forwarding()
+    previous = forwarding()
     fenced = previous == "0"  # else it routes already (Docker, virtual machines, a VPN): leave that alone
     # Written down before any change, so what a killed start leaves is undone in full.
     if isinstance(backend, FirewalldBackend):
@@ -399,7 +400,19 @@ def apply(ap_iface: str, subnet: str, isolate: bool = False) -> FirewallRecord:
     return record
 
 
-def _forwarding() -> str:
+def remember_forwarding(ap_iface: str) -> FirewallRecord:
+    """For a hotspot that NetworkManager shares: it turns IPv4 forwarding on, and never off again. Returns undo
+    data for :func:`revert`, written down first, as :func:`apply` does."""
+    _undo_remembered()
+    record: FirewallRecord = {"backend": NETWORKMANAGER, "ip_forward_prev": forwarding(), "data": {}}
+    try:
+        _remember(ap_iface, "", record)
+    except OSError as exc:
+        raise SetupError(f"Could not write {paths.FIREWALL_SHARED}: {exc}") from exc
+    return record
+
+
+def forwarding() -> str:
     try:
         return paths.IP_FORWARD.read_text().strip()
     except OSError as exc:
@@ -451,7 +464,7 @@ def clean_up() -> None:
 def _undo_remembered() -> None:
     left = _remembered()
     if left is not None:
-        logger.info("Removing the NAT rules a start that didn't finish left on %s.", left[0])
+        logger.info("Removing the NAT rules or IPv4 forwarding a start that didn't finish left for %s.", left[0])
         revert(*left)
 
 
@@ -459,7 +472,9 @@ def _revert(ap_iface: str, subnet: str, record: FirewallRecord) -> None:
     if not record:
         return
     backend = by_name(record.get("backend", ""))
-    if backend is None:
+    if record.get("backend") == NETWORKMANAGER:
+        pass  # the rules are its own
+    elif backend is None:
         logger.warning(
             "The hotspot's firewall record names no known backend (%r); its NAT rules may remain until a reboot.",
             record.get("backend"),
