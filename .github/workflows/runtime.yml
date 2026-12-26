@@ -183,8 +183,10 @@ jobs:
 
       - name: Get the kernel's virtual radios
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"
+          if ! modinfo mac80211_hwsim >/dev/null 2>&1; then  # as on Ubuntu 24.04
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"
+          fi
 
       - name: Test the service, the watcher and sleep
         run: sudo tests/runtime/init/run.sh ${{ matrix.distribution }} tests.runtime.test_init_runtime
