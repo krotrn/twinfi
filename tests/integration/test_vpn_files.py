@@ -519,6 +519,27 @@ class ConnectTests(VpnFileTestCase):
         self.assertIn("refused the login", said)
         self.assertEqual([vpn.name for vpn in vpnfiles.imported()], ["home"])
 
+    def test_a_networkmanager_that_manages_only_wifi(self) -> None:
+        """As Ubuntu Server's: it is told to manage the VPN's interface too, and no longer once that is deleted."""
+        self.update_world(nm_wifi_only=True)
+        conf = paths.NM_RUNTIME_CONF_DIR / "91-twinfi-vpn.conf"
+        self.add(WG, "home.conf")
+        self.add(WG, "other.conf")
+        self.assertEqual(self.world.get("vpns"), ["other"])
+        self.twinfi_ok("vpn", "connect", "home")
+        self.assertEqual(conf.read_text().count("except:interface-name:"), 2)
+        self.twinfi_ok("vpn", "delete", "other")
+        self.assertNotIn("other", conf.read_text())
+        self.twinfi_ok("vpn", "delete", "home")
+        self.assertFalse(conf.exists())
+
+    def test_a_networkmanager_that_manages_only_wifi_after_a_restart(self) -> None:
+        """What is in /run is gone then: the watcher's try writes it again."""
+        self.add(WG, "home.conf")
+        self.twinfi_ok("vpn", "disconnect")
+        self.update_world(nm_wifi_only=True)
+        self.assertTrue(nmvpn.start("home"))
+
     def test_what_cannot_be_connected(self) -> None:
         self.assertIn("No VPN was added", self.refused("vpn", "connect"))
         self.add()

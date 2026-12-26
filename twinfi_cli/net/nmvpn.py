@@ -19,7 +19,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 from ..config.vpnfile import OpenVpn, WireGuard
 from ..core import fsutil, paths, shell
 from ..core.errors import SetupError
-from .nm import escape
+from .nm import escape, wait_until_available
 
 CONNECT_SECONDS = 45  # how long a VPN may take to connect
 GONE_SECONDS = 5.0  # and to be gone when it is disconnected
@@ -200,6 +200,8 @@ def remove(name: str) -> None:
         down(name)
     shell.run(["nmcli", "connection", "delete", "uuid", uuid_of(name)])
     fsutil.remove(keyfile_path(name))
+    if name in _excepted():
+        _except_from_unmanaged(_excepted() - {name})
 
 
 # ── connecting ────────────────────────────────────────────────────────────────
@@ -212,7 +214,7 @@ def up(name: str, wanted_still: Callable[[], bool] = lambda: True) -> None:
         return
     if not wanted_still():  # it was on its way, and someone stopped it
         raise SetupError(f"The VPN {name} was disconnected meanwhile.")
-    done = shell.run(["nmcli", "--wait", str(wait), "connection", "up", "uuid", uuid_of(name)], timeout=wait + 5)
+    done = _activate(name, wait)
     if not done.ok:
         raise _why(name, done.message())
 
@@ -249,7 +251,45 @@ def _why(name: str, said: str) -> SetupError:
 
 def start(name: str) -> bool:
     """Have it connected, without waiting; False if NetworkManager won't try."""
-    return shell.run(["nmcli", "--wait", "0", "connection", "up", "uuid", uuid_of(name)]).ok
+    return _activate(name, 0).ok
+
+
+def _activate(name: str, wait: int) -> shell.Result:
+    argv = ["nmcli", "--wait", str(wait), "connection", "up", "uuid", uuid_of(name)]
+    done = shell.run(argv, timeout=wait + 5)
+    if done.ok or "unmanaged" not in done.message():
+        return done
+    # Ubuntu Server's NetworkManager is told to manage Wi-Fi only, and WireGuard's interface is one of its
+    # devices. `nmcli device set managed yes` doesn't overrule that, an exception in its settings does.
+    _except_from_unmanaged({*_excepted(), name})
+    wait_until_available(name)
+    return shell.run(argv, timeout=wait + 5)
+
+
+NO_DEVICE = "interface-name:=twinfi-none"
+
+
+def _managed_conf() -> Path:
+    return paths.NM_RUNTIME_CONF_DIR / "91-twinfi-vpn.conf"
+
+
+def _excepted() -> Set[str]:
+    try:
+        text = _managed_conf().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    return set(re.findall(r"except:interface-name:([^;\s]+)", text))
+
+
+def _except_from_unmanaged(names: Set[str]) -> None:
+    if names:
+        # Of a list with nothing but exceptions NetworkManager manages those alone, so it has to name a device too.
+        devices = ";".join([NO_DEVICE, *(f"except:interface-name:{name}" for name in sorted(names))])
+        text = f"# Written by twinfi, for its VPNs.\n[keyfile]\nunmanaged-devices+={devices}\n"
+        fsutil.atomic_write(_managed_conf(), text, mode=0o644)
+    else:
+        fsutil.remove(_managed_conf())
+    shell.run(["nmcli", "general", "reload", "conf"])
 
 
 def down(name: str) -> None:
