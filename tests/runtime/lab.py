@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 LAB_DIR = Path("/run/twinfi-runtime")
 ENV_FILE = LAB_DIR / "env"
 
+INET = "twinfi-inet"  # the fake internet's namespace
 SSID = "twinfi-runtime"
 PASSWORD = "correct-horse-battery"
 
@@ -91,6 +92,10 @@ class Lab:
     server_v6: str
     port: int
     server_name: str  # resolves to the server through this computer's /etc/hosts (dnsmasq)
+    home_if: str  # the radio of the Wi-Fi this computer may join, in the fake internet's namespace
+    dns_v4: str  # the fake internet's DNS server
+    inner_name: str  # a name only that one knows
+    channels: int  # how many channels a card can be on at once
 
     @classmethod
     def load(cls) -> Lab:
@@ -109,11 +114,20 @@ class Lab:
             server_v6=values["SERVER_V6"],
             port=int(values["SERVER_PORT"]),
             server_name=values["SERVER_NAME"],
+            home_if=values["HOME_IF"],
+            dns_v4=values["DNS_V4"],
+            inner_name=values["INNER_NAME"],
+            channels=int(values["CHANNELS"]),
         )
 
     def url(self, address: str, path: str = "/ip") -> str:
         host = f"[{address}]" if ":" in address else address
         return f"http://{host}:{self.port}{path}"
+
+
+def inet(*argv: str, check: bool = True, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    """Run ``argv`` in the fake internet."""
+    return run(["ip", "netns", "exec", INET, *argv], check=check, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -150,6 +164,7 @@ class Phone:
         self.pidfile = LAB_DIR / f"{self.name}-wpa.pid"
         self.log = LAB_DIR / f"{self.name}-wpa.log"
         self.lease_file = LAB_DIR / f"{self.name}.lease"
+        self._servers: List[subprocess.Popen[bytes]] = []
 
     def sh(self, *argv: str, check: bool = True, timeout: float = 60) -> subprocess.CompletedProcess[str]:
         return run(["ip", "netns", "exec", self.ns, *argv], check=check, timeout=timeout)
@@ -158,6 +173,13 @@ class Phone:
     def mac(self) -> str:
         out = run(["ip", "-n", self.ns, "-br", "link", "show", "dev", self.iface]).stdout.split()
         return out[2].lower()
+
+    def background(self, *argv: str) -> None:
+        """Run a server on the phone; :meth:`leave` ends it, as every program there."""
+        quiet = subprocess.DEVNULL
+        self._servers.append(
+            subprocess.Popen(["ip", "netns", "exec", self.ns, *argv], stdin=quiet, stdout=quiet, stderr=quiet)
+        )
 
     # ── WiFi ──────────────────────────────────────────────────────────────────
 
@@ -227,7 +249,15 @@ class Phone:
         self.wait_connected(timeout)
 
     def wait_connected(self, timeout: float = 40) -> None:
-        wait_until(self.connected, timeout, f"{self.name} to join the hotspot")
+        try:
+            wait_until(self.connected, timeout, f"{self.name} to join the hotspot")
+        except AssertionError as exc:
+            log = self.log.read_text(encoding="utf-8", errors="replace")
+            seen = self.sh("iw", "dev", self.iface, "scan", "dump", check=False).stdout
+            told = "\n".join(
+                [*log.splitlines()[-25:], "It sees:", *re.findall(r"^BSS \S+|\tSSID: .*|\tfreq: .*", seen, re.M)]
+            )
+            raise AssertionError(f"{exc}. Its wpa_supplicant said:\n{told}") from None
 
     def leave(self) -> None:
         """Turn the phone's WiFi off: no supplicant, no DHCP client, no addresses."""
@@ -237,6 +267,8 @@ class Phone:
                 os.kill(int(pid), signal.SIGKILL)
             except (ProcessLookupError, ValueError):
                 pass  # it exited meanwhile
+        while self._servers:
+            self._servers.pop().wait()
         run(["ip", "-n", self.ns, "addr", "flush", "dev", self.iface], check=False)
         run(["ip", "-n", self.ns, "-6", "route", "flush", "dev", self.iface], check=False)
         run(["ip", "-n", self.ns, "link", "set", self.iface, "down"], check=False)
@@ -293,8 +325,11 @@ class Phone:
         return self.sh("ping", "-c", str(count), "-W", "2", address, check=False, timeout=30).returncode == 0
 
     def lookup(self, server: str, name: str, rrtype: str = "A") -> List[str]:
-        out = self.sh("dig", "+short", "+time=2", "+tries=3", f"@{server}", name, rrtype, check=False).stdout
-        return out.split()
+        """The addresses ``server`` gives for ``name``; none for a name it says isn't there. No answer is an error."""
+        result = self.sh("dig", "+short", "+time=2", "+tries=3", f"@{server}", name, rrtype, check=False)
+        if result.returncode != 0:
+            raise AssertionError(f"{self.name} got no answer from {server}: {result.stdout.strip()}")
+        return result.stdout.split()
 
     def curl(self, url: str, *, max_time: float = 15) -> subprocess.CompletedProcess[str]:
         return self.sh("curl", "-sS", "-g", "--max-time", f"{max_time:g}", url, check=False, timeout=max_time + 10)
@@ -305,6 +340,11 @@ class Phone:
         if result.returncode != 0:
             raise AssertionError(f"{self.name} could not fetch {url}: {result.stderr.strip()}")
         return result.stdout.strip()
+
+    def fetch_or_none(self, url: str) -> Optional[str]:
+        """The body of ``url``; None if the phone can't get it."""
+        result = self.curl(url, max_time=4)
+        return result.stdout.strip() if result.returncode == 0 else None
 
     def download_speed(self, url: str, max_time: float = 90) -> float:
         """Bytes per second for a download of ``url``."""
@@ -476,9 +516,10 @@ def scrub(lab: Lab, snapshot: Snapshot) -> None:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass  # it exited meanwhile
-    for family in ("ip", "ip6"):
-        for table in ("twinfi", "twinfi_guest"):
-            run(["nft", "delete", "table", family, table], check=False)
+    if shutil.which("nft"):
+        for line in run(["nft", "list", "tables"]).stdout.splitlines():
+            if "twinfi" in line:  # "table ip twinfi_sites"
+                run(["nft", "delete", *line.split()], check=False)
     _remove_iptables_rules()
     for name in (ap_interface(lab), iface.guest_name(ap_interface(lab))):
         run(["iw", "dev", name, "del"], check=False)

@@ -9,7 +9,7 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-# The phones' programs (wpa_supplicant, DHCP clients) run in their namespaces.
+# The phones' programs (wpa_supplicant, DHCP clients) and the fake internet's servers run in their namespaces.
 for ns in twinfi-phone1 twinfi-phone2 twinfi-inet; do
     if [ -e "/run/netns/$ns" ]; then
         for pid in $(ip netns pids "$ns"); do
@@ -22,6 +22,7 @@ done
 ip link del twinfi-up 2>/dev/null || true
 ip -6 route del default via 2001:db8:100::2 2>/dev/null || true
 sed -i '/# twinfi-runtime$/d' /etc/hosts
+rm -f /etc/NetworkManager/conf.d/90-twinfi-runtime.conf
 
 # Radios in a deleted namespace return to the root namespace; unloading hwsim removes them all.
 if [ -d /sys/module/mac80211_hwsim ]; then

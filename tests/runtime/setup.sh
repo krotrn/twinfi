@@ -4,7 +4,11 @@
 #   root namespace   hwsim radio 0 (twinfi's hotspot), and the uplink "twinfi-up"
 #   twinfi-phone1    hwsim radio 1: a phone
 #   twinfi-phone2    hwsim radio 2: a second phone (isolation)
-#   twinfi-inet      the far end of twinfi-up: a fake internet with a web server
+#   twinfi-inet      the far end of twinfi-up: a fake internet with a web server and a
+#                    DNS server, and hwsim radio 3: the Wi-Fi this computer may join
+#
+# TWINFI_LAB_CHANNELS=2 makes cards that can be on two channels at once (default: 1,
+# as most laptop cards).
 #
 # The hwsim radios share one virtual medium whatever namespace they are in, so
 # a phone's traffic really crosses the hotspot. What the tests need to know is
@@ -25,6 +29,9 @@ SERVER_V4=203.0.113.10
 SERVER_V6=2001:db8:203::10
 SERVER_PORT=8080
 SERVER_NAME=internet.twinfi.test
+DNS_V4=203.0.113.53
+INNER_NAME=inner.twinfi.test  # only this DNS server knows it, not /etc/hosts
+CHANNELS=${TWINFI_LAB_CHANNELS:-1}
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "setup.sh: run as root" >&2
@@ -44,7 +51,7 @@ load_hwsim() {
         echo "setup.sh: mac80211_hwsim is already loaded; unload it first" >&2
         exit 1
     fi
-    modprobe mac80211_hwsim radios=3
+    modprobe mac80211_hwsim radios=4 channels="$CHANNELS"
 }
 
 # The phys hwsim created, in the order of its radios.
@@ -64,18 +71,23 @@ load_hwsim
 udevadm settle || true
 
 mapfile -t PHYS < <(hwsim_phys)
-if [ "${#PHYS[@]}" -ne 3 ]; then
-    echo "setup.sh: expected 3 hwsim radios, found ${#PHYS[@]}" >&2
+if [ "${#PHYS[@]}" -ne 4 ]; then
+    echo "setup.sh: expected 4 hwsim radios, found ${#PHYS[@]}" >&2
     exit 1
 fi
 AP_IF=$(netdev_of "${PHYS[0]}")
 PHONE1_IF=$(netdev_of "${PHYS[1]}")
 PHONE2_IF=$(netdev_of "${PHYS[2]}")
+HOME_IF=$(netdev_of "${PHYS[3]}")
 
 # NetworkManager, where it runs, must leave the lab's interfaces alone (twinfi tells
-# it the same about its own hotspot interface).
+# it the same about its own hotspot interface); also when a test starts it later.
+if [ -d /etc/NetworkManager/conf.d ]; then
+    printf '[device-twinfi-runtime]\nmatch-device=interface-name:%s\nmanaged=0\n' \
+        "$AP_IF" >/etc/NetworkManager/conf.d/90-twinfi-runtime.conf
+fi
 if command -v nmcli >/dev/null 2>&1 && nmcli -t general status >/dev/null 2>&1; then
-    for dev in "$AP_IF" "$PHONE1_IF" "$PHONE2_IF"; do
+    for dev in "$AP_IF" "$PHONE1_IF" "$PHONE2_IF" "$HOME_IF"; do
         nmcli device set "$dev" managed no || true
     done
 fi
@@ -98,12 +110,16 @@ phone twinfi-phone2 "${PHYS[2]}" "$PHONE2_IF"
 
 # The fake internet.
 ip netns add twinfi-inet
+iw phy "${PHYS[3]}" set netns name twinfi-inet
+mkdir -p /etc/netns/twinfi-inet
+: >/etc/netns/twinfi-inet/resolv.conf
 ip link add "$UP_IF" type veth peer name wan netns twinfi-inet
 ip -n twinfi-inet link set lo up
 ip -n twinfi-inet link set wan up
 ip -n twinfi-inet addr add "$FAR_V4/24" dev wan
 ip -n twinfi-inet -6 addr add "$FAR_V6/64" dev wan nodad
 ip -n twinfi-inet addr add "$SERVER_V4/32" dev lo
+ip -n twinfi-inet addr add "$DNS_V4/32" dev lo
 ip -n twinfi-inet -6 addr add "$SERVER_V6/128" dev lo
 ip -n twinfi-inet route add default via "$UP_V4"
 ip -n twinfi-inet -6 route add default via "$UP_V6"
@@ -113,6 +129,8 @@ ip addr add "$UP_V4/24" dev "$UP_IF"
 ip -6 addr add "$UP_V6/64" dev "$UP_IF" nodad
 ip route add 203.0.113.0/24 via "$FAR_V4" dev "$UP_IF"
 ip -6 route add 2001:db8:203::/48 via "$FAR_V6" dev "$UP_IF"
+# Its last choice for everything else, so a computer without internet looks online too.
+ip route add default via "$FAR_V4" dev "$UP_IF" metric 30000
 # twinfi gives devices IPv6 only when this computer reaches the IPv6 internet
 # (and dnsmasq advertises a default route only then): a default route through the
 # fake internet, unless the computer has IPv6 of its own.
@@ -124,8 +142,22 @@ fi
 printf '%s %s # twinfi-runtime\n%s %s # twinfi-runtime\n' \
     "$SERVER_V4" "$SERVER_NAME" "$SERVER_V6" "$SERVER_NAME" >>/etc/hosts
 
-# The web server: says which address a request came from, and sends blobs.
-ip netns exec twinfi-inet python3 "$HERE/echo_server.py" "$SERVER_PORT" \
+# The fake internet's own DNS server. Its log says who asked it for what.
+ip netns exec twinfi-inet dnsmasq --conf-file=/dev/null --no-hosts --no-resolv --user=root \
+    --listen-address="$DNS_V4" --bind-interfaces --log-queries --log-facility="$LAB/dns.log" \
+    --address="/$SERVER_NAME/$SERVER_V4" --address="/$INNER_NAME/$SERVER_V4" \
+    --pid-file="$LAB/dns.pid"
+
+# This computer's own resolver asks it for its names. (Without systemd-resolved, make
+# it the first nameserver in /etc/resolv.conf.)
+if systemctl is-active --quiet systemd-resolved; then
+    resolvectl dns "$UP_IF" "$DNS_V4"
+    resolvectl domain "$UP_IF" "~twinfi.test"
+fi
+
+# The web server: says which address a request came from, and sends blobs. Also on the
+# port of encrypted DNS, which a hotspot that blocks sites refuses.
+ip netns exec twinfi-inet python3 "$HERE/echo_server.py" "$SERVER_PORT" 853 \
     >"$LAB/echo_server.log" 2>&1 &
 echo $! >"$LAB/echo_server.pid"
 
@@ -141,6 +173,7 @@ cat >"$LAB/env" <<ENV
 AP_IF=$AP_IF
 PHONE1_IF=$PHONE1_IF
 PHONE2_IF=$PHONE2_IF
+HOME_IF=$HOME_IF
 UP_IF=$UP_IF
 UP_V4=$UP_V4
 UP_V6=$UP_V6
@@ -148,6 +181,9 @@ SERVER_V4=$SERVER_V4
 SERVER_V6=$SERVER_V6
 SERVER_PORT=$SERVER_PORT
 SERVER_NAME=$SERVER_NAME
+DNS_V4=$DNS_V4
+INNER_NAME=$INNER_NAME
+CHANNELS=$CHANNELS
 ENV
 
 echo "Lab ready:"
