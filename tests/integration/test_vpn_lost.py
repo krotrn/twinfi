@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import signal
+import threading
 import time
 import unittest.mock as mock
 from contextlib import contextmanager
@@ -33,7 +34,13 @@ BY_ITSELF = hotspot.StartOptions(automatic=True)
 
 
 def kill(pidfile: str) -> None:
-    os.kill(int((paths.RUN_DIR / pidfile).read_text()), signal.SIGKILL)
+    path = paths.RUN_DIR / pidfile
+    os.kill(int(path.read_text()), signal.SIGKILL)
+    for _ in range(500):  # on a busy computer it is there for a moment more
+        if not alive(path):
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError(f"{pidfile}'s process is still there")
 
 
 class LostSettingsTests(VpnTestCase):
