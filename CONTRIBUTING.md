@@ -52,7 +52,7 @@ Run your checkout without installing: `./twinfi.py detect`, `sudo ./twinfi.py st
 The test suite needs **no root and no WiFi hardware**:
 
 ```bash
-make test       # python -m unittest discover -s tests -t .
+make test       # python -m tests.run: every test, on all cores
 make coverage   # same, with a coverage report (CI requires ≥ 97 %)
 make lint       # ruff check + ruff format --check
 make typecheck  # mypy --strict, no explicit Any (CLI, GUI with GTK code, tests, scripts); pyright
@@ -111,7 +111,7 @@ ImageMagick), render them with the stock theme so your own GTK settings don't
 leak in:
 
 ```bash
-XDG_CONFIG_HOME=$(mktemp -d) python3 scripts/gui_smoke.py /tmp/shots
+XDG_CONFIG_HOME=$(mktemp -d) python3 scripts/gui_smoke.py /tmp/shots --jobs 8
 cp /tmp/shots/speed.png        docs/screenshots/hotspot.png
 cp /tmp/shots/on-clients.png   docs/screenshots/devices.png
 cp /tmp/shots/device.png       docs/screenshots/device.png

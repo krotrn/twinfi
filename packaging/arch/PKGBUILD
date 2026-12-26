@@ -45,7 +45,7 @@ build() {
 
 check() {
   cd "$pkgname-$pkgver"
-  python -m unittest discover -s tests -t .
+  python -m tests.run
 }
 
 package() {

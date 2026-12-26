@@ -23,10 +23,10 @@ dev:
 	fi
 
 test:
-	$(PYTHON) -m unittest discover -s tests -t .
+	$(PYTHON) -m tests.run
 
 coverage: _require-dev
-	$(PYTHON) -m coverage run -m unittest discover -s tests -t .
+	$(PYTHON) -m tests.run --coverage
 	$(PYTHON) -m coverage report
 
 # e.g. make mutate MODULE=twinfi_cli/net/usage.py TESTS=tests.unit.test_usage ARGS="--limit 60"
@@ -64,7 +64,7 @@ gui:
 
 # Builds every GUI view on a headless display and saves screenshots.
 gui-smoke:
-	G_DEBUG=fatal-criticals $(PYTHON) scripts/gui_smoke.py gui-screenshots
+	G_DEBUG=fatal-criticals $(PYTHON) scripts/gui_smoke.py gui-screenshots --jobs 8
 
 # Serves the documentation website at http://127.0.0.1:8000 (needs zensical).
 site:

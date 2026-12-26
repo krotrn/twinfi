@@ -1,5 +1,8 @@
 #!/usr/bin/make -f
 export DH_VERBOSE = 1
+# pybuild's own way to run the tests uses one core.
+export PYBUILD_TEST_CUSTOM = 1
+export PYBUILD_TEST_ARGS = {interpreter} -m tests.run
 
 %:
 	dh $@ --with python3 --buildsystem=pybuild

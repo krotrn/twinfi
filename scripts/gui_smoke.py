@@ -7,6 +7,7 @@ saves a PNG of every view. Exits non-zero on any exception; run with
 G_DEBUG=fatal-criticals to also fail on GTK criticals (CI does).
 
     python3 scripts/gui_smoke.py [OUTPUT_DIR]        # default: ./gui-screenshots
+    python3 scripts/gui_smoke.py --jobs 8            # in eight parts at the same time
 
 Needs PyGObject, GTK 4, libadwaita and a headless display: gtk4-broadwayd
 (Debian 12+/Ubuntu 24.04+: libgtk-4-bin, Arch: gtk4, Fedora: gtk4) or, where
@@ -18,6 +19,8 @@ and exercises every view but skips the PNGs.
 
 from __future__ import annotations
 
+import argparse
+import functools
 import json
 import os
 import shutil
@@ -25,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar
@@ -34,6 +38,36 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 # A per-process display number avoids clashing with a leftover server.
 DISPLAY = os.environ.get("BROADWAY_DISPLAY", f":{40 + os.getpid() % 50}")
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Build every view of the app on a headless display.")
+    parser.add_argument("out", nargs="?", type=Path, default=Path("gui-screenshots"), help="where screenshots go")
+    parser.add_argument("--jobs", type=int, default=1, help="do it in this many parts at the same time")
+    parser.add_argument("--part", type=int, help=argparse.SUPPRESS)  # which of them, for the processes it starts
+    return parser.parse_args()
+
+
+def run_parts(jobs: int, out: Path) -> int:
+    """Every check in one of ``jobs`` processes, each with a display and a D-Bus session of its own."""
+    first = 100 + os.getpid() % 800
+    command = ["dbus-run-session", "--", sys.executable, __file__, str(out), "--jobs", str(jobs), "--part"]
+
+    def run_part(part: int) -> bool:
+        env = {**os.environ, "BROADWAY_DISPLAY": f":{first + part}"}
+        done = subprocess.run([*command, str(part)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        print(done.stdout.decode(errors="replace"), flush=True)
+        return done.returncode == 0
+
+    with ThreadPoolExecutor(jobs) as pool:
+        passed = sum(pool.map(run_part, range(jobs)))
+    print(f"{passed} of {jobs} parts passed")
+    return 0 if passed == jobs else 1
+
+
+ARGS = arguments()
+if ARGS.jobs > 1 and ARGS.part is None:
+    sys.exit(run_parts(ARGS.jobs, ARGS.out))
 
 
 def start_display() -> subprocess.Popen[bytes]:
@@ -2122,10 +2156,8 @@ def run(app: Adw.Application, out: Path) -> None:
     settings = Gtk.Settings.get_default()
     assert settings is not None, "no display"
     settings.set_property("gtk-enable-animations", False)
-    for name, (status, detect) in SCENARIOS.items():
-        print(f"scenario {name}", flush=True)
-        check_scenario(app, name, FakeBackend(status, detect), out)
     steps: List[Tuple[str, Callable[[], None]]] = [
+        *((f"scenario {name}", functools.partial(scenario, app, name, out)) for name in SCENARIOS),
         ("sidebar", lambda: check_sidebar(app)),
         ("window widths", lambda: check_widths(app, out)),
         ("settings saved elsewhere", lambda: check_saved_elsewhere(app)),
@@ -2148,9 +2180,13 @@ def run(app: Adw.Application, out: Path) -> None:
         ("clipboard", check_clipboard),
         ("missing twinfi", lambda: check_missing(app, out)),
     ]
-    for title, step in steps:
+    for title, step in steps[ARGS.part or 0 :: ARGS.jobs]:
         print(title, flush=True)
         step()
+
+
+def scenario(app: Adw.Application, name: str, out: Path) -> None:
+    check_scenario(app, name, FakeBackend(*SCENARIOS[name]), out)
 
 
 def check_scenario(app: Adw.Application, name: str, backend: FakeBackend, out: Path) -> None:
@@ -2519,7 +2555,7 @@ def check_missing(app: Adw.Application, out: Path) -> None:
 
 
 def main() -> int:
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "gui-screenshots")
+    out: Path = ARGS.out
     out.mkdir(parents=True, exist_ok=True)
     # The app's own settings (gui.json) go to a scratch directory, not the user's.
     os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="twinfi-smoke-")

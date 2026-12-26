@@ -8,10 +8,12 @@ WiFi hardware.
 
 Starting Python for each command took most of the tests' time, so in the tests
 :func:`run_tool` stands in for ``subprocess.run`` and calls the tool directly. The
-executables are still what twinfi looks for, and daemons run as real processes.
+executables are still what twinfi looks for, and daemons are real processes: shells
+that wait (:func:`start_daemon`).
 """
 
 import fcntl
+import io
 import json
 import os
 import re
@@ -112,7 +114,6 @@ class _World(TypedDict):
     nm: Dict[str, NmConnection]
     iptables: List[str]
     stations: List[Station]
-    calls: List[List[str]]  # every tool run, as argv
     hostapd_fails: bool
     reg: str
 
@@ -138,6 +139,7 @@ class World(_World, total=False):
     nm_refuses: bool  # it doesn't take a VPN's keyfile
     policy: List[str]  # what `ip rule` and `ip route ... table` were given, as `ip` shows it
     addrs6: List[str]  # IPv6 addresses twinfi added
+    calls: List[List[str]]  # every tool run, as argv; only in what load() returns (CALLS)
 
 
 # A tool's output, or ("daemon", pidfile) for one that forks into the background.
@@ -155,7 +157,6 @@ def create(root: Path, phy_info: str, link: Optional[Link] = None, **extra: obje
         "nm": {},
         "iptables": [],
         "stations": [],
-        "calls": [],
         "hostapd_fails": False,
         "reg": "IN",
     }
@@ -186,8 +187,21 @@ def _checked(data: object) -> World:
     return data
 
 
+# The log of tool runs, a line each. Apart from the world, which every tool reads and writes
+# whole: a log in it made a test slower with each command.
+CALLS = "calls.jsonl"
+
+
 def load(root: Path) -> World:
-    return _checked(json.loads((root / "world.json").read_text()))
+    data = _checked(json.loads((root / "world.json").read_text()))
+    log = root / CALLS
+    data["calls"] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return data
+
+
+def save(root: Path, data: World) -> None:
+    """Put a changed world from :func:`load` in place."""
+    (root / "world.json").write_text(json.dumps({key: value for key, value in data.items() if key != "calls"}))
 
 
 # ── shared state ──────────────────────────────────────────────────────────────
@@ -677,7 +691,8 @@ TOOL_HANDLERS: Dict[str, Callable[[World, List[str]], Output]] = {
 
 def call(tool: str, args: List[str], stdin: str) -> Output:
     with world() as w:
-        w["calls"].append([tool, *args])
+        with open(root() / CALLS, "a") as log:
+            log.write(json.dumps([tool, *args]) + "\n")
         return iptables_restore(w, tool, stdin) if tool in RESTORE else TOOL_HANDLERS[tool](w, args)
 
 
@@ -693,18 +708,55 @@ def main(tool: str) -> None:
         print(result)
 
 
+# The daemons run_tool started, for stop_daemons.
+_daemons: List["subprocess.Popen[bytes]"] = []
+
+
+def start_daemon(tool: str, pidfile: str) -> None:
+    """A process twinfi takes for ``tool`` (it looks at the command line), until it is stopped."""
+    script = root() / "daemons" / tool
+    script.parent.mkdir(exist_ok=True)
+    if not script.exists():  # else the one before may be reading it, and would find it empty
+        # A SIGHUP has hostapd read its config again; here the tests read the file.
+        script.write_text("trap '' HUP\necho ready\nread _\n")
+    process = subprocess.Popen(
+        ["/bin/sh", str(script)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    _daemons.append(process)
+    assert process.stdout is not None
+    process.stdout.readline()  # before that, a SIGHUP would end it
+    Path(pidfile).write_text(f"{process.pid}\n")
+
+
+def stop_daemons() -> None:
+    """End every daemon a test started, also those it lost sight of."""
+    while _daemons:
+        with _daemons.pop() as process:
+            process.kill()
+
+
 def run_tool(
     argv: Sequence[str], *, input: Optional[str] = None, capture_output: bool = False, **options: object
 ) -> "subprocess.CompletedProcess[str]":
     """``subprocess.run`` for twinfi_cli.core.shell, without a process of its own for a fake tool."""
-    exe = Path(argv[0])
-    if exe.parent != root() / "bin" or not capture_output:  # a daemon's output goes to files
+    exe, errors = Path(argv[0]), options.get("stderr")
+    daemonizes = isinstance(errors, io.IOBase)  # its output goes to files
+    if exe.parent != root() / "bin" or not (capture_output or daemonizes):
         return _run(argv, input=input, capture_output=capture_output, **options)  # type: ignore[call-overload,no-any-return]
     try:
         result = call(exe.name, list(argv[1:]), input or "")
     except ToolFailed as exc:
+        if isinstance(errors, io.TextIOBase):
+            errors.write(f"{exc.message}\n")
         return subprocess.CompletedProcess(argv, exc.code, "", f"{exc.message}\n")
-    assert isinstance(result, str), f"{exe.name} would wait for its daemon: shell.run needs daemonizes=True"
+    if isinstance(result, tuple):
+        assert daemonizes, f"{exe.name} would wait for its daemon: shell.run needs daemonizes=True"
+        start_daemon(exe.name, result[1])
+        result = ""
     return subprocess.CompletedProcess(argv, 0, f"{result}\n" if result else "", "")
 
 

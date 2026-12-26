@@ -101,7 +101,7 @@ jobs:
       # Neither needs root or WiFi hardware.
       - name: Unit + integration tests with coverage
         run: |
-          coverage run -m unittest discover -s tests -t . -v
+          python -m tests.run --coverage
           coverage report
           coverage xml
 
@@ -187,8 +187,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # In parts: it mostly waits for the app, so there can be more of them than cores.
       - name: Smoke test
-        run: G_DEBUG=fatal-criticals dbus-run-session -- python3 scripts/gui_smoke.py gui-screenshots
+        run: G_DEBUG=fatal-criticals python3 scripts/gui_smoke.py gui-screenshots --jobs 8
 
       - name: Upload screenshots
         if: always()

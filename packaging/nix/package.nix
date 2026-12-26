@@ -75,7 +75,7 @@ python3Packages.buildPythonApplication {
 
   checkPhase = ''
     runHook preCheck
-    python -m unittest discover -s tests -t .
+    python -m tests.run
     runHook postCheck
   '';
 
