@@ -198,6 +198,11 @@ module = [
 ]
 disallow_any_expr = true
 
+# Only the browser test needs it (tests/browser), which is skipped without.
+[[tool.mypy.overrides]]
+module = "playwright.*"
+ignore_missing_imports = true
+
 [tool.coverage.run]
 branch = true
 source = ["twinfi_cli", "twinfi_gui"]

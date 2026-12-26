@@ -741,6 +741,10 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   clicked, and told of a start elsewhere. CI runs them in containers
   (`tests/panel/session.sh gnome` or `plasma`, as root); elsewhere the script refuses,
   as it replaces programs in `/usr/bin`.
+- `tests/browser/`: the page for phones in a real Chrome at a phone's size, with its
+  real server and login. Skipped unless asked for:
+  `TWINFI_BROWSER=google-chrome python3 -m unittest tests.browser.test_phone_page`
+  (needs `pip install playwright`, which then uses that Chrome).
 - `tests/unit/test_gui.py`: the GUI's non-GTK parts (`backend.py`,
   `helpers.py`) and a portability check that GTK code outside `compat.py`
   uses only libadwaita 1.1 API.
