@@ -833,12 +833,12 @@ Share shows the name and password only.
 
 The Arch and Debian/Ubuntu packages and `install.sh` install completions for
 bash, zsh and fish. To install them yourself (for example after `pip install`),
-pick your shell (`install -D` creates the folder when it doesn't exist yet):
+pick your shell (if the folder doesn't exist yet, create it with `sudo mkdir -p`):
 
 ```bash
-twinfi completion bash | sudo install -Dm644 /dev/stdin /etc/bash_completion.d/twinfi
-twinfi completion zsh  | sudo install -Dm644 /dev/stdin /usr/local/share/zsh/site-functions/_twinfi
-twinfi completion fish | sudo install -Dm644 /dev/stdin /etc/fish/completions/twinfi.fish
+twinfi completion bash | sudo tee /etc/bash_completion.d/twinfi >/dev/null
+twinfi completion zsh  | sudo tee /usr/local/share/zsh/site-functions/_twinfi >/dev/null
+twinfi completion fish | sudo tee /etc/fish/completions/twinfi.fish >/dev/null
 ```
 
 Then open a new terminal. zsh caches completions; if `twinfi <Tab>` still

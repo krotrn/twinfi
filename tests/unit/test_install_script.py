@@ -51,5 +51,36 @@ class LauncherTests(unittest.TestCase):
             self.assertNotRegex(line, r"python3 -[cm]")
 
 
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class UpdateTests(unittest.TestCase):
+    """Run again, it replaces what is there. Ubuntu 26.04's `install` can't do that with /dev/stdin."""
+
+    def test_completions(self) -> None:
+        function = re.search(r"^completion\(\) \{.*?^\}$", INSTALL.read_text(), re.MULTILINE | re.DOTALL)
+        assert function is not None, "install.sh has no completion function"
+        with tempfile.TemporaryDirectory() as tmp:
+            command, file = Path(tmp) / "twinfi", Path(tmp) / "completions" / "twinfi"
+            for version in ("old and longer", "new"):
+                command.write_text(f"#!/bin/sh\necho {version} for $2\n")
+                command.chmod(0o755)
+                subprocess.run(
+                    [
+                        "bash",
+                        "-euc",
+                        f'BIN="$1"\nsay() {{ :; }}\n{function.group()}\ncompletion sh "$2"',
+                        "bash",
+                        tmp,
+                        file,
+                    ],
+                    check=True,
+                )
+                self.assertEqual(file.read_text(), f"{version} for sh\n")
+                self.assertEqual(file.stat().st_mode & 0o777, 0o644)
+
+    def test_no_file_comes_from_a_pipe(self) -> None:
+        for script in (INSTALL, ROOT / "panel" / "install.sh"):
+            self.assertNotRegex(script.read_text(), r"install .*/dev/stdin")
+
+
 if __name__ == "__main__":
     unittest.main()
