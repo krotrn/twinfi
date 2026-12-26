@@ -9,7 +9,7 @@ from typing import Optional
 from ...core import shell
 from ...core.errors import SetupError
 from ...state import HotspotState
-from .. import iface, nm, radio
+from .. import firewall, iface, nm, radio
 from ..radio import RadioMode
 from ..transaction import Transaction
 from . import sharing
@@ -56,6 +56,8 @@ class _NmStrategy(Strategy):
         # NetworkManager only takes a width; it decides about Wi-Fi 6 itself.
         width = ctx.radio_modes(self.name)[0].width
         modes = [RadioMode(width=width), radio.BASIC] if width > 20 else [radio.BASIC]
+        forwarded = firewall.remember_forwarding(ap)
+        tx.on_rollback("restore IPv4 forwarding", lambda: firewall.revert(ap, "", forwarded))
         connection_uuid = str(uuid.uuid4())  # the same for every attempt: they replace each other
         tx.on_rollback("delete NM connection", nm.remove_connection)
 
@@ -85,6 +87,7 @@ class _NmStrategy(Strategy):
 
         state = self._base_state(ctx, ap, mode)
         state.connection_id = nm.CONNECTION_ID
+        state.firewall = forwarded
         if ctx.ipv6:  # NetworkManager shares IPv6 only with a prefix delegated by the network
             state.notes.append("IPv6 for devices needs hostapd mode (method=hostapd): devices get IPv4 only.")
         if ctx.vpn is not None:
@@ -98,6 +101,7 @@ class _NmStrategy(Strategy):
     def stop(self, state: HotspotState) -> None:
         nm.down()
         nm.remove_connection()
+        firewall.revert(state.ap_interface, "", state.firewall)
         if self.virtual and state.ap_interface != state.base_interface and iface.exists(state.ap_interface):
             iface.delete(state.ap_interface)
 

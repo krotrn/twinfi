@@ -425,6 +425,7 @@ def _nm_other(w: World, a: List[str]) -> Output:
             fail("Error: unknown connection", 10)
         con["active"] = True
         w["ifaces"][con["iface"]].update({"type": "AP", "ssid": con["ssid"]})
+        (root() / "ip_forward").write_text("1\n")  # to share the connection; it never turns that off
         return "Connection successfully activated"
     if a == ["--version"]:
         return f"nmcli tool, version {w.get('nm_version', '1.46.0')}"

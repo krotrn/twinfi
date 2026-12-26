@@ -83,7 +83,7 @@ class Config(Profile):
 class FirewallRecord(TypedDict, total=False):
     """What :func:`twinfi_cli.net.firewall.apply` did, so stop can undo it; {} for none."""
 
-    backend: str  # "iptables", "nftables" or "firewalld"
+    backend: str  # "iptables", "nftables", "firewalld", or "networkmanager" where that shares the connection
     ip_forward_prev: str  # net.ipv4.ip_forward before the start
     data: Dict[str, List[str]]  # the backend's own undo data
 

@@ -1141,6 +1141,44 @@ class SingleRadioTests(FakeWorldTestCase):
         self.assertEqual(self.world["ifaces"]["wlo1"]["type"], "managed")
 
 
+class NetworkManagerForwardingTests(FakeWorldTestCase):
+    """NetworkManager turns IPv4 forwarding on for its hotspot, and leaves it on: twinfi puts it back."""
+
+    def test_off_again_after_the_stop(self) -> None:
+        for method in (["nmcli"], ["nmcli-single", "--allow-disconnect"]):
+            for before in ("0", "1"):
+                with self.subTest(method=method, before=before):
+                    paths.IP_FORWARD.write_text(f"{before}\n")
+                    code, _, err = self.twinfi("start", "--method", *method)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
+                    self.assertEqual(self.twinfi("stop")[0], 0)
+                    self.assertEqual(paths.IP_FORWARD.read_text().strip(), before)
+
+    def test_off_again_after_a_failed_start(self) -> None:
+        with mock.patch("twinfi_cli.net.iface.wait_for_broadcast", return_value=False):
+            self.assertEqual(self.twinfi("start", "--method", "nmcli")[0], 1)
+        self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+        self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+    def test_off_again_after_a_killed_start(self) -> None:
+        """Then a new start mustn't take what the killed one turned on for how this computer always is."""
+        for then in (["stop"], ["start", "--method", "nmcli"], ["start"]):
+            with self.subTest(then=then):
+                with (
+                    mock.patch.object(Transaction, "rollback"),
+                    mock.patch("twinfi_cli.state.save", side_effect=KeyboardInterrupt),
+                ):
+                    self.assertEqual(self.twinfi("start", "--method", "nmcli")[0], 130)
+                self.assertEqual(paths.IP_FORWARD.read_text().strip(), "1")
+                code, _, err = self.twinfi(*then)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("firewall record", err)
+                self.twinfi("stop")
+                self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+                self.assertFalse(paths.FIREWALL_SHARED.exists())
+
+
 class DfsTests(FakeWorldTestCase):
     link = {"ssid": "Office", "freq": 5500}
 
