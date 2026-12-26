@@ -783,6 +783,16 @@ class ServiceCommandTests(unittest.TestCase):
         self.disable("runit")
         self.assertFalse((self.root / "runsvdir" / "twinfi").exists())
 
+    def test_runit_turned_on_again_at_once(self) -> None:
+        """runsvdir looks every 5 seconds: before that the old runsv is still there, and was told to stay down."""
+        sh = FakeShell(["sv"]).install(self)
+        (service.RUNIT_SERVICE_DIRS[0]).mkdir(exist_ok=True)
+        self.enable("runit")
+        self.disable("runit")
+        self.enable("runit")
+        told = [call[-2] for call in sh.matching("sv")]
+        self.assertEqual(told, ["up", "down", "up"])
+
     def test_runit_without_service_dir(self) -> None:
         from twinfi_cli.core.errors import TwinfiError
 

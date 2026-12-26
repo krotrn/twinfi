@@ -172,6 +172,8 @@ def _enable_runit(binary: str) -> None:
     link = service_dir / "twinfi"
     if not link.exists():
         link.symlink_to(RUNIT_DIR)
+    # Turned off a moment ago, it may still have its supervisor, told to keep it down. Else this fails: one comes.
+    shell.run(["sv", "up", str(link)])
     output.ok(f"Linked {link} -> {RUNIT_DIR}")
 
 
