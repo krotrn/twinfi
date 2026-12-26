@@ -90,6 +90,16 @@ jobs:
           sudo ./install.sh
           twinfi --version
 
+      # What someone who updates to this version has.
+      - name: Get the latest release
+        if: contains(matrix.tests, 'UpgradeTest')
+        run: |
+          tag=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | awk -F/ 'NR == 1 { print $3 }')
+          git fetch --depth 1 origin tag "$tag"
+          mkdir "$RUNNER_TEMP/release"
+          git archive "$tag" | tar -x -C "$RUNNER_TEMP/release"
+          echo "TWINFI_RT_OLD=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+
       - name: What the runner runs
         run: |
           uname -a
@@ -104,16 +114,6 @@ jobs:
       # A phone joins a plain hostapd: when this fails, the runner is to blame, not twinfi.
       - name: Check the lab
         run: sudo --preserve-env=TWINFI_RT_BIN TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
-
-      # What someone who updates to this version has.
-      - name: Get the latest release
-        if: contains(matrix.tests, 'UpgradeTest')
-        run: |
-          tag=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | awk -F/ 'NR == 1 { print $3 }')
-          git fetch --depth 1 origin tag "$tag"
-          mkdir "$RUNNER_TEMP/release"
-          git archive "$tag" | tar -x -C "$RUNNER_TEMP/release"
-          echo "TWINFI_RT_OLD=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
 
       - name: Runtime tests
         run: |
