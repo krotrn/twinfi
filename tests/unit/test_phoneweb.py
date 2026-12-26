@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import os
@@ -172,6 +173,11 @@ class WebTests(unittest.TestCase):
                     threading.Event().wait(0.1)
         self.fail("idle connections keep a phone out")
 
+    def test_a_cookie_that_is_none(self) -> None:
+        for cookie in ("a[b]=c; =;", "twinfi=" + "x" * 5000):
+            self.request("POST", "/api/status", {}, {"Cookie": cookie})
+        self.assertEqual([asked["token"] for asked in self.asked_for("status")], ["", ""])
+
     def test_old_tls_is_refused(self) -> None:
         self.assertGreaterEqual(phone.tls_context().minimum_version, ssl.TLSVersion.TLSv1_2)
 
@@ -191,6 +197,18 @@ class NeighbourTests(unittest.TestCase):
             self.assertEqual(phoneweb.mac_of("192.168.42.7", "wlan0_ap"), PHONE)
             for ip in ("192.168.42.8", "192.168.42.9", "192.168.42.70", ""):
                 self.assertIsNone(phoneweb.mac_of(ip, "wlan0_ap"))
+
+
+@unittest.skipUnless(os.geteuid() == 0, "binds to an interface")
+class ListenTests(unittest.TestCase):
+    def test_a_port_that_is_taken(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            port = taken.getsockname()[1]
+            with mock.patch.object(phoneweb, "PORT", port), self.assertRaises(OSError) as raised:
+                phoneweb.listen("127.0.0.1", "lo")
+        self.assertEqual(raised.exception.errno, errno.EADDRINUSE)
+        with mock.patch.object(phoneweb, "PORT", port), phoneweb.listen("127.0.0.1", "lo") as listener:
+            self.assertEqual(listener.getsockname(), ("127.0.0.1", port))
 
 
 @unittest.skipUnless(os.geteuid() == 0, "needs root")
