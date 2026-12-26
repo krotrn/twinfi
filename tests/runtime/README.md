@@ -5,7 +5,10 @@ starts hostapd, dnsmasq and NAT on a virtual WiFi radio of the kernel's
 `mac80211_hwsim` driver, and "phones" (more virtual radios, each in a network
 namespace of its own) join it with wpa_supplicant, get addresses and reach a
 fake internet behind a veth pair. CI runs them on every pull request
-(`.github/workflows/runtime.yml`).
+(`.github/workflows/runtime.yml`), in jobs that run at the same time; a new test
+class goes into one of them (`tests/unit/test_runtime_jobs.py` checks that).
+
+`test_hotspot_runtime.py`:
 
 | Test | What it checks |
 | ---- | -------------- |
@@ -22,6 +25,49 @@ fake internet behind a veth pair. CI runs them on every pull request
 | `SpeedLimitTest` | `clients limit` slows a phone's downloads, `unlimit` lifts it. |
 | `PauseTest` | `clients pause` takes a phone's internet but not its connection: it can still join again and get an address. `resume` gives it back, a speed limit or not. |
 
+`test_devices_runtime.py`, what the owner decides about devices:
+
+| Test | What it checks |
+| ---- | -------------- |
+| `SitesTest` | A site blocked for one device or all: also when it asks another DNS server, or an encrypted one. With iptables and with nftables. |
+| `GroupsTest` | Pausing a group, or blocking a site for it, holds for its devices only. |
+| `DataCapTest` | A device past its data cap is slowed until the cap is raised, and its usage is kept; past the cap for all, the hotspot stops. |
+| `TimesTest` | Downtime begins and ends, screen time is used up, a guest pass ends. |
+| `WhoMayJoinTest` | Only devices on the allowlist join; a hidden hotspot is joined by name only. |
+| `ForwardsTest` | A TCP and a UDP port of this computer lead to a phone, whose address stays the same. With iptables and with nftables. |
+| `IdleStopTest` | The hotspot stops when nobody uses it, not before. |
+
+`test_vpn_runtime.py`, with WireGuard and OpenVPN servers in the fake internet, which also records what
+reaches it by this computer's own connection:
+
+| Test | What it checks |
+| ---- | -------------- |
+| `WireGuardTest` | All devices or a chosen one go through the VPN, their DNS too. When it drops, or isn't up yet, nothing of them gets out until it is back. With iptables and with nftables. |
+| `VpnFileTest` | A VPN from a WireGuard file, and from an OpenVPN file with a password: real NetworkManager connects it, and again after it drops; deleting it leaves nothing. |
+
+`test_phone_runtime.py`: `PhonePageTest`: an allowed phone logs in to the page, pauses another
+phone and lets it go on; another device, a guest and the network outside can't open it.
+
+`test_system_runtime.py`:
+
+| Test | What it checks |
+| ---- | -------------- |
+| `BootServiceTest` | `twinfi enable`: the service starts the hotspot, brings it back after hostapd is killed, and stops it. |
+| `WatcherTest` | A hotspot whose interface is gone comes back. |
+| `ScheduleTest` | The schedule starts and stops the hotspot, also by systemd's timer; `off` leaves none. |
+| `BackupTest` | Phones join with the passwords they know after everything was lost and restored. |
+| `ReportTest` | A problem report has no names, passwords or addresses. |
+| `FirewalldTest` | A hotspot with guests, a blocked site and a forwarded port through firewalld, which is as before after the stop. |
+
+`test_modes_runtime.py`, with this computer on a Wi-Fi network itself:
+
+| Test | What it checks |
+| ---- | -------------- |
+| `WifiTest` | One card, one channel: the hotspot shares the Wi-Fi's, phones reach the internet through it, and when the router changes its channel both follow. |
+| `OwnChannelTest` | A card for two channels (`TWINFI_LAB_CHANNELS=2`): a hotspot on a channel of its own, with hostapd and with Wi-Fi Direct. |
+| `FiveGhzTest` | A hotspot on 5 GHz, 20 and 80 MHz wide. |
+| `NetworkManagerTest` | NetworkManager's own hotspot, on an interface of its own and on the card itself. |
+
 ## Running them
 
 On a Linux computer with root, systemd, and the `mac80211_hwsim` module (on
@@ -32,17 +78,21 @@ Debian or Ubuntu:
 
 ```bash
 sudo apt-get install hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils
+# for the VPN, NetworkManager and firewalld tests (those need them all; they start and stop the services)
+sudo apt-get install wireguard-tools conntrack openvpn openssl network-manager network-manager-openvpn firewalld
 python3 -m venv .venv && .venv/bin/pip install -e .
 sudo tests/runtime/setup.sh
 sudo TWINFI_RUNTIME=1 .venv/bin/python -m unittest -v tests.runtime.test_hotspot_runtime
+sudo ./install.sh  # the boot service runs the installed twinfi
+sudo TWINFI_RUNTIME=1 TWINFI_RT_BIN=/usr/local/bin/twinfi .venv/bin/python -m unittest -v tests.runtime.test_system_runtime
 sudo tests/runtime/teardown.sh
 ```
 
-`setup.sh` builds the lab: three hwsim radios (one stays in the root
+`setup.sh` builds the lab: four hwsim radios (one stays in the root
 namespace for twinfi, two go to the namespaces `twinfi-phone1` and
-`twinfi-phone2`), the uplink `twinfi-up` to the namespace `twinfi-inet`, where
+`twinfi-phone2`, one to `twinfi-inet` as the router of a Wi-Fi network), the uplink `twinfi-up` to the namespace `twinfi-inet`, where
 `echo_server.py` answers on 203.0.113.10 and 2001:db8:203::10 port 8080 with
-the address a request came from, and an `/etc/hosts` entry for
+the address a request came from, and a DNS server on 203.0.113.53, and an `/etc/hosts` entry for
 `internet.twinfi.test` that the hotspot's DNS answers. It writes what the tests
 need to `/run/twinfi-runtime/env`, next to the phones' wpa_supplicant logs.
 NetworkManager, if it runs, is told to leave the radios alone.

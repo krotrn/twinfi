@@ -60,7 +60,7 @@ jobs:
       - name: Shell scripts (bash)
         uses: docker://koalaman/shellcheck:v0.11.0
         with:
-          args: install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh packaging/rpm/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh
+          args: -x install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh packaging/rpm/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh tests/runtime/installed_files.sh tests/panel/session.sh tests/panel/prepare.sh tests/panel/checks.sh tests/panel/gnome.sh tests/panel/plasma.sh
 
       - name: Workflows (actionlint)
         uses: docker://rhysd/actionlint:1.7.12
@@ -197,6 +197,60 @@ jobs:
         with:
           name: gui-screenshots-${{ matrix.slug }}
           path: gui-screenshots/
+          if-no-files-found: ignore
+
+  # The panel switches in the desktops they are for, on a virtual screen, with a stand-in command.
+  panel:
+    name: Panel in ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ${{ matrix.image }}
+      options: --privileged --shm-size 512m
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GNOME (latest)
+            slug: gnome
+            image: fedora:latest
+            desktop: gnome
+            install: >-
+              dnf install -y --setopt=install_weak_deps=False gnome-shell gjs dbus-daemon python3-gobject
+              python3-dbusmock mesa-dri-drivers adwaita-icon-theme polkit gnome-extensions-app dejavu-sans-fonts procps-ng
+          - name: GNOME 46
+            slug: gnome-46
+            image: ubuntu:24.04
+            desktop: gnome
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              gnome-shell gnome-shell-extension-prefs gjs dbus dbus-user-session python3-dbusmock python3-gi
+              adwaita-icon-theme fonts-dejavu-core fonts-cantarell libgl1-mesa-dri polkitd procps
+              gsettings-desktop-schemas dconf-gsettings-backend libglib2.0-bin librsvg2-common
+          - name: Plasma 6
+            slug: plasma
+            image: debian:13
+            desktop: plasma
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              plasma-desktop plasma-workspace kwin-x11 breeze breeze-icon-theme xvfb xdotool imagemagick procps dbus
+              dbus-x11 fonts-noto-core qdbus-qt6 qt6-svg-plugins kio python3 libgl1-mesa-dri plasma-integration at-spi2-core
+    steps:
+      - name: Install the desktop
+        run: ${{ matrix.install }}
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Test the switch in it
+        run: tests/panel/session.sh ${{ matrix.desktop }}
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: panel-screenshots-${{ matrix.slug }}
+          path: /panel-screenshots/
           if-no-files-found: ignore
 
   build:

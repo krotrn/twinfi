@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CHUNK = b"\0" * 65536
@@ -61,9 +62,10 @@ class DualStackServer(ThreadingHTTPServer):
 
 
 def main() -> None:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
-    with DualStackServer(("::", port), Handler) as server:
-        server.serve_forever()
+    servers = [DualStackServer(("::", int(port)), Handler) for port in sys.argv[1:] or ["8080"]]
+    for server in servers[1:]:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
 
 
 if __name__ == "__main__":

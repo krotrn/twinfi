@@ -733,8 +733,12 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   tested from the first poll to the stop in moments.
 
 - `tests/unit/test_panel.py`: the panel switches' shared logic, in node or gjs
-  (skipped without either), and where they are installed. The parts that need a
-  desktop, `extension.js` and `main.qml`, have to be tried in one.
+  (skipped without either), and where they are installed.
+- `tests/panel/`: `extension.js` and `main.qml` in real desktops without a screen,
+  GNOME 46, the latest GNOME and Plasma 6, with a stand-in command. They are
+  clicked, and told of a start elsewhere. CI runs them in containers
+  (`tests/panel/session.sh gnome` or `plasma`, as root); elsewhere the script refuses,
+  as it replaces programs in `/usr/bin`.
 - `tests/unit/test_gui.py`: the GUI's non-GTK parts (`backend.py`,
   `helpers.py`) and a portability check that GTK code outside `compat.py`
   uses only libadwaita 1.1 API.
@@ -748,11 +752,12 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   radios (`mac80211_hwsim`). twinfi runs hostapd, dnsmasq and NAT on one
   radio; "phones" on the others, each in a network namespace of its own, join
   with wpa_supplicant and reach a fake internet behind a veth pair. They cover
-  joining (WPA2 and WPA3), DHCP, DNS and NAT with iptables and nftables,
-  blocking, isolation, IPv6 with NAT66, a start killed part-way and speed
-  limits, and check that stop leaves the computer as it was. Skipped unless
+  what devices may do (joining, blocking, limits, times, sites, ports, guests),
+  a VPN with real servers, the page for phones, the boot service, watcher and
+  schedule, firewalld, and a hotspot next to a Wi-Fi connection by every method,
+  and check that stop leaves the computer as it was. Skipped unless
   `TWINFI_RUNTIME=1`; the CI workflow `runtime.yml` runs them on every pull
-  request. `tests/runtime/README.md` says how to run them on your computer.
+  request, in jobs side by side, with twinfi installed by `install.sh`. `tests/runtime/README.md` says how to run them on your computer.
   A bug they find gets a unit test too, so `make check` keeps it covered.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`

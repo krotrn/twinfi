@@ -8,18 +8,16 @@ Needs root, the lab of setup.sh, and TWINFI_RUNTIME=1; skipped everywhere else
 from __future__ import annotations
 
 import ipaddress
-import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, cast
+from typing import Callable, List, cast
 
+from tests.runtime.case import RuntimeCase, gateway, runtime, set_up, tear_down
 from tests.runtime.lab import (
-    ENV_FILE,
     LAB_DIR,
     PASSWORD,
     RUN_DIR,
@@ -28,44 +26,21 @@ from tests.runtime.lab import (
     Lease,
     Phone,
     Snapshot,
-    active_units,
-    ap_interface,
-    firewall_rules,
     json_document,
-    keep_own_settings,
-    restore_own_settings,
     run,
-    scrub,
     stays_false,
     twinfi_binary,
-    twinfi_processes,
     wait_until,
 )
-from twinfi_cli.schema import ClientJson, HotspotJson, PersonJson, SlowJson, StartJson, Status, conforms
-
-RUNTIME = os.environ.get("TWINFI_RUNTIME") == "1"
-SKIP_REASON = "runtime tests: set TWINFI_RUNTIME=1 and run as root in the lab of tests/runtime/setup.sh"
+from twinfi_cli.schema import HotspotJson, PersonJson, SlowJson, conforms
 
 KBPS = 1000  # the speed limit tested: 125 kB/s
 
-
-def setUpModule() -> None:
-    if not RUNTIME:
-        return
-    # Asked for, so a lab that isn't there is an error, not a skip.
-    if os.geteuid() != 0:
-        raise RuntimeError("TWINFI_RUNTIME=1: the runtime tests need root")
-    if not ENV_FILE.exists():
-        raise RuntimeError(f"TWINFI_RUNTIME=1 but {ENV_FILE} is missing: run tests/runtime/setup.sh first")
-    keep_own_settings()
+setUpModule = set_up
+tearDownModule = tear_down
 
 
-def tearDownModule() -> None:
-    if RUNTIME:
-        restore_own_settings()
-
-
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class LabTest(unittest.TestCase):
     """The lab itself works: a phone joins a plain hostapd on the hotspot's radio (an open network:
     security is twinfi's part). When this fails, the environment is broken, not twinfi.
@@ -113,122 +88,7 @@ class LabTest(unittest.TestCase):
         self.assertEqual(self.phone.wpa_status().get("key_mgmt"), "NONE")
 
 
-def gateway(hotspot: HotspotJson) -> str:
-    address = hotspot["gateway"]
-    assert address is not None, "a hostapd hotspot has a gateway"
-    return address
-
-
-class RuntimeCase(unittest.TestCase):
-    """twinfi on the lab's radio, the phones off, the computer clean; every test leaves it so."""
-
-    settings: Dict[str, str] = {}  # the profile's settings for every test of the class
-
-    def setUp(self) -> None:
-        self.lab = Lab.load()
-        self.phones = [Phone(n + 1, iface) for n, iface in enumerate(self.lab.phone_ifs)]
-        self.phone = self.phones[0]
-        self.twinfi_env: Dict[str, str] = {}
-        self.assertEqual(firewall_rules(), [], "an earlier test left firewall rules")
-        self.before = Snapshot.take()
-        self.addCleanup(scrub, self.lab, self.before)
-        self.addCleanup(self.twinfi, "stop", check=False)
-        for phone in self.phones:
-            self.addCleanup(phone.leave)
-        self.configure()
-
-    # ── twinfi ────────────────────────────────────────────────────────────────
-
-    def twinfi(self, *args: str, check: bool = True, input: Optional[str] = None) -> subprocess.CompletedProcess[str]:
-        return run([twinfi_binary(), *args], check=check, input=input, env=self.twinfi_env, timeout=120)
-
-    def configure(self, **settings: str) -> None:
-        """A new profile: the lab's network on the lab's radio, with the class's settings and ``settings``."""
-        shutil.rmtree("/etc/twinfi", ignore_errors=True)
-        wanted = {"ssid": SSID, "band": "bg", "interface": self.lab.ap_if, **self.settings, **settings}
-        self.twinfi("config", *[arg for key, value in wanted.items() for arg in ("--set", f"{key}={value}")])
-        self.twinfi("config", "--password-stdin", input=PASSWORD + "\n")
-
-    def start(self) -> HotspotJson:
-        document = cast(StartJson, json_document(self.twinfi("start", "--method", "hostapd", "--json").stdout))
-        hotspot = document["hotspot"]
-        self.assertEqual(document["method"], "hostapd")
-        self.assertEqual(hotspot["ap_interface"], ap_interface(self.lab))
-        self.assertEqual(hotspot["ssid"], SSID)
-        return hotspot
-
-    def status(self) -> Status:
-        return cast(Status, json_document(self.twinfi("status", "--json").stdout))
-
-    def clients(self) -> List[ClientJson]:
-        return cast(List[ClientJson], json_document(self.twinfi("clients", "--json").stdout))
-
-    def client(self, mac: str) -> ClientJson:
-        listed = self.clients()
-        found = [c for c in listed if c["mac"] == mac]
-        self.assertEqual(len(found), 1, f"twinfi clients doesn't list {mac} once: {listed}")
-        return found[0]
-
-    def stop_and_check(self) -> None:
-        """``twinfi stop``: nothing of the hotspot is left, and what it changed is as it was."""
-        self.twinfi("stop")
-        self.assert_nothing_left()
-
-    def assert_nothing_left(self) -> None:
-        left = firewall_rules() + [f"{pid}: {cmd}" for pid, cmd in twinfi_processes().items()] + active_units()
-        if Path("/sys/class/net", ap_interface(self.lab)).exists():
-            left.append(f"interface {ap_interface(self.lab)}")
-        addresses = run(["ip", "-o", "addr", "show", "dev", self.lab.ap_if, "scope", "global"]).stdout.strip()
-        if addresses:
-            left.append(f"addresses on {self.lab.ap_if}: {addresses}")
-        left += [i for i in os.listdir("/sys/class/net") if i.endswith("_gu")]
-        left += [str(p) for p in RUN_DIR.glob("*") if p.name in ("state.json", "hostapd.psks") or "shared" in p.name]
-        left += self.before.differences(Snapshot.take())
-        self.assertEqual(left, [], "the hotspot left these behind")
-        status = self.status()
-        self.assertFalse(status["active"])
-        self.assertIsNone(status["hotspot"])
-
-    def hide_iptables(self) -> None:
-        """twinfi finds nft but no iptables (or firewalld), as on a system with nftables only."""
-        tools = Path(tempfile.mkdtemp(prefix="twinfi-tools-"))
-        self.addCleanup(shutil.rmtree, tools, True)
-        for directory in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"):
-            for program in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
-                hidden = program.name.startswith(("iptables", "ip6tables", "firewall-cmd"))
-                link = tools / program.name
-                if not hidden and not link.is_symlink():  # a link may dangle: is_symlink, not exists
-                    link.symlink_to(program)
-        self.twinfi_env["TWINFI_PATH"] = str(tools)
-        # Docker's iptables policy drops forwarded traffic, and twinfi's nftables table
-        # can't override another table's drop: twinfi says so in a note. Not under test here.
-        policy = run(["iptables", "-S", "FORWARD"]).stdout.splitlines()[0].split()[-1]
-        if policy != "ACCEPT":
-            run(["iptables", "-P", "FORWARD", "ACCEPT"])
-            self.addCleanup(run, ["iptables", "-P", "FORWARD", policy])
-
-    # ── phones ────────────────────────────────────────────────────────────────
-
-    def online(self, phone: Phone, hotspot: HotspotJson, key_mgmt: str = "WPA-PSK") -> Lease:
-        """``phone`` joins, gets an address from the hotspot and reaches the fake internet through its NAT."""
-        phone.join(key_mgmt=key_mgmt)
-        return self.addressed(phone, hotspot)
-
-    def addressed(self, phone: Phone, hotspot: HotspotJson) -> Lease:
-        """``phone``, joined, gets an address and reaches the fake internet as this computer."""
-        lease = phone.dhcp()
-        subnet = hotspot["subnet"]
-        assert subnet is not None
-        self.assertIn(ipaddress.IPv4Address(lease.ip), ipaddress.IPv4Network(subnet))
-        self.assertEqual(lease.router, gateway(hotspot))
-        self.assertEqual(lease.dns, [gateway(hotspot)], "devices must ask the hotspot for names")
-        self.assertTrue(phone.ping(gateway(hotspot)), f"{phone.name} can't ping the hotspot")
-        seen = phone.fetch(self.lab.url(self.lab.server_v4))
-        self.assertEqual(seen, self.lab.up_v4, "the fake internet must see this computer's address (NAT)")
-        return lease
-
-
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class HotspotTest(RuntimeCase):
     """A phone joins, gets an address and DNS, reaches the internet through NAT; stop undoes it all."""
 
@@ -262,7 +122,7 @@ class HotspotTest(RuntimeCase):
         return hotspot
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class SecurityTest(RuntimeCase):
     """WPA3 (SAE) next to WPA2 by default; WPA2 only with security=wpa2."""
 
@@ -299,7 +159,7 @@ class SecurityTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class BlockTest(RuntimeCase):
     """A blocked device is dropped and can't rejoin, also after a restart, until it is unblocked."""
 
@@ -332,7 +192,7 @@ class BlockTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class PauseTest(RuntimeCase):
     """twinfi clients pause takes a device's internet, not its connection; resume gives it back."""
 
@@ -357,7 +217,7 @@ class PauseTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class LiveSettingsTest(RuntimeCase):
     """Settings a running hotspot takes on without a restart."""
 
@@ -384,7 +244,7 @@ class LiveSettingsTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class PeopleTest(RuntimeCase):
     """People's own passwords: added while the hotspot runs, and taken away without troubling the others."""
 
@@ -412,7 +272,7 @@ class PeopleTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class GuestNetworkTest(RuntimeCase):
     """twinfi guest: a network that reaches the internet and nothing else, and comes and goes by itself."""
 
@@ -495,7 +355,7 @@ class GuestNetworkTest(RuntimeCase):
         return usable()[0]
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class IsolationTest(RuntimeCase):
     """isolate=yes: devices reach the internet but not each other (which they do without it)."""
 
@@ -516,7 +376,7 @@ class IsolationTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class Ipv6Test(RuntimeCase):
     """ipv6=yes: a unique local address by SLAAC and the IPv6 internet through NAT66; stop puts it all back."""
 
@@ -548,7 +408,7 @@ class Ipv6Test(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class CrashTest(RuntimeCase):
     """A start killed part-way: the next start works, and its stop leaves nothing behind."""
 
@@ -581,7 +441,7 @@ class CrashTest(RuntimeCase):
         self.stop_and_check()
 
 
-@unittest.skipUnless(RUNTIME, SKIP_REASON)
+@runtime
 class SpeedLimitTest(RuntimeCase):
     """twinfi clients limit slows a device's downloads; unlimit lets it go."""
 

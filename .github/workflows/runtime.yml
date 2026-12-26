@@ -1,8 +1,8 @@
 name: Runtime
 
 # The real hotspot on virtual WiFi radios: the kernel's mac80211_hwsim gives the
-# runner three radios, one for twinfi's hotspot and two for "phones" in network
-# namespaces of their own, and a veth pair leads to a fake internet. The phones
+# runner four radios: one for twinfi's hotspot, two for "phones" in network namespaces
+# of their own and one for a Wi-Fi to join; a veth pair leads to a fake internet. The phones
 # join with wpa_supplicant, get addresses from twinfi's dnsmasq and reach the
 # fake internet through its NAT, with real hostapd, nftables and iptables.
 # See tests/runtime/README.md.
@@ -22,9 +22,47 @@ concurrency:
 
 jobs:
   hwsim:
-    name: Hotspot on virtual radios
+    name: Runtime (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    # Each on a computer of its own, all at once. test_runtime_jobs.py checks that every runtime test is in one.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: hotspot
+            tests: hotspot.HotspotTest hotspot.SecurityTest hotspot.LiveSettingsTest hotspot.CrashTest
+          - name: access
+            tests: hotspot.BlockTest hotspot.PeopleTest hotspot.IsolationTest hotspot.PauseTest devices.WhoMayJoinTest
+          - name: guests and IPv6
+            tests: hotspot.GuestNetworkTest hotspot.Ipv6Test hotspot.SpeedLimitTest
+          - name: sites and ports
+            tests: devices.SitesTest devices.GroupsTest devices.ForwardsTest
+          - name: limits
+            tests: devices.DataCapTest devices.TimesTest devices.IdleStopTest
+          - name: VPN
+            tests: vpn.WireGuardTest
+            packages: wireguard-tools conntrack
+          - name: VPN files
+            tests: vpn.VpnFileTest
+            packages: wireguard-tools conntrack openvpn openssl network-manager network-manager-openvpn
+          - name: phone page and backup
+            tests: phone.PhonePageTest system.BackupTest system.ReportTest
+            packages: openssl
+          - name: service and schedule
+            tests: system.BootServiceTest system.WatcherTest system.ScheduleTest
+          - name: firewalld
+            tests: system.FirewalldTest
+            packages: firewalld
+          - name: Wi-Fi and hotspot
+            tests: modes.WifiTest modes.FiveGhzTest modes.NetworkManagerTest
+            packages: network-manager
+          - name: two channels
+            tests: modes.OwnChannelTest
+            channels: "2"
+    env:
+      TWINFI_LAB_CHANNELS: ${{ matrix.channels || '1' }}
+      TWINFI_RT_BIN: /usr/local/bin/twinfi
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -38,9 +76,20 @@ jobs:
       - name: Install hostapd, dnsmasq, wpa_supplicant and the network tools
         run: |
           sudo apt-get update
+          # shellcheck disable=SC2086 # a list
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils
-          python -m pip install -e .
+            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils $PACKAGES
+          # Off until a test starts them.
+          sudo systemctl stop firewalld NetworkManager 2>/dev/null || true
+        env:
+          PACKAGES: ${{ matrix.packages }}
+
+      # As someone without a package does; the last step takes it away again.
+      - name: Install twinfi with install.sh
+        run: |
+          tests/runtime/installed_files.sh > "$RUNNER_TEMP/before"
+          sudo ./install.sh
+          twinfi --version
 
       - name: What the runner runs
         run: |
@@ -51,14 +100,26 @@ jobs:
           wpa_supplicant -v | head -n 1
 
       - name: Set up the lab (hwsim radios, phones, fake internet)
-        run: sudo tests/runtime/setup.sh
+        run: sudo -E tests/runtime/setup.sh
 
       # A phone joins a plain hostapd: when this fails, the runner is to blame, not twinfi.
       - name: Check the lab
-        run: sudo env TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
+        run: sudo -E TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
 
       - name: Runtime tests
-        run: sudo env TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime
+        run: |
+          names=()
+          for test in $TESTS; do  # hotspot.BlockTest: tests/runtime/test_hotspot_runtime.py's
+            names+=("tests.runtime.test_${test%.*}_runtime.${test#*.}")
+          done
+          sudo -E TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v "${names[@]}"
+        env:
+          TESTS: ${{ matrix.tests }}
+
+      - name: Uninstalling leaves nothing but the settings
+        run: |
+          sudo ./install.sh --uninstall
+          tests/runtime/installed_files.sh | diff "$RUNNER_TEMP/before" -
 
       - name: Collect logs
         if: failure()
@@ -85,7 +146,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: runtime-logs
+          name: runtime-logs-${{ strategy.job-index }}
           path: runtime-logs/
           if-no-files-found: ignore
 

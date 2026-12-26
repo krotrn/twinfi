@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""A stand-in for the command in a panel test: status, and a start and stop that take a moment.
+
+As the real one, it writes /run/twinfi/state.json when the hotspot starts and removes it when it stops. What it was
+asked is in /tmp/calls; with a file /tmp/fail, a start fails.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+STATE = Path("/run/twinfi/state.json")
+asked = sys.argv[1:]
+with open("/tmp/calls", "a", encoding="utf-8") as calls:
+    calls.write(" ".join(asked) + "\n")
+if asked[:1] == ["status"]:
+    documents = json.loads(Path(__file__).with_name("panel-status.json").read_text(encoding="utf-8"))
+    print(json.dumps(documents["on" if STATE.exists() else "off"]))
+elif asked == ["start"]:
+    if Path("/tmp/fail").exists():
+        sys.exit("\n  ✘  No Wi-Fi card can run a hotspot.\n     Run: twinfi detect\n")
+    time.sleep(1)
+    STATE.parent.mkdir(exist_ok=True)
+    new = STATE.with_suffix(".new")
+    new.write_text("{}", encoding="utf-8")
+    os.replace(new, STATE)
+elif asked == ["stop"]:
+    time.sleep(0.5)
+    STATE.unlink()
