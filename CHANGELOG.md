@@ -135,6 +135,9 @@ All notable changes to this project are documented here. The format follows
 - The hotspot started at boot (`twinfi enable`, with systemd) can use hostapd mode:
   its service didn't get hostapd's answers, took it for broken, and fell back to a
   NetworkManager hotspot or none.
+- With firewalld and Docker on the same computer, the hotspot's devices have internet, and
+  forwarded ports work: Docker has iptables drop what this computer forwards, which
+  firewalld's zones can't change.
 - A hotspot in hostapd or Wi-Fi Direct mode no longer makes this computer a
   router between its other networks (a VPN, virtual machines, ethernet): if
   IPv4 forwarding was off, only the hotspot's traffic is forwarded while it

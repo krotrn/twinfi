@@ -173,6 +173,9 @@ class FirewalldTest(SystemCase):
         wait_until(lambda: run(["firewall-cmd", "--state"], check=False).returncode == 0, 30, "firewalld")
         run(["firewall-cmd", "--zone=public", f"--add-interface={self.lab.up_if}"])
         self.addCleanup(run, ["firewall-cmd", "--zone=public", f"--remove-interface={self.lab.up_if}"], check=False)
+        policy = run(["iptables", "-S", "FORWARD"]).stdout.split()[2]
+        run(["iptables", "-P", "FORWARD", "DROP"])  # as Docker does
+        self.addCleanup(run, ["iptables", "-P", "FORWARD", policy])
         self.zones = self.all_zones()
 
     @staticmethod

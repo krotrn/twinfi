@@ -458,10 +458,12 @@ left on is turned off first, so the next start still sees it was off and adds
 the rule. Another router started meanwhile (Docker, libvirt) is held back
 until the hotspot stops, unless it puts accept rules of its own before
 twinfi's in iptables, and stop turns forwarding off as it found it: restart
-such a service after. firewalld needs iptables for this rule; if it can't add
-it, the hotspot starts without and a note says so. In the `nmcli` modes
-NetworkManager turns forwarding on and does the NAT itself, so twinfi adds no
-rules there.
+such a service after. firewalld's zones can't override iptables' policy, which
+Docker sets to drop, so direct rules let the hotspot's traffic pass there
+(`passes`). It needs iptables for direct rules; if it can't add the one
+against routing for others, the hotspot starts without and a note says so. In
+the `nmcli` modes NetworkManager turns forwarding on and does the NAT itself,
+so twinfi adds no rules there.
 
 With the profile's `isolate` set, the radio stops passing frames between
 devices (hostapd's `ap_isolate`, NetworkManager's `wifi.ap-isolation`), and
