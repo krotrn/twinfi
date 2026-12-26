@@ -17,7 +17,7 @@ from twinfi_cli.config import window
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import TwinfiError, UsageError
 from twinfi_cli.services import hotspot, schedule
-from twinfi_cli.services.lifecycle import StopRequested
+from twinfi_cli.services.lifecycle import StartRefused, StopRequested
 
 # 2026-01-02 is a Friday.
 FRI, SAT, MON, TUE = 2, 3, 5, 6
@@ -347,6 +347,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(moves.start.call_count, 3)
         waited = sum(call.args[0] for call in moves.sleep.call_args_list)
         self.assertEqual(waited, 2 * schedule_cmd.RETRY_SECONDS)  # a minute between tries, in short steps
+
+    def test_a_start_refused_for_lost_settings_is_not_tried_again(self) -> None:
+        with self.assertRaises(StartRefused):
+            self.apply(at(FRI, 9), running=False, starts=[StartRefused("no settings"), 0])
 
     def test_any_failure_is_tried_again(self) -> None:
         moves = self.apply(at(FRI, 9), running=False, starts=[OSError("the card went away"), 0])

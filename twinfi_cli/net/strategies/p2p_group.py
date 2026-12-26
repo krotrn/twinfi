@@ -33,6 +33,21 @@ def _wait_for_group(phy: Optional[str], before: Set[str], timeout: float = 15.0)
         time.sleep(0.5)
 
 
+def clean_up(ap: str) -> None:
+    """Take down the group ``ap`` of a start that was killed before it saved its state; never fails."""
+    found = parse_iw_dev(shell.out(["iw", "dev"]))
+    group = next((i for i in found if i.name == ap and i.iftype == "P2P-GO"), None)
+    if group is None:
+        return
+    for card in found:
+        supplicant = wpa.connect(card.name) if card.phy == group.phy and card.iftype == "managed" else None
+        if supplicant is not None and supplicant.remove_group(ap) and group.connected_ssid:
+            for network in supplicant.persistent_groups(group.connected_ssid):
+                supplicant.remove_network(network)
+    if iface.exists(ap):
+        iface.delete(ap)
+
+
 class P2pStrategy(Strategy):
     """What Windows' Mobile Hotspot does: the hotspot gets a channel of its own.
 
@@ -89,6 +104,7 @@ class P2pStrategy(Strategy):
 
         modes = ctx.radio_modes(self.name) if supplicant.takes_radio_mode else [radio.BASIC]
         mode, ap = radio.first_working(modes, run_group, ctx.fast_until)
+        ctx.keep_to_vpn(ap)  # its name is known only now, but devices have no address yet
         nm.set_managed(ap, False)  # NetworkManager must not run DHCP or a hotspot of its own on it
 
         state = self._base_state(ctx, ap, mode)

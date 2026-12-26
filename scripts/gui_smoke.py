@@ -79,6 +79,7 @@ from twinfi_cli.schema import (  # noqa: E402
     Status,
     StatusConfig,
     UsageDays,
+    VpnJson,
 )
 from twinfi_cli.services.slow import Facts, Neighbour, findings  # noqa: E402
 from twinfi_gui import compat  # noqa: E402
@@ -211,6 +212,7 @@ SCENARIOS: Dict[str, Tuple[Optional[Status], Optional[Detect]]] = {
     "off": (smoke_status(None), DETECT_OK),
     # Blocked devices are saved in the profile: the Devices tab lists them while the hotspot is off.
     "off-blocked": (smoke_status(None, config=smoke_config(blocked_macs=["de:ad:be:ef:00:01"])), DETECT_OK),
+    "off-settings-lost": (documents.status(settings_lost=True, config=smoke_config()), DETECT_OK),
     "off-single-radio": (smoke_status(None, stale=True), DETECT_SINGLE),
     "unavailable": (None, None),
 }
@@ -1369,6 +1371,7 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     check_people(win, page, out)
     check_guest_network(win, page, out)
     check_phones(win, page, out)
+    check_vpn(win, page, out)
     check_backup(win, page, out)
     check_groups(win, page, out)
 
@@ -1632,6 +1635,77 @@ def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     data["clients"].pop()
     win.refresh()
     pump(0.3)
+    page.show_list()
+
+
+def check_vpn(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Sending devices through the VPN: all, one, one more, and none."""
+    backend, vpn, data = win.backend, page.vpn, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    before, names = data["hotspot"], data["config"]["device_names"]
+    data["hotspot"] = smoke_hotspot()
+    data["vpns"] = [{"name": "wg0", "kind": "wireguard", "up": True}, {"name": "tun0", "kind": "tun", "up": False}]
+    data["config"]["device_names"] = {"12:34:56:78:9a:bc": "Work laptop", "de:ad:be:ef:00:07": "TV"}
+    page.open("vpn")
+
+    def show(change: Optional[VpnJson]) -> None:
+        assert data is not None
+        data["vpn"] = change
+        win.refresh()
+        pump(0.3)
+
+    def expect(act: Callable[[], object], *command: str) -> None:
+        act()
+        pump(0.5)
+        assert backend.ran("vpn") == ("vpn", *command), backend.commands
+
+    show(None)
+    assert not vpn.switch.get_active() and not vpn.devices.get_visible() and not vpn.note.get_visible()
+    commands = len(backend.commands)
+    vpn.choice.set_selected(1)
+    show(None)
+    assert len(backend.commands) == commands, "picking a VPN while it is off runs a command"
+    expect(lambda: vpn.switch.set_active(True), "on", "--all", "--", "wg0")
+    found: VpnJson = {
+        "setting": "wg0",
+        "devices": None,
+        "state": "on",
+        "interface": "wg0",
+        "dns": ["10.2.0.1"],
+        "problem": None,
+        "hint": None,
+    }
+    show(found)
+    assert vpn.switch.get_active() and "through wg0" in (vpn.row.get_subtitle() or ""), vpn.row.get_subtitle()
+    first, second = vpn.newcomers.values[:2]
+    expect(lambda: vpn.add.emit("clicked"), "on", "--only", first)
+    show({**found, "devices": [first]})
+    assert list(vpn.rows) == [first] and first not in vpn.newcomers.values, vpn.rows
+    screenshot(win, out / "vpn.png")
+    expect(lambda: vpn.choice.set_selected(2), "on", "--only", first, "--", "tun0")  # not every device now
+    show({**found, "devices": [first]})
+    expect(lambda: vpn.add.emit("clicked"), "add", second)
+    expect(lambda: vpn.removes[first].emit("clicked"), "remove", first)
+    expect(lambda: press(vpn.all), "on", "--all")
+    states: List[Tuple[VpnJson, str, str]] = [
+        (
+            {**found, "state": "not_applied", "interface": None, "problem": "It isn't applied."},
+            "Not protected",
+            "past it",
+        ),
+        ({**found, "hint": "If devices get no DNS: allow UDP 10153."}, "Worth checking", "through wg0"),
+        ({**found, "state": "down", "interface": None, "problem": "It isn't up."}, "No internet", "without internet"),
+    ]
+    for shown, title, about in states:
+        show(shown)
+        assert vpn.note.get_visible() and title in vpn.note.get_title(), vpn.note.get_title()
+        assert about in (vpn.row.get_subtitle() or ""), vpn.row.get_subtitle()
+        assert "goes through" not in (vpn.devices.get_description() or ""), "says devices are safe that aren't"
+        screenshot(win, out / f"vpn-{title.lower().replace(' ', '-')}.png")
+    expect(lambda: vpn.choice.set_selected(0), "on", "--all", "--", "auto")
+    expect(lambda: vpn.switch.set_active(False), "off")
+    data["hotspot"], data["vpns"], data["config"]["device_names"] = before, [], names
+    show(None)
     page.show_list()
 
 

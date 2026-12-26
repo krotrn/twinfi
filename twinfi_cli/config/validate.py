@@ -126,6 +126,18 @@ def interface(value: Optional[str]) -> Optional[str]:
     return value
 
 
+def vpn(value: Optional[str]) -> Optional[str]:
+    """The VPN devices go through: "auto", its interface's name, or None (off)."""
+    if value is None or value.strip().lower() in ("", "none", "null", "off", "no"):
+        return None
+    name = value.strip()
+    if name.lower() in ("auto", "on", "yes"):
+        return "auto"
+    if not _IFACE_RE.match(name) or name in (".", ".."):
+        raise UsageError(f"vpn must be 'auto', 'off' or the name of the VPN's interface, not {value!r}.")
+    return name
+
+
 def flag(value: str) -> bool:
     lowered = value.strip().lower()
     if lowered in _TRUE:
@@ -478,6 +490,8 @@ VALIDATORS: Dict[str, Callable[[str], Value]] = {
     "block_ads": flag,
     "blocked_sites": site_list,
     "client_blocked_sites": client_site_map,
+    "vpn": vpn,
+    "vpn_devices": mac_list,
 }
 
 

@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Devices through a VPN: `sudo twinfi vpn on` sends the hotspot's devices, all or only
+  those you choose, through a VPN this computer is connected to, with their DNS. While
+  the VPN is down they have no internet, so nothing gets past it. Restored settings
+  (`twinfi restore`) apply it to a running hotspot too. In the app:
+  *Settings → VPN*.
+- A hotspot doesn't start by itself (at boot, after sleep, on schedule, by the watcher)
+  while `config.json` is damaged: it would come back with the default settings.
+  `twinfi status` and the app say so.
+- Changing something while `config.json` is damaged or gone no longer loses the passwords,
+  people and guest networks of the other profiles: they are kept in `/etc/twinfi`
+  (`secrets.json.lost-TIME` and the like).
 - Control the hotspot from your phone: `sudo twinfi phone on PHONE`, or *Control from a
   phone* in the app's settings. A page on this computer shows who is connected, pauses
   and blocks devices, and shows guests the code they join with. Only phones on the

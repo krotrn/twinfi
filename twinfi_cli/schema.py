@@ -61,6 +61,8 @@ class Settings(TypedDict):
     client_caps: Optional[Dict[str, int]]  # MAC -> its own data cap in MB; 0: no cap for it
     device_groups: Optional[Dict[str, DeviceGroup]]  # name -> the devices, and what holds for each of them
     guest_passes: Optional[Dict[str, str]]  # MAC -> when its pass ends (ISO 8601); then it is blocked
+    vpn: Optional[str]  # the VPN devices go through: "auto" (the one that is up) or its interface; None: none
+    vpn_devices: Optional[List[str]]  # MAC addresses of the devices that go through it; None: all
 
 
 class Profile(Settings):
@@ -95,23 +97,62 @@ class ForwardJson(TypedDict):
     to_port: int
 
 
-class SiteResolver(TypedDict):
-    """A dnsmasq that blocks sites for the devices ``macs`` alone."""
-
+class _SiteResolver(TypedDict):
     port: int
     macs: List[str]
     names: List[str]
 
 
-class SitesRecord(TypedDict):
-    """What :func:`twinfi_cli.net.sitefilter.apply` set up, so stop can undo it (paths.SITES_SHARED)."""
+class SiteResolver(_SiteResolver, total=False):
+    """A dnsmasq that blocks sites for the devices ``macs`` alone."""
 
+    upstream: int  # the port of the hotspot's dnsmasq it asks the rest (none: 53)
+
+
+class VpnDns(TypedDict):
+    """Where devices that go through the VPN look up names (:mod:`twinfi_cli.net.vpnwall`)."""
+
+    port: int
+    macs: Optional[List[str]]  # None: every device
+
+
+class _SitesRecord(TypedDict):
     backend: str  # "iptables" or "nftables"
     ap: str
     gateway: str
     everyone: bool  # sites are blocked for all devices, by the main dnsmasq
     ipv6: bool
     resolvers: List[SiteResolver]
+
+
+class SitesRecord(_SitesRecord, total=False):
+    """What :func:`twinfi_cli.net.sitefilter.apply` set up, so stop can undo it (paths.SITES_SHARED)."""
+
+    vpn: Optional[VpnDns]
+
+
+class VpnRecord(TypedDict):
+    """What :mod:`twinfi_cli.net.vpnwall` set up, so stop can undo it (paths.VPN_SHARED)."""
+
+    backend: str  # "iptables", "nftables" or "firewalld"
+    ap: str
+    guest: str  # the guest network's interface, whether or not there is one
+    setting: str  # "auto" or the VPN's interface
+    macs: Optional[List[str]]  # the devices that go through it; None: all
+    interface: Optional[str]  # the VPN they go through now; None: it isn't up, so they have no internet
+    via: Optional[str]  # who to send to on it, if it is a network
+    mtu: int
+    addresses: List[str]  # this computer's on the VPN; kept when it goes down
+    gateway: Optional[str]  # this computer's address on the hotspot, and the devices'; None: not known yet
+    subnet: Optional[str]
+    port: int  # of the dnsmasq that answers those devices
+    dns: List[str]  # the servers it asks, through the VPN
+    dns_of: Optional[str]  # the VPN whose they are, also while it is down; None: none was up yet
+    problem: Optional[str]  # why devices don't reach the internet through it, in words
+    guest_dns: bool  # the guest network's dnsmasq asks that one, so guests may ask it
+    settled: bool  # everything is in place
+    rp_filter: Dict[str, str]  # VPN interface -> its rp_filter before
+    zone_ports: List[List[str]]  # firewalld: the [zone, port] pairs opened
 
 
 class ForwardsRecord(TypedDict):
@@ -375,9 +416,39 @@ class AdListJson(TypedDict):
     updated_at: str  # when it was downloaded (ISO 8601, UTC)
 
 
+class VpnJson(TypedDict):
+    """``status.vpn``: the VPN that devices of the hotspot go through."""
+
+    setting: str  # "auto" or the VPN's interface
+    devices: Optional[List[str]]  # MAC addresses; None: all, the guests too
+    # "on"; "down": they have no internet until it is up; "not_applied": the running hotspot isn't kept to it,
+    # so they may use this computer's own connection; "waiting": no hotspot runs
+    state: str
+    interface: Optional[str]  # the VPN they go through; None unless "on"
+    dns: List[str]  # the DNS servers asked for them, through the VPN
+    problem: Optional[str]  # why they don't reach the internet, or not all of it; None: nothing is known to be wrong
+    hint: Optional[str]  # what to look at if they get no DNS; not that they do
+
+
+class TunnelJson(TypedDict):
+    """A VPN interface of this computer."""
+
+    name: str
+    kind: str  # "wireguard", "tun", "ppp", ...
+    up: bool
+
+
+class VpnStatus(TypedDict):
+    """``vpn --json``."""
+
+    vpn: Optional[VpnJson]  # None: devices don't go through a VPN
+    vpns: List[TunnelJson]  # those of this computer
+
+
 class Status(TypedDict):
     active: bool
     stale: bool
+    settings_lost: bool  # damaged, or gone after a VPN: no hotspot starts by itself until they are back
     hotspot: Optional[HotspotJson]
     clients: List[ClientJson]
     # When idle_stop will stop the hotspot (ISO 8601, UTC) if no device connects; None: it won't.
@@ -390,6 +461,8 @@ class Status(TypedDict):
     total_cap_bytes: Optional[int]
     total_cap_used_bytes: Optional[int]
     ad_list: Optional[AdListJson]  # None: not downloaded yet
+    vpn: Optional[VpnJson]  # None: devices don't go through a VPN
+    vpns: List[TunnelJson]  # the VPN connections of this computer
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
     schedule: ScheduleJson

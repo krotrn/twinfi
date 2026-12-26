@@ -8,7 +8,7 @@ from typing import Optional
 
 from .. import state as state_store
 from ..config import model, store, validate
-from ..core import lock, output
+from ..core import output
 from ..core.errors import TwinfiError, UsageError
 from ..schema import Join, PersonJson
 from ..services import hotspot
@@ -48,7 +48,7 @@ def _add(name: str, password_stdin: bool, as_json: bool) -> int:
     hotspot.require_root("Adding a password")
     name = validate.person(name)
     given = validate.password(read_password_stdin()) if password_stdin else None
-    with lock.command_lock("people"):
+    with hotspot.changing("people"):
         running = hotspot.current()
         profile = running.profile if running else None
         hotspot.remember_person(name, given or validate.generate_password(), profile)
@@ -103,7 +103,7 @@ def _join(name: str, profile: Optional[str]) -> Join:
 
 def _remove(name: str) -> int:
     hotspot.require_root("Removing a password")
-    with lock.command_lock("people"):
+    with hotspot.changing("people"):
         running = hotspot.current()
         profile = running.profile if running else None
         try:

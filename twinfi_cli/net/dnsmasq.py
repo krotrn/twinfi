@@ -31,6 +31,7 @@ class DnsmasqConfig:
     blocked: List[str] = field(default_factory=list)  # the options that block sites (net/sitefilter.py)
     # For the guest network: names of this computer's own network lead nowhere.
     guests: bool = False
+    upstream: Optional[str] = None  # the only DNS server to ask, such as "10.42.42.1#10153"; None: this computer's
     # IPv6 for devices: router advertisements for the prefix (SLAAC), DNS by stateless DHCPv6.
     ipv6_prefix: Optional[str] = None
     ipv6_gateway: Optional[str] = None
@@ -89,6 +90,7 @@ def render(cfg: DnsmasqConfig) -> str:
             + (["dhcp-option-force=43,ANDROID_METERED"] if cfg.metered else [])
             + [f"dhcp-host={mac},{address}" for mac, address in sorted(cfg.fixed.items())]
             + (["no-hosts", "stop-dns-rebind"] if cfg.guests else [])
+            + (["no-resolv", f"server={cfg.upstream}"] if cfg.upstream is not None else [])
             + _ipv6_lines(cfg)
             + cfg.blocked
         )

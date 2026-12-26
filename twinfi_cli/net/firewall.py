@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Dict, List, Optional, Set, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from .. import state as state_store
 from ..core import fsutil, paths, shell
@@ -214,10 +214,29 @@ def _dropped(skip_tables: Set[Tuple[str, str]], ipv6: bool) -> Set[str]:
     return dropping_hooks(ruleset, skip_tables)
 
 
-def input_dropped(ipv6: bool = False) -> bool:
-    """Does a chain that twinfi's rules can't override drop what devices send to this computer?"""
+def input_dropped(ap_iface: str, ports: Sequence[int], ipv6: bool = False) -> bool:
+    """Is there a chain that twinfi's rules can't override, which drops what devices send to these ``ports`` of
+    this computer, as far as its own rules tell? Not when each port has a rule there that accepts it."""
     backend = detect()
-    return not isinstance(backend, FirewalldBackend) and "input" in _dropped(backend.OWN_TABLES, ipv6)
+    if isinstance(backend, FirewalldBackend) or "input" not in _dropped(backend.OWN_TABLES, ipv6):
+        return False
+    ruleset = shell.out(["nft", "list", "ruleset"])
+    chains = re.findall(r"^\s*chain \S+ \{\n(.*?)^\s*\}", ruleset, re.MULTILINE | re.DOTALL)
+    dropping = [body for body in chains if re.search(r"\bhook input\b.*\bpolicy drop\b", body)]
+    return not dropping or not all(_accepts(body, ap_iface, port) for body in dropping for port in ports)
+
+
+def _accepts(chain: str, ap_iface: str, port: int) -> bool:
+    """Does a rule of this nftables chain accept UDP to ``port`` from the hotspot's devices?"""
+    for rule in chain.splitlines():
+        found = re.search(r"\b(?:udp|th) dport (\{[^}]*\}|\S+)", rule)
+        other = re.search(r'\biif(?:name)? "([^"]+)"', rule)
+        if not re.search(r"\baccept\b", rule) or found is None or (other and other.group(1) != ap_iface):
+            continue
+        ranges = [each.partition("-") for each in re.findall(r"\d+(?:-\d+)?", found.group(1))]
+        if any(int(first) <= port <= int(last or first) for first, _, last in ranges):
+            return True
+    return False
 
 
 def nft_drop_caveats(ap_iface: str, skip_tables: Set[Tuple[str, str]], ipv6: bool = False) -> List[str]:

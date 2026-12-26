@@ -66,6 +66,8 @@ PROFILE_KEYS = (
     "guest_passes",
     "people",
     "guest_ssid",
+    "vpn",
+    "vpn_devices",
 )
 
 DEFAULT_PROFILE: Profile = {
@@ -104,6 +106,8 @@ DEFAULT_PROFILE: Profile = {
     "guest_passes": None,  # {mac: when}: until then the device may join, then it is blocked
     "people": None,  # ["Ana"]: who has a password of their own (hostapd); the passwords: store.load_people
     "guest_ssid": None,  # the guest network's name (hostapd); None: there is none; its password: store.load_guest
+    "vpn": None,  # the VPN devices go through, or have no internet: "auto" (the one that is up) or its interface
+    "vpn_devices": None,  # the devices that do; None: all
 }
 
 # Passwords shipped as defaults by apsta <= 0.6. Anyone in radio range could
@@ -307,6 +311,16 @@ def _people(val: object) -> Optional[List[str]]:
     return sorted(people.values(), key=str.casefold) or None
 
 
+def _vpn(val: object) -> Optional[str]:
+    """What isn't valid stands for the VPN that is up: a slip in the file must not send devices past it."""
+    if val is None or val is False:
+        return None
+    try:
+        return validate.vpn(str(val))
+    except UsageError:
+        return "auto"
+
+
 def _guest_ssid(val: object, ssid: str) -> Optional[str]:
     try:
         return validate.ssid(val) if isinstance(val, str) and val != ssid else None
@@ -365,6 +379,8 @@ def _normalize_profile(values: Mapping[str, object]) -> Profile:
         "guest_passes": _passes(raw("guest_passes")),
         "people": _people(raw("people")),
         "guest_ssid": _guest_ssid(raw("guest_ssid"), _text(raw("ssid"), DEFAULT_PROFILE["ssid"])),
+        "vpn": _vpn(raw("vpn")),
+        "vpn_devices": _mac_list(raw("vpn_devices")),  # one that isn't valid: all, for the same reason
     }
 
 
@@ -460,6 +476,8 @@ def settings_of(profile: Settings) -> Settings:
         "guest_passes": profile["guest_passes"],
         "people": profile["people"],
         "guest_ssid": profile["guest_ssid"],
+        "vpn": profile["vpn"],
+        "vpn_devices": profile["vpn_devices"],
     }
 
 
@@ -688,6 +706,17 @@ def set_site_blocked(
     else:
         of_devices.pop(mac)
     profile["client_blocked_sites"] = of_devices or None
+    _resync(config)
+    return True
+
+
+def set_vpn(config: Config, vpn: Optional[str], macs: Optional[Sequence[str]], profile_name: Optional[str]) -> bool:
+    """Send the devices ``macs`` (None: all) through ``vpn`` (None: through none), as :func:`set_site_blocked`."""
+    profile = _profile_named(config, profile_name)
+    chosen = sorted({validate.mac(mac) for mac in macs}) if macs is not None else None
+    if (profile["vpn"], profile["vpn_devices"]) == (vpn, chosen):
+        return False
+    profile["vpn"], profile["vpn_devices"] = validate.vpn(vpn), chosen
     _resync(config)
     return True
 

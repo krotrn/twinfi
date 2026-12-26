@@ -48,6 +48,7 @@ from .guest import GuestPage
 from .people import PeoplePage
 from .phones import PhonesPage
 from .sites import SitesPage
+from .vpn import VpnPage
 from .widgets import back_button, back_on_keys
 
 T = TypeVar("T")
@@ -98,6 +99,7 @@ PARTS = (
     Part("people", "People", "A password of their own for each person", "dialog-password-symbolic"),
     Part("guest", "Guest network", "A second network, apart from your devices", "security-high-symbolic"),
     Part("phone", "Control from a phone", "Pause, block and add guests from your phone", "phone-symbolic"),
+    Part("vpn", "VPN", "Send devices through a VPN, or not at all", "network-vpn-symbolic"),
     Part("sites", "Blocked sites", "Ads, sites and apps no device can use", "action-unavailable-symbolic"),
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("backup", "Backup", "Save every setting to a file, or put one back", "document-save-symbolic"),
@@ -141,6 +143,9 @@ class SettingsPage:
         self.phones = PhonesPage(window)
         for group in self.phones.groups:
             self.pages["phone"].add(group)
+        self.vpn = VpnPage(window)
+        for group in self.vpn.groups:
+            self.pages["vpn"].add(group)
         self.backup = BackupPage(window)
         for group in self.backup.groups:
             self.pages["backup"].add(group)
@@ -552,7 +557,7 @@ class SettingsPage:
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
-        for part in (self.sites, self.device_groups, self.people, self.guest, self.phones):
+        for part in (self.sites, self.device_groups, self.people, self.guest, self.phones, self.vpn):
             part.show(data)
         self._offer_save()
 

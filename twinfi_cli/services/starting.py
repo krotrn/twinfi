@@ -16,9 +16,9 @@ from ..config import model, store, validate
 from ..core import fsutil, lock, log, output, paths
 from ..core.errors import HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from ..hw import capability, interfaces
-from ..net import channels, clients, nm, strategies
+from ..net import channels, clients, nm, strategies, vpnwall
 from ..net.strategies import StartContext, Strategy
-from ..net.strategies.base import DeviceRules
+from ..net.strategies.base import DeviceRules, VpnChoice
 from ..net.transaction import Transaction
 from ..schema import Config, ResumeOptions
 from ..state import HotspotState
@@ -220,6 +220,7 @@ def build_context(config: Config, opts: StartOptions, method: str, hardware: Har
         ipv6=bool(config.get("ipv6")),
         rules=DeviceRules.of(config),
         people=_people(config),
+        vpn=VpnChoice.of(config),
     )
 
 
@@ -244,12 +245,19 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         _wait_for_wifi(opts)
         opts = replace(opts, wait_sta=0.0)
     with lock.command_lock("start"):
+        by_someone = not (opts.automatic or opts.unattended)
         if opts.automatic:
             if paths.STOP_REQUEST.exists():
                 raise StopRequested("The hotspot was stopped with twinfi stop; not restarting it.")
         else:
             fsutil.remove(paths.STOP_REQUEST)
         lifecycle.reap_stale()
+        if opts.restart:
+            lifecycle.require_settings()
+        if by_someone:
+            lifecycle.begin_anew(opts)
+        else:
+            lifecycle.refuse_without_settings(opts)
         _end_passes(model.active_name(lifecycle.load_settings(opts)))
         config = lifecycle.load_settings(opts)
         generated = ensure_password(config)  # only ever the active profile's: the others have one
@@ -354,6 +362,7 @@ def _try_methods(
             output.warn(f"Your WiFi connection to '{ctx.sta_ssid}' will drop while the hotspot runs.")
         try:
             with Transaction() as tx:
+                tx.on_rollback("take down the VPN's rules", vpnwall.fall)  # first in, so last out
                 st = strategy.start(ctx, tx)
                 _keep_out(st, ctx.blocked, tx)
                 st.notes = _decision_notes(method, strategy, ctx, skipped, failures) + st.notes

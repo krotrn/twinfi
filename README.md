@@ -88,6 +88,8 @@ Verdict
   YouTube included.
 - **Guest network** with its own name and password, apart from your devices, and
   passwords of their own for people.
+- **Through your VPN**: all devices, or those you choose, use the VPN of this
+  computer, and have no internet while it is down.
 - **Groups of devices**, such as *Kids*, that are paused and limited together.
 - **Is it slow?** says why, and measures whether the internet or the hotspot is the
   slow part.
@@ -296,6 +298,8 @@ Settings:
 | `block_ads` | `yes`/`no` | Block the sites on the ad list (default `no`); easier with `twinfi sites ads on`, which downloads it |
 | `blocked_sites` | list | Sites and apps no device can use, such as `example.com, tiktok`; easier with `twinfi sites block` (see below) |
 | `client_blocked_sites` | `MAC=SITE+SITE` list | The same for one device, such as `aa:bb:cc:dd:ee:ff=tiktok+example.com` (see below) |
+| `vpn` | `off` (default), `auto` or an interface | The VPN of this computer that devices go through, or have no internet: `auto` is the one that is up. Easier with `twinfi vpn` (see below) |
+| `vpn_devices` | MAC list | The devices that go through it; empty: all (see below) |
 | `allowed_macs` | MAC list | Only these devices may join (see below) |
 | `blocked_macs` | MAC list | These devices may not join, even with the password (see below) |
 | `client_limits` | `MAC=KBPS` list | Speed limits per device, upload and download (see below) |
@@ -465,6 +469,44 @@ It needs hostapd and a card that can run two hotspot networks next to its WiFi
 connection, which many (most Intel ones among them) can't: `twinfi detect` says
 whether yours can. Guests get plain 20 MHz speed and IPv4, sites blocked for
 everyone are blocked for them, and a blocked device can't join it either.
+
+Send devices through a VPN this computer is connected to, also those that can't run
+one themselves, such as a TV:
+
+```bash
+sudo twinfi vpn on                   # every device, guests too, by the VPN that is up
+sudo twinfi vpn on wg0 --only tv     # this VPN, and only this device (while on, "on" keeps the choice)
+sudo twinfi vpn add tablet           # one more; remove tablet: past it again
+twinfi vpn                           # how it is now, and the VPNs there are
+sudo twinfi vpn off
+```
+
+While the VPN is down, or not connected yet, these devices have **no internet** (a kill
+switch): nothing they send goes out by this computer's own connection. Their DNS goes
+through the VPN too, to its own servers, or to Quad9 and Cloudflare if it names none.
+IPv6 isn't sent through it, so it is refused. The watcher puts right what another program
+breaks, and stops the hotspot if it can't. Only a program that empties the whole firewall
+(`nft flush ruleset`) also removes what keeps devices in, for the seconds until the
+watcher looks, or for good without a watcher; `sudo twinfi vpn` then says it isn't applied.
+
+twinfi doesn't connect the VPN: NetworkManager, `wg-quick`, OpenVPN or your VPN's own
+program does, and it has to be one with an interface, such as `wg0` or `tun0`
+(WireGuard, OpenVPN and most VPN apps). The connection your computer itself is online by,
+such as mobile data or PPPoE, isn't taken for one. An L2TP or PPTP VPN that carries all of
+this computer's traffic looks the same: it is only taken if NetworkManager connected it. If several are up, name one. Your VPN's own
+kill switch may refuse to forward for other devices: allow that there. With chosen
+devices, remember that one which changes its MAC address (see *Private Wi-Fi Address*
+below) isn't chosen any more, so it goes past the VPN; send every device to be sure.
+A chosen device has no internet on the guest network. This works with every method.
+
+If the settings are lost while such a hotspot runs (`config.json` is damaged or gone), it
+stays as it is, devices kept to the VPN, and nothing can be changed: put them back with
+`sudo twinfi restore FILE`, or run `sudo twinfi stop` and start again. Until then only the
+VPN they used counts, with the DNS servers it had. If that one is down or changed, or
+something needs a repair, the devices have no internet, and `twinfi vpn` says why. If the
+hotspot needs a restart, or a repair that other devices need too, it stops instead, and doesn't come back by itself. No hotspot starts by
+itself (at boot, after sleep, on schedule) while `config.json` is damaged, or gone after a
+hotspot that kept devices to a VPN; `twinfi status` and the app say so.
 
 Block ads, sites and apps, for everyone or for one device:
 
@@ -682,7 +724,7 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Settings**, in short pages: groups of devices that share limits, network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, passwords
-  for people, a guest network, control from a phone, blocked sites, profiles (create and delete), a backup of
+  for people, a guest network, control from a phone, a VPN for devices, blocked sites, profiles (create and delete), a backup of
   every setting, notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi

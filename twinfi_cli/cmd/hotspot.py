@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Dict, Optional
 
 from .. import units
@@ -27,17 +28,18 @@ def _options(args: Args) -> hotspot.StartOptions:
     )
 
 
-def _apply_overrides(args: Args) -> None:
+def _apply_overrides(args: Args, opts: hotspot.StartOptions) -> None:
     """``start --ssid/--password-stdin``: save to the active profile first (one pkexec prompt for the GUI)."""
     from .config import apply_settings, read_password_stdin
 
     settings: Dict[str, Optional[str]] = {}
     if args.ssid:
-        settings["ssid"] = args.ssid
+        settings["ssid"] = validate.ssid(args.ssid)
     if args.password_stdin:
-        settings["password"] = read_password_stdin()
+        settings["password"] = validate.password(read_password_stdin())
     if settings:
         hotspot.require_root("Changing the configuration")
+        hotspot.make_way(opts)
         apply_settings(settings, quiet=True)
 
 
@@ -64,7 +66,7 @@ def cmd_start(args: Args) -> int:
     if opts is None:
         output.info("No hotspot to restore after sleep.")
         return 0
-    _apply_overrides(args)
+    _apply_overrides(args, opts)
     return _start(opts, args.json)
 
 
@@ -110,7 +112,7 @@ def _start_options(args: Args) -> Optional[hotspot.StartOptions]:
     if not args.resume:
         return opts
     saved = _resume_marker()
-    return None if saved is None else hotspot.with_resume_options(opts, saved)
+    return None if saved is None else replace(hotspot.with_resume_options(opts, saved), unattended=True)
 
 
 def _report_start(result: hotspot.StartResult, watching: bool) -> None:
@@ -162,12 +164,13 @@ def cmd_stop(args: Args) -> int:
 
 def cmd_restart(args: Args) -> int:
     """Stop and start with what the hotspot was started with, and the active profile as it is now."""
+    hotspot.require_root("Restarting the hotspot")
     running = hotspot.current()
     cmd_stop(args)
     opts = _options(args)
     if running is not None:
         opts = hotspot.with_resume_options(opts, {**running.start_options, "profile": None})
-    return _start(opts, args.json)
+    return _start(replace(opts, restart=True), args.json)
 
 
 def cmd_run(args: Args) -> int:

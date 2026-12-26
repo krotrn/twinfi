@@ -13,14 +13,14 @@ from twinfi_cli.cmd import completion, detect, registry, service, usb
 from twinfi_cli.cmd import schedule as schedule_cmd
 from twinfi_cli.cmd.args import Args, from_namespace
 from twinfi_cli.core import fsutil, paths, shell
-from twinfi_cli.core.errors import TwinfiError
+from twinfi_cli.core.errors import SettingsLost, TwinfiError
 from twinfi_cli.core.shell import Result as shell_result
 from twinfi_cli.hw import capability, interfaces
 from twinfi_cli.hw import usb as hw_usb
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.hw.usb import USB_CHIPSET_DB, UsbWifiDevice
-from twinfi_cli.services import autostart, backup, guard
+from twinfi_cli.services import autostart, backup, guard, lifecycle
 from twinfi_cli.services import detect as detect_service
 from twinfi_cli.services import hotspot as hotspot_service
 
@@ -30,6 +30,112 @@ def run_cli(*argv: str) -> Tuple[int, str, str]:
     with redirect_stdout(out), redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
+
+
+# A command line of each command and action -> does it change settings, or the hotspot that runs?
+CHANGES = {
+    "detect": False,
+    "start": False,  # it has its own rules: lifecycle.make_way, refuse_without_settings
+    "start --ssid Mine": False,
+    "start --password-stdin": False,
+    "stop": False,  # these three are the ways out
+    "restore FILE": False,
+    "uninstall": False,
+    "restart": True,
+    "run": False,
+    "status": False,
+    "status --disconnect Phone": True,
+    "status --limit-client Phone --limit-kbps 5": True,
+    "status --use-profile Home": True,
+    "clients": False,
+    "clients list": False,
+    "clients disconnect Phone": True,
+    "clients unblock Phone": True,
+    "clients limit Phone 5": True,
+    "clients unlimit Phone": True,
+    "clients cap Phone 5MB": True,
+    "clients uncap Phone": True,
+    "clients guest": False,
+    "clients guest Phone 3h": True,
+    "clients pause Phone": True,
+    "clients resume Phone": True,
+    "clients downtime": False,
+    "clients downtime Phone off": True,
+    "clients address": False,
+    "clients address Phone": True,
+    "clients forward": False,
+    "clients forward Phone 80": True,
+    "clients unforward 80": True,
+    "clients screentime": False,
+    "clients screentime Phone 2h": True,
+    "clients name": False,
+    "clients name Phone Ana": True,
+    "sites": False,
+    "sites list": False,
+    "sites block example.com": True,
+    "sites unblock all": True,
+    "sites ads": False,
+    "sites ads on": True,
+    "sites ads update": True,
+    # phone.json is its own: phones can be kept out whatever became of the other settings.
+    "phone": False,
+    "phone show": False,
+    "phone on Phone": False,
+    "phone off": False,
+    "phone add Phone": False,
+    "phone remove Phone": False,
+    "phone password": False,
+    "phone serve": False,
+    "report FILE": False,
+    "groups": False,
+    "groups list": False,
+    "groups add Kids": True,
+    "groups remove Kids": True,
+    "groups pause Kids": True,
+    "groups resume Kids": True,
+    "groups downtime Kids off": True,
+    "groups screentime Kids off": True,
+    "groups block Kids example.com": True,
+    "groups unblock Kids all": True,
+    "people": False,
+    "people list": False,
+    "people show Ana": False,
+    "people add Ana": True,
+    "people remove Ana": True,
+    "guest": False,
+    "guest list": False,
+    "guest show": False,
+    "guest on": True,
+    "guest off": True,
+    "vpn": False,
+    "vpn list": False,
+    "vpn on": True,
+    "vpn off": True,
+    "vpn add Phone": True,
+    "vpn remove Phone": True,
+    "config": False,
+    "config --show-password": False,
+    "config --set ssid=Mine": True,
+    "config --password-stdin": True,
+    "config --generate-password": True,
+    "qr": False,
+    "profile": False,
+    "profile list": False,
+    "profile show": False,
+    "profile use Home": True,
+    "profile create Home": True,
+    "profile delete Home": True,
+    "enable": False,  # these four change when it starts, which is in none of twinfi's files
+    "disable": False,
+    "schedule off": False,
+    "update": False,
+    "backup": False,
+    "usage": False,
+    "why-slow": False,
+    "scan-usb": False,
+    "recommend": False,
+    "completion": False,
+}
 
 
 class CommandRegistryTests(unittest.TestCase):
@@ -50,6 +156,39 @@ class CommandRegistryTests(unittest.TestCase):
                 parser.parse_args([name] + (["list"] if name in ("clients", "profile") else [])).command, name
             )
 
+    def test_who_changes_settings_or_what_runs_is_known(self) -> None:
+        """Each command and action is here, as whoever changes something needs the settings to be there."""
+        parser = registry.build_parser()
+        for line, changes in CHANGES.items():
+            args = from_namespace(parser.parse_args(line.split()))
+            with self.subTest(line):
+                self.assertIs(registry.BY_NAME[args.command].changes(args), changes)
+        known = {" ".join(line.split()[:2]) for line in CHANGES} | {line.split()[0] for line in CHANGES}
+        for command in registry.COMMANDS:
+            self.assertIn(command.name, known)
+            p = argparse.ArgumentParser()
+            if command.arguments is not None:
+                command.arguments(p)
+            for subparsers in p._actions:
+                if isinstance(subparsers, argparse._SubParsersAction):
+                    for action in subparsers.choices:
+                        self.assertIn(f"{command.name} {action}", known)
+
+    def test_an_unknown_action_counts_as_a_change(self) -> None:
+        for name in ("clients", "sites", "groups", "people", "guest", "vpn", "profile"):
+            with self.subTest(name):
+                self.assertTrue(registry.BY_NAME[name].changes(Args(command=name, action="new")))
+
+    def test_a_command_without_the_settings_it_needs_does_not_run(self) -> None:
+        for line in ("people add Ana", "status"):
+            with (
+                self.subTest(line),
+                mock.patch.object(lifecycle, "require_settings", side_effect=SettingsLost()),
+                mock.patch.object(cli, "load_handler", return_value=lambda args: 0) as handler,
+            ):
+                code, _, err = run_cli(*line.split())
+                self.assertEqual((code, handler.called), (0, True) if line == "status" else (1, False), err)
+
     def test_every_shell_offered_has_a_script(self) -> None:
         from twinfi_cli.cmd.completion import GENERATORS
         from twinfi_cli.config import validate
@@ -58,9 +197,9 @@ class CommandRegistryTests(unittest.TestCase):
 
     def test_a_wrong_entry_fails(self) -> None:
         with self.assertRaises(AttributeError):
-            registry.load_handler(registry.Command("x", "", "status:nope"))
+            registry.load_handler(registry.Command("x", "", "status:nope", changes=lambda args: False))
         with self.assertRaises(TypeError):
-            registry.load_handler(registry.Command("x", "", "status:output"))  # a module
+            registry.load_handler(registry.Command("x", "", "status:output", changes=lambda args: False))  # a module
 
 
 class ArgsTests(unittest.TestCase):
