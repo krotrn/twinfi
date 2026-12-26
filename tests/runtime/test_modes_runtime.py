@@ -243,7 +243,8 @@ class NetworkManagerTest(RuntimeCase):
         phone that got no answer then ignores the hotspot for up to 2 minutes, unless its user taps on it again."""
         for _ in range(4):
             try:
-                return phone.join(timeout=30)
+                phone.join(timeout=30)
+                return
             except AssertionError:
                 phone.leave()
         phone.join(timeout=30)
