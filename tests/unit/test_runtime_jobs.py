@@ -23,6 +23,12 @@ class RuntimeJobsTest(unittest.TestCase):
         self.assertGreater(len(written), 20)
         self.assertEqual(run, Counter(written))
 
+    def test_what_a_job_sets_reaches_the_tests(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("sudo -E", workflow, "Ubuntu 26.04's sudo ignores it")
+        told = {name for names in re.findall(r"--preserve-env=(\S+)", workflow) for name in names.split(",")}
+        self.assertLessEqual(set(re.findall(r"\b(TWINFI_(?:RT|LAB)_\w+)(?:: |=)", workflow)), told)
+
 
 if __name__ == "__main__":
     unittest.main()
