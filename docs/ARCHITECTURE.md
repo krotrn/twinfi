@@ -430,7 +430,9 @@ command line, or in an editor that drops spaces; what OpenVPN's options are call
 asked of NetworkManager's own importer, by a temporary connection. `services/vpnfiles.py` keeps
 the certificates in `/etc/twinfi/vpn/NAME/` (root only), and in `NAME.json` what everyone may
 know. Its `Keeper` connects the wanted one from the watcher, without waiting for it and less
-often after each failure. The wall doesn't know where a VPN comes from.
+often after each failure. A command that connects one notes that in the record, with the VPN
+to go back to, and holds the command lock only before and after: whoever disconnects it
+meanwhile wins, and what a killed command leaves is settled by the `Keeper`. The wall doesn't know where a VPN comes from.
 
 The top of `vpnwall.py` lists each way past the VPN that was thought of, and what is done
 about it.

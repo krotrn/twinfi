@@ -26,7 +26,7 @@ class Result:
     ok: bool
     message: str
     stdout: str = ""
-    stderr: str = ""  # a success's warnings
+    stderr: str = ""  # its warnings, or what an error advises
     config: Optional[ConfigJson] = None  # from secrets()
     join: Optional[Join] = None  # from add_person() and show_person()
     phones: Optional[PhoneJson] = None  # from allow_phone() and what else is about the page for phones
@@ -48,6 +48,12 @@ def first_error(text: str) -> str:
 def warnings_in(stderr: str) -> List[str]:
     lines = (line.strip() for line in strip_ansi(stderr).splitlines())
     return [line.lstrip("⚠ ") for line in lines if line.startswith("⚠")]
+
+
+def hints_in(stderr: str) -> List[str]:
+    """What an error's text advises, but not what is for the terminal."""
+    after = strip_ansi(stderr).rpartition("✘")[2].splitlines()[1:]
+    return [line.strip() for line in after if line.startswith("     ") and "sudo " not in line]
 
 
 def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
@@ -163,7 +169,7 @@ class TwinfiBackend:
             reason = pkexec_failure(proc.returncode, proc.stderr)
             if reason:
                 return Result(False, reason)
-        return Result(False, first_error(proc.stderr or proc.stdout))
+        return Result(False, first_error(proc.stderr or proc.stdout), stderr=proc.stderr)
 
     def _changed(self, result: Result) -> Result:
         """Say so when the change waits for a restart."""
@@ -300,9 +306,9 @@ class TwinfiBackend:
 
     @staticmethod
     def _warned(result: Result) -> Result:
-        """Say what the CLI warns of, too."""
-        if result.ok:
-            result.message = " ".join([result.message, *warnings_in(result.stderr)])
+        """Say what the CLI warns of, too, or what it advises: such as the package that is missing."""
+        more = warnings_in(result.stderr) if result.ok else hints_in(result.stderr)
+        result.message = " ".join([result.message, *more])
         return result
 
     def turn_on_vpn(self, name: str, devices: Optional[Sequence[str]]) -> Result:

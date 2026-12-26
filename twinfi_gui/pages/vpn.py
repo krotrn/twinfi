@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Mapping, Tuple
+from typing import Callable, Dict, List, Mapping
 
 from gi.repository import Adw, Gtk
 
@@ -13,6 +13,7 @@ from ..compat import button_row, describe, esc, switch_row
 from ..helpers import (
     Choice,
     Choices,
+    FileState,
     device_title,
     other_profile_runs,
     vpn_files,
@@ -31,18 +32,23 @@ class FileRow:
         self.name, self._up, self._delete = name, False, delete
         self.switch = Gtk.Button(valign=Gtk.Align.CENTER)
         self.switch.connect("clicked", lambda *_: switch(name, not self._up))
+        self.stop = Gtk.Button(label="Stop Trying", valign=Gtk.Align.CENTER)
+        self.stop.connect("clicked", lambda *_: switch(name, False))
+        describe(self.stop, f"Stop trying to connect {name}")
         self.delete = Gtk.Button(valign=Gtk.Align.CENTER)
         self.delete.connect("clicked", lambda *_: self._clicked())
         self.row = Adw.ActionRow(title=esc(name))
+        self.row.add_suffix(self.stop)
         self.row.add_suffix(self.switch)
         self.row.add_suffix(self.delete)
         self._ask(False)
 
-    def show(self, up: bool, state: str) -> None:
-        self._up = up
-        self.row.set_subtitle(esc(state))
-        self.switch.set_label("Disconnect" if up else "Connect")
-        describe(self.switch, f"{'Disconnect' if up else 'Connect'} {self.name}")
+    def show(self, state: FileState) -> None:
+        self._up = state.up
+        self.row.set_subtitle(esc(state.about))
+        self.stop.set_visible(state.waits)
+        self.switch.set_label("Disconnect" if state.up else "Connect")
+        describe(self.switch, f"{'Disconnect' if state.up else 'Connect'} {self.name}")
 
     def _ask(self, sure: bool) -> None:
         self._asked = sure
@@ -140,14 +146,14 @@ class VpnPage:
             self._show_newcomers(vpn_newcomers(data), everyone=vpn["devices"] is None)
         self._show_files(vpn_files(data))
 
-    def _show_files(self, files: Mapping[str, Tuple[bool, str]]) -> None:
+    def _show_files(self, files: Mapping[str, FileState]) -> None:
         for gone in [name for name in self.file_rows if name not in files]:
             self.files.remove(self.file_rows.pop(gone).row)
-        for name, (up, state) in files.items():
+        for name, state in files.items():
             if name not in self.file_rows:
                 self.file_rows[name] = FileRow(name, self._switch_file, self._delete_file)
                 self.files.add(self.file_rows[name].row)
-            self.file_rows[name].show(up, state)
+            self.file_rows[name].show(state)
 
     def _show_options(self, data: Status) -> None:
         """The VPNs there are; without one in use, what was picked for when it is turned on stays."""

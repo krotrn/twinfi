@@ -152,3 +152,34 @@ class RedactorTests(unittest.TestCase):
         ):
             self.assertNotIn(name, hidden)
         self.assertRegex(hidden, r"192\.168\.42\.7 <mac 1> <name \d>\n")
+
+    def test_vpns_in_what_twinfi_and_openvpn_say(self) -> None:
+        for text, *names in (
+            ("pink wasn't added from a file. These were: red-fox, blue-cat", "pink", "red-fox", "blue-cat"),
+            ("Which VPN? red-fox, blue-cat", "red-fox", "blue-cat"),
+            ("Several VPNs are up (red-fox, blue-cat).", "red-fox", "blue-cat"),
+            ("The VPN red-fox isn't up.", "red-fox"),
+            ("This computer has a network interface red-fox already.", "red-fox"),
+            (json.dumps({"message": "A VPN can't be called \"Anna's VPN\"."}), "Anna"),
+            ("A VPN can't be called 'red fox'.", "red fox"),
+            ("[nl-01.example.net] Peer Connection Initiated with [AF_INET]9.9.9.9:1194", "nl-01"),
+            ("VERIFY ERROR: depth=0, error=x: CN=anna-home.example.net, serial=1", "anna-home"),
+        ):
+            with self.subTest(text):
+                hide = Redactor()
+                hide.learn(text)
+                for name in names:
+                    self.assertNotIn(name, hide(text))
+        hide = Redactor()
+        hide.learn("This computer has a network interface wlan0 already.")
+        self.assertEqual(hide("wlan0"), "wlan0")
+
+    def test_vpns_in_networkmanagers_messages(self) -> None:
+        for text in (
+            'vpn[0x5581,0a3517b8-7dd6-4a9d-be00-381bca6063dd,"red-fox"]: starting openvpn',
+            'vpn-connection[0x5581,0a3517b8-7dd6-4a9d-be00-381bca6063dd,"red-fox",0]: Saw the service appear',
+        ):
+            with self.subTest(text):
+                hide = Redactor()
+                hide.learn(text)
+                self.assertNotIn("red-fox", hide(text))

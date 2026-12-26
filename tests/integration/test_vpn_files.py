@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import os
 import shutil
 import stat
 import subprocess
@@ -15,8 +17,8 @@ from tests.integration import fakeworld
 from tests.integration.fakeworld import SavedVpn
 from tests.integration.test_vpn import VpnTestCase, watch_for
 from tests.unit.test_vpnfile import LOCKED, OVPN, WG, A, B
-from twinfi_cli.config import store
-from twinfi_cli.core import paths, shell
+from twinfi_cli.config import store, vpnfile
+from twinfi_cli.core import lock, paths, shell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import nmvpn
 from twinfi_cli.schema import TunnelJson
@@ -198,7 +200,30 @@ class ImportTests(VpnFileTestCase):
         self.assertEqual(nmvpn.received("wg0"), 92)
         self.assertIsNone(nmvpn.received("none"))
         with mock.patch("socket.socket", side_effect=OSError):
-            vpnfiles._knock("wg0")
+            vpnfiles._knock("wg0", "1.1.1.1")
+
+    def test_where_to_knock(self) -> None:
+        for allowed, address in (
+            ("0.0.0.0/0, ::/0", "1.1.1.1"),
+            ("0.0.0.0/1, 128.0.0.0/1", "1.1.1.1"),
+            ("192.168.1.0/24", "192.168.1.1"),
+            ("10.2.0.0/30", "10.2.0.1"),
+            ("10.2.0.2/32, 10.9.0.7/32", "10.9.0.7"),
+            ("::/0", None),
+        ):
+            with self.subTest(allowed):
+                vpn = vpnfile.read(WG.replace("0.0.0.0/0, ::/0", allowed))
+                assert isinstance(vpn, vpnfile.WireGuard)
+                self.assertEqual(vpnfiles._probe(vpn), address)
+        with mock.patch.object(nmvpn, "received", return_value=0):
+            self.assertNotIn("answered", self.add(WG.replace("0.0.0.0/0, ::/0", "::/0"), "six.conf"))
+
+    def test_everyone_sees_them_whatever_the_umask(self) -> None:
+        before = os.umask(0o077)
+        self.addCleanup(os.umask, before)
+        self.add(WG, "wg0.conf")
+        self.assertEqual(stat.S_IMODE(paths.VPN_DIR.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((paths.VPN_DIR / "wg0.json").stat().st_mode), 0o644)
 
     def test_all_a_wireguard_file_can_say(self) -> None:
         text = (
@@ -361,13 +386,112 @@ class ConnectTests(VpnFileTestCase):
         again.assert_called_once_with("home")
         self.assertEqual([(vpn.name, vpn.wanted) for vpn in vpnfiles.imported()], [("home", True)])
 
+    def test_a_wrong_password_for_the_vpn_a_profile_names(self) -> None:
+        """As after a restore: the settings name it, but the VPN isn't part of a backup."""
+        self.add()
+        self.twinfi_ok("vpn", "on", "home")
+        vpnfiles.delete_all()
+        self.update_world(vpn_fails="No valid secrets")
+        said = self.refused("vpn", "import", self.file(LOGIN), "--username", "me", "--password-stdin", stdin="no\n")
+        self.assertIn("refused the login", said)
+        self.assert_no_trace()
+        self.update_world(vpn_fails="")
+        self.add()
+
+    def test_cut_off_while_it_connects(self) -> None:
+        self.add(OVPN, "one.ovpn")
+        self.add(OVPN, "two.ovpn")
+        for name in ("one", "two"):  # another than the wanted one, and that one
+            with (
+                self.subTest(name),
+                mock.patch.object(nmvpn, "up", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                vpnfiles.connect(name)
+            self.assertEqual(
+                [(vpn.wanted, vpn.connecting) for vpn in vpnfiles.imported()], [(False, False), (True, False)]
+            )
+            self.assertEqual(self.world.get("vpns"), ["two"])
+
+        def stopped(name: str, _still: object) -> None:
+            vpnfiles.disconnect(name)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(nmvpn, "up", side_effect=stopped), self.assertRaises(KeyboardInterrupt):
+            vpnfiles.connect("one")
+        self.assertFalse(any(vpn.wanted for vpn in vpnfiles.imported()))
+
+    def test_cut_off_while_the_one_before_goes(self) -> None:
+        self.add(OVPN, "one.ovpn")
+        self.add(OVPN, "two.ovpn")
+        real = nmvpn.down
+
+        def down(name: str) -> None:
+            real(name)
+            if name == "two":
+                raise KeyboardInterrupt
+
+        with mock.patch.object(nmvpn, "down", side_effect=down), self.assertRaises(KeyboardInterrupt):
+            vpnfiles.connect("one")
+        self.assertEqual([vpn.name for vpn in vpnfiles.imported() if vpn.wanted], ["two"])
+        self.assertEqual(self.world.get("vpns"), ["two"])
+
+    def test_the_one_before_was_disconnected_too(self) -> None:
+        self.add(OVPN, "one.ovpn")
+        self.add(OVPN, "two.ovpn")
+
+        def refused(_name: str, _still: object) -> None:
+            vpnfiles.disconnect("two")
+            raise nmvpn.LoginRefused("no")
+
+        with mock.patch.object(nmvpn, "up", side_effect=refused), self.assertRaises(nmvpn.LoginRefused):
+            vpnfiles.connect("one")
+        self.assertFalse(any(vpn.wanted for vpn in vpnfiles.imported()))
+        self.assertEqual(self.world.get("vpns"), [])
+
+    def test_only_one_command_connects_it(self) -> None:
+        self.add()
+        with vpnfiles._at_work("home"):
+            self.assertIn("Another command is connecting the VPN home", self.refused("vpn", "connect", "home"))
+        self.assertNotIn("home", " ".join(path.name for path in paths.RUN_DIR.iterdir()))
+
+    def test_one_stopped_on_its_way_is_not_started_again(self) -> None:
+        self.add()
+
+        def arrives(name: str, _seconds: float) -> bool:
+            vpnfiles.disconnect(name)
+            return False
+
+        with mock.patch.object(nmvpn, "_arrives", side_effect=arrives):
+            self.assertIn("disconnected meanwhile", self.refused("vpn", "connect", "home"))
+        self.assertEqual(self.world.get("vpns"), [])
+
+    def test_refused_after_it_cut_another_off(self) -> None:
+        for name in ("home", "slow", "new"):
+            self.add(OVPN, f"{name}.ovpn")
+        self.twinfi_ok("vpn", "connect", "home")
+        real = nmvpn.up
+
+        def slow(name: str, _still: object) -> None:
+            with (
+                mock.patch.object(nmvpn, "up", side_effect=nmvpn.LoginRefused("no")),
+                self.assertRaises(nmvpn.LoginRefused),
+            ):
+                vpnfiles.connect("new")
+            real(name)
+
+        with mock.patch.object(nmvpn, "up", side_effect=slow), self.assertRaises(vpnfiles.Stopped):
+            vpnfiles.connect("slow")
+        self.assertEqual([vpn.name for vpn in vpnfiles.imported() if vpn.wanted], ["home"])
+        self.assertEqual(self.world.get("vpns"), ["home"])
+
     def test_disconnected_while_it_connects(self) -> None:
         self.add()
         self.twinfi_ok("vpn", "disconnect")
         real = nmvpn.up
         for command, fails in (("disconnect", False), ("disconnect", True), ("delete", False)):
 
-            def meanwhile(name: str, command: str = command, fails: bool = fails) -> None:
+            def meanwhile(name: str, _still: object, command: str = command, fails: bool = fails) -> None:
                 real(name)
                 self.twinfi_ok("vpn", command, name)
                 if fails:
@@ -424,7 +548,7 @@ class ConnectTests(VpnFileTestCase):
     def test_a_damaged_record_can_be_deleted(self) -> None:
         self.add()
         (paths.VPN_DIR / "home.json").write_text("{")
-        self.assertEqual(vpnfiles.named("home"), vpnfiles.Imported("home", "", "", False))
+        self.assertEqual(vpnfiles.named("home"), vpnfiles.Imported("home", "", [], False))
         (paths.VPN_DIR / "not a name.json").write_text("{}")
         self.assertEqual(len(vpnfiles.imported()), 1)
         self.twinfi_ok("vpn", "delete", "home")
@@ -478,7 +602,7 @@ class KeeperTests(VpnFileTestCase):
             while now < 3000:
                 keeper.look(now)
                 now += 5
-        self.assertEqual(tries, [0, 15, 45, 105, 225, 525, 1125, 1725, 2325, 2925])
+        self.assertEqual(tries, [0, 15, 45, 105, 225, *range(525, 3000, 300)])
 
     def test_it_brings_back_one_that_drops_and_no_other(self) -> None:
         self.add()
@@ -490,6 +614,62 @@ class KeeperTests(VpnFileTestCase):
         self.twinfi_ok("vpn", "disconnect")
         self.assertIsNone(keeper.look(10))
         self.assertEqual(self.world.get("vpns"), [])
+
+    def test_no_longer_wait_while_nothing_can_be_sent(self) -> None:
+        """Offline, NetworkManager refuses at once: when this computer is back, the VPN soon is."""
+        self.add()
+        nmvpn.down("home")
+        keeper = vpnfiles.Keeper()
+        with mock.patch.object(nmvpn, "start", return_value=False) as tried:
+            with self.assertLogs("twinfi_cli.services.vpnfiles", "WARNING") as logged:
+                for now in range(0, 600, 5):
+                    self.assertIsNone(keeper.look(now))
+            self.assertEqual((tried.call_count, len(logged.output)), (40, 1))
+        self.assertEqual(keeper.look(600), "home")
+
+    def test_one_disconnected_just_now_stays_so(self) -> None:
+        self.add()
+        nmvpn.down("home")
+        keeper = vpnfiles.Keeper()
+        with lock.command_lock("vpn"):  # the command that does so
+            self.assertIsNone(keeper.look(0))
+        real = vpnfiles._wanted
+        looks = iter([real(), None])  # and it is done right after the first look
+        with mock.patch.object(vpnfiles, "_wanted", side_effect=lambda: next(looks)):
+            self.assertIsNone(keeper.look(5))
+        self.assertEqual(self.world.get("vpns"), [])
+
+    def test_after_a_command_that_was_killed(self) -> None:
+        self.add(OVPN, "one.ovpn")
+        self.add(WG, "two.conf")
+        for back, connected, brought in (
+            ("one", False, ["one"]),
+            ("one", True, ["two"]),  # NetworkManager went on without the command
+            ("two", False, ["two"]),
+            ("gone", False, []),
+            (None, False, []),
+        ):
+            with self.subTest(back, connected=connected):
+                for vpn in vpnfiles.imported():
+                    vpnfiles._stop(vpn)
+                vpnfiles._write(dataclasses.replace(vpnfiles.named("two"), connecting=True, back=back))
+                if connected:
+                    nmvpn.up("two")
+                keeper = vpnfiles.Keeper()
+                with vpnfiles._at_work("two"):  # it is still at it, however long that takes
+                    self.assertIsNone(keeper.look(0))
+                    self.assertTrue(vpnfiles.named("two").connecting)
+                for now in (5, 10):
+                    keeper.look(now)
+                self.assertEqual([vpn.name for vpn in vpnfiles.imported() if vpn.wanted], brought)
+                self.assertEqual(self.world.get("vpns"), brought)
+                self.assertFalse(vpnfiles.named("two").connecting)
+
+    def test_a_killed_command_and_a_new_boot(self) -> None:
+        self.add()
+        vpnfiles._write(dataclasses.replace(vpnfiles.named("home"), wanted=False, connecting=True))
+        shutil.rmtree(paths.RUN_DIR)
+        self.assertEqual([vpn.name for vpn in vpnfiles._abandoned()], ["home"])
 
     def test_it_leaves_one_on_its_way(self) -> None:
         self.add()
@@ -547,6 +727,24 @@ class OthersTests(VpnFileTestCase):
         self.assertNotIn("alpine-cat", text)
         self.assertNotIn("vpn.example.com", text)
         self.assertIn("<vpn 1>", text)
+
+    def test_a_report_names_no_deleted_one_either(self) -> None:
+        more = "remote second.example 1194\n"
+        self.add(OVPN + more, "alpine-cat.ovpn")
+        self.assertNotIn("second.example", report.make())
+        self.twinfi_ok("vpn", "disconnect")
+        self.twinfi_ok("vpn", "delete", "alpine-cat")
+        self.refused("vpn", "import", str(self.root / "brown-dog.ovpn"))
+        self.refused("vpn", "import", str(self.root / "grey owl.conf"))
+        self.add(OVPN, "shown.ovpn")
+        self.refused("vpn", "connect", "pink-emu")
+        self.refused("vpn", "import", self.file(OVPN), "--name", "tailscale-newt")
+        self.update_world(vpn_fails="No valid secrets")
+        self.refused("vpn", "import", self.file(OVPN), "--name", "red-fox")
+        self.assertIn("Deleted the VPN alpine-cat", paths.LOG_PATH.read_text())
+        text = report.make()
+        for name in ("alpine-cat", "brown-dog", "grey owl", "pink-emu", "tailscale-newt", "red-fox"):
+            self.assertNotIn(name, text)
 
     def test_the_settings_do_not_change(self) -> None:
         before = store.load()

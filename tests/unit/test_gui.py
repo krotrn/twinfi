@@ -910,11 +910,11 @@ class BackendTests(unittest.TestCase):
         data = documents.status(vpns=[*vpns, vpn("tun0", True, False, False)])
         shown = helpers.vpn_files(data)
         self.assertEqual(list(shown), ["a", "b", "c"])
-        self.assertEqual(shown["a"], (True, "Connected"))
-        self.assertEqual(shown["b"], (False, "Connects when the hotspot runs"))
-        self.assertEqual(shown["c"], (False, "Not connected"))
+        self.assertEqual(shown["a"], (True, False, "Connected"))
+        self.assertEqual(shown["b"], (False, True, "Connects when the hotspot runs"))
+        self.assertEqual(shown["c"], (False, False, "Not connected"))
         data["hotspot"] = documents.hotspot()
-        self.assertIn("keeps trying", helpers.vpn_files(data)["b"][1])
+        self.assertIn("keeps trying", helpers.vpn_files(data)["b"].about)
 
     def test_vpn(self) -> None:
         off = documents.status(
@@ -1685,6 +1685,12 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(self.b.import_vpn("home", "client\nsecret").message, f"{said} It isn't connected yet.")
                 self.assertEqual(run.call_args[0][0][2:], ["vpn", "import", "-", "--name", "home"])
                 self.assertEqual(run.call_args[1]["input"], "client\nsecret")
+
+    def test_what_a_vpn_lacks_is_said(self) -> None:
+        said = "  ⚠  Left out: x\n  ✘  It can't.\n     Install the plugin: network-manager-openvpn\n     Then: sudo twinfi vpn on\n"
+        with mock.patch.object(subprocess, "run", return_value=completed(1, err=said)):
+            for result in (self.b.import_vpn("a", ""), self.b.connect_vpn("a")):
+                self.assertEqual(result.message, "It can't. Install the plugin: network-manager-openvpn")
 
     def test_guest_network_commands(self) -> None:
         join = {"ssid": "S", "password": "p4ssword", "hidden": False}

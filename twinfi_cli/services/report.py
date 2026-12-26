@@ -224,7 +224,7 @@ def _names() -> List[Tuple[str, List[str]]]:
     return [
         ("network", networks),
         ("name", names),
-        ("site", [*sites, *(vpn.server for vpn in vpns)]),
+        ("site", [*sites, *(server for vpn in vpns for server in vpn.servers)]),
         ("vpn", [vpn.name for vpn in vpns]),
     ]
 

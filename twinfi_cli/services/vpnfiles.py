@@ -9,6 +9,7 @@ One at most is wanted: the one connected last, until someone disconnects it.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -16,20 +17,22 @@ import shutil
 import socket
 import ssl
 import time
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 from .. import state as state_store
 from ..config import store
-from ..config.vpnfile import OpenVpn, VpnFile, valid_name
+from ..config.vpnfile import OpenVpn, VpnFile, WireGuard, valid_name
 from ..core import fsutil, lock, paths
-from ..core.errors import SetupError, UsageError
+from ..core.errors import SetupError, TwinfiError, UsageError
 from ..net import nmvpn, vpnlink
 
 ANSWER_SECONDS = 6.0  # how long a WireGuard server may take to answer
 # How long to wait after each try that failed: a wrong password tried too often locks some accounts.
-RETRY_SECONDS = (15.0, 30.0, 60.0, 120.0, 300.0, 600.0)
+RETRY_SECONDS = (15.0, 30.0, 60.0, 120.0, 300.0)
+SETTLE_SECONDS = 60.0  # how long a command that connected one waits to note it: a start may hold the lock
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +41,11 @@ logger = logging.getLogger(__name__)
 class Imported:
     name: str
     kind: str  # "openvpn" or "wireguard"; "" if its record is damaged
-    server: str
+    servers: List[str]
     wanted: bool  # connected while a hotspot runs, and again when it drops
     connecting: bool = False  # a command does so now, unless someone disconnects it meanwhile
+    back: Optional[str] = None  # then: the VPN that was wanted before, for when it comes to nothing
+    probe: Optional[str] = None  # an address that is reached through it, to see whether it works (WireGuard)
 
 
 class Stopped(SetupError):
@@ -77,24 +82,36 @@ def _read(name: str) -> Imported:
     except (OSError, ValueError):
         said = None
     record: Dict[object, object] = said if isinstance(said, dict) else {}
-    kind, server = record.get("kind"), record.get("server")
+    servers = record.get("servers")
+
+    def said_as_text(key: str) -> Optional[str]:
+        value = record.get(key)
+        return value if isinstance(value, str) else None
+
     return Imported(
         name=name,
-        kind=kind if isinstance(kind, str) else "",
-        server=server if isinstance(server, str) else "",
+        kind=said_as_text("kind") or "",
+        servers=[each for each in servers if isinstance(each, str)] if isinstance(servers, list) else [],
         wanted=record.get("wanted") is True,
         connecting=record.get("connecting") is True,
+        back=said_as_text("back"),
+        probe=said_as_text("probe"),
     )
 
 
 def _write(vpn: Imported) -> None:
-    record = {"kind": vpn.kind, "server": vpn.server, "wanted": vpn.wanted, "connecting": vpn.connecting}
+    record = {key: value for key, value in asdict(vpn).items() if key != "name"}
     fsutil.atomic_write(_record(vpn.name), json.dumps(record, indent=2) + "\n", mode=0o644)
 
 
-def _want(vpn: Imported, wanted: bool, connecting: bool = False) -> None:
-    if (vpn.wanted, vpn.connecting) != (wanted, connecting):
-        _write(replace(vpn, wanted=wanted, connecting=connecting))
+def _want(vpn: Imported, wanted: bool) -> None:
+    after = replace(vpn, wanted=wanted, connecting=False, back=None)
+    if after != vpn:
+        _write(after)
+
+
+def _wanted() -> Optional[Imported]:
+    return next((vpn for vpn in imported() if vpn.wanted), None)
 
 
 def named(name: Optional[str]) -> Imported:
@@ -135,18 +152,40 @@ def add(vpn: VpnFile, name: str) -> None:
     nmvpn.require_networkmanager()
     try:
         _make(vpn, name)
-        _write(Imported(name, vpn.kind, vpn.server, wanted=False))
+        probe = _probe(vpn) if not isinstance(vpn, OpenVpn) else None
+        _write(Imported(name, vpn.kind, vpn.servers, wanted=False, probe=probe))
     except BaseException:
         _forget(name)
         raise
 
 
+def _make_folder() -> None:
+    """The folder of the records, which everyone may read, whatever the umask."""
+    for folder in (paths.VPN_DIR.parent, paths.VPN_DIR):
+        if not folder.is_dir():
+            folder.mkdir(parents=True)
+            folder.chmod(0o755)
+
+
+def _probe(vpn: WireGuard) -> Optional[str]:
+    """An address that WireGuard sends through ``vpn``; None if there is no IPv4 one."""
+    own = {ipaddress.ip_interface(each).ip for each in vpn.addresses}
+    allowed = [ipaddress.ip_network(each) for peer in vpn.peers for each in peer.allowed if ":" not in each]
+    if any(ipaddress.ip_address(vpnlink.PROBE) in network for network in allowed):
+        return vpnlink.PROBE
+    for network in allowed:
+        for address in (network.network_address + i for i in range(1 if network.num_addresses > 1 else 0, 3)):
+            if address in network and address not in own:
+                return str(address)
+    return None
+
+
 def _make(vpn: VpnFile, name: str) -> None:
+    _make_folder()
     if not isinstance(vpn, OpenVpn):
         nmvpn.install(name, nmvpn.for_wireguard(name, vpn))
         return
     folder = _folder(name)
-    paths.VPN_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
     if folder.exists():
         shutil.rmtree(folder)  # of an import that was cut off: there is no record of it
     folder.mkdir(mode=0o700)
@@ -184,6 +223,12 @@ def _forget(name: str) -> None:
     fsutil.remove(_record(name))
 
 
+def take_back(name: str) -> None:
+    """Undo adding the VPN, even if devices are to go through one of that name: they had none before either."""
+    with lock.command_lock("vpn", SETTLE_SECONDS):
+        _forget(name)
+
+
 def delete(name: str) -> None:
     """Disconnect the VPN and delete all there is of it. UsageError while devices are to go through it.
     The caller holds the command lock."""
@@ -213,38 +258,101 @@ def connect(name: Optional[str]) -> Optional[str]:
     connected. LoginRefused, and it isn't tried again, but the one
     from before is; another SetupError, and it is, while a hotspot runs."""
     nmvpn.require_networkmanager()
-    with lock.command_lock("vpn"):
-        vpn = named(name)
-        before = next((each for each in imported() if each.wanted and each.name != vpn.name), None)
+    vpn = named(name)
+    with _at_work(vpn.name):
+        with lock.command_lock("vpn"):
+            vpn = named(vpn.name)
+            _begin(vpn)
+        try:
+            # without the lock: it may take a minute, and someone may change their mind
+            nmvpn.up(vpn.name, lambda: _read(vpn.name).connecting)
+        except BaseException as exc:  # also Ctrl-C
+            _settle(vpn.name, exc)
+            raise
+        _settle(vpn.name, None)
+    return _silence(vpn) if vpn.probe is not None else None
+
+
+def _working(name: str) -> Path:
+    return paths.RUN_DIR / f"vpn-{nmvpn.uuid_of(name)}.lock"  # not its name: a problem report lists the folder
+
+
+@contextmanager
+def _at_work(name: str) -> Iterator[None]:
+    """While a command connects the VPN: the kernel lets go of its file however the command ends. SetupError if
+    another does so already."""
+    paths.ensure_run_dir()
+    deadline = time.monotonic() + 1.0  # the watcher tries it for a moment, too
+    while (held := lock.try_hold(_working(name))) is None:
+        if time.monotonic() >= deadline:
+            raise SetupError(
+                f"Another command is connecting the VPN {name}.",
+                hints=[f"Or stop it: sudo twinfi vpn disconnect {name}"],
+            )
+        time.sleep(0.05)
+    with held:
+        yield
+
+
+def _abandoned() -> List[Imported]:
+    """Those whose command was killed while it connected them."""
+
+    def nobody_is_at_it(name: str) -> bool:
+        try:
+            held = lock.try_hold(_working(name))
+        except FileNotFoundError:
+            return True  # not even the folder: the computer was started since
+        if held is not None:
+            held.close()
+        return held is not None
+
+    return [vpn for vpn in imported() if vpn.connecting and nobody_is_at_it(vpn.name)]
+
+
+def _begin(vpn: Imported) -> None:
+    """Note that ``vpn`` is being connected, then stop the others. The caller holds the command lock."""
+    wanted = _wanted()
+    # the one wanted now, or until another command began to connect one
+    back = wanted.name if wanted is not None else next((vpn.back for vpn in imported() if vpn.connecting), None)
+    # Not wanted yet: else the watcher would connect it at the same time.
+    _write(replace(vpn, wanted=False, connecting=True, back=back))
+    try:
         for other in imported():
             if other.name != vpn.name:
                 _stop(other)
-        _want(vpn, False, connecting=True)  # not wanted yet: else the watcher would connect it at the same time
-    failed: Optional[SetupError] = None
-    try:
-        nmvpn.up(vpn.name)  # without the lock: it may take a minute, and someone may change their mind
-    except SetupError as exc:
-        failed = exc
-    with lock.command_lock("vpn"):
-        _settle(vpn.name, before, failed)
-    if failed is not None:
-        raise failed
-    return _silence(vpn) if vpn.kind == "wireguard" else None
+    except BaseException as exc:
+        _note_end(vpn.name, exc)
+        raise
 
 
-def _settle(name: str, before: Optional[Imported], failed: Optional[SetupError]) -> None:
-    """Note how connecting ended. Stopped if someone disconnected it meanwhile."""
+def _settle(name: str, failed: Optional[BaseException]) -> None:
+    with lock.command_lock("vpn", SETTLE_SECONDS):
+        _note_end(name, failed)
+
+
+def _note_end(name: str, failed: Optional[BaseException]) -> None:
+    """Note how connecting ended. Stopped if someone disconnected it meanwhile. The caller holds the command lock."""
     now = next((each for each in imported() if each.name == name), None)
+    cut_off = failed is not None and not isinstance(failed, SetupError)  # such as Ctrl-C
     if now is None or not (now.connecting or now.wanted):
-        if failed is None:
+        if failed is None or cut_off:
             nmvpn.down(name)
-        raise Stopped(f"The VPN {name} was disconnected meanwhile.")
-    refused = isinstance(failed, nmvpn.LoginRefused)
-    _want(now, not refused)
-    if refused and before is not None and _record(before.name).exists():
-        # as it was: the hotspot's devices may go through that one
-        _want(_read(before.name), True)
-        nmvpn.start(before.name)
+        if not cut_off:
+            raise Stopped(f"The VPN {name} was disconnected meanwhile.")
+        return
+    again = now.back == name
+    if not (isinstance(failed, nmvpn.LoginRefused) or (cut_off and not again)):
+        _want(now, True)
+        return
+    # As it was: the hotspot's devices may go through the one from before. Noted first, in case this is cut off too.
+    back = _read(now.back) if now.back is not None and not again and _record(now.back).exists() else None
+    if back is not None:
+        _want(back, True)
+    _want(now, False)
+    if cut_off:
+        nmvpn.down(name)  # NetworkManager goes on without the command
+    if back is not None:
+        nmvpn.start(back.name)
 
 
 def _silence(vpn: Imported) -> Optional[str]:
@@ -256,16 +364,16 @@ def _silence(vpn: Imported) -> Optional[str]:
                 f"{vpn.name} is on, but its server hasn't answered. If nothing loads: "
                 f"sudo twinfi vpn disconnect {vpn.name}"
             )
-        _knock(vpn.name)
+        _knock(vpn.name, vpn.probe or vpnlink.PROBE)
         time.sleep(0.5)
     return None
 
 
-def _knock(interface: str) -> None:
+def _knock(interface: str, address: str) -> None:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode())
-            probe.sendto(b"", (vpnlink.PROBE, 9))  # "discard": what matters is WireGuard's own greeting
+            probe.sendto(b"", (address, 9))  # "discard": what matters is WireGuard's own greeting
     except OSError:
         pass  # no way there: then no answer comes either
 
@@ -280,6 +388,9 @@ def disconnect(name: Optional[str]) -> str:
         name = on[0] if len(on) == 1 else None
     with lock.command_lock("vpn"):
         vpn = named(name)
+        for other in imported():
+            if other.back == vpn.name and other.name != vpn.name:
+                _write(replace(other, back=None))  # nor does it come back when that one can't be connected
         _stop(vpn)
     return vpn.name
 
@@ -296,20 +407,40 @@ class Keeper:
     def __init__(self) -> None:
         self._name = ""
         self._tries = 0
+        self._told = False
         self._next = float("-inf")
 
     def look(self, now: float) -> Optional[str]:
         """The name of the VPN if it is being connected now."""
-        vpn = next((each for each in imported() if each.wanted), None)
+        vpn = _wanted()
         if vpn is None or vpn.name != self._name or state_store.interface_exists(vpn.name):
-            self._name, self._tries, self._next = vpn.name if vpn is not None else "", 0, float("-inf")
-        if vpn is None or state_store.interface_exists(vpn.name) or now < self._next:
+            self._name = vpn.name if vpn is not None else ""
+            self._tries, self._told, self._next = 0, False, float("-inf")
+        down = vpn is not None and not state_store.interface_exists(vpn.name) and now >= self._next
+        if not down and not _abandoned():
             return None
-        if nmvpn.uuid_of(vpn.name) in nmvpn.active():
+        try:
+            with lock.command_lock("vpn", wait_seconds=0.0):  # someone may be disconnecting it
+                return self._connect(now)
+        except TwinfiError:
+            return None  # a command runs: look again next time
+
+    def _connect(self, now: float) -> Optional[str]:
+        for vpn in _abandoned():
+            # NetworkManager may have connected it nonetheless
+            _note_end(vpn.name, None if state_store.interface_exists(vpn.name) else InterruptedError())
+        wanted = _wanted()
+        if wanted is None or wanted.name != self._name or now < self._next:
+            return None  # another one than a moment ago
+        if state_store.interface_exists(wanted.name) or nmvpn.uuid_of(wanted.name) in nmvpn.active():
             return None  # on its way
+        if not nmvpn.start(wanted.name):
+            # nothing was sent, as when this computer is offline: no reason to wait longer each time
+            self._next = now + RETRY_SECONDS[0]
+            if not self._told:
+                logger.warning("NetworkManager doesn't connect the VPN %s", wanted.name)
+            self._told = True
+            return None
         self._next = now + RETRY_SECONDS[min(self._tries, len(RETRY_SECONDS) - 1)]
         self._tries += 1
-        if not nmvpn.start(vpn.name):
-            logger.warning("NetworkManager doesn't connect the VPN %s", vpn.name)
-            return None
-        return vpn.name
+        return wanted.name
