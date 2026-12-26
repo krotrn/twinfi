@@ -206,7 +206,7 @@ class PrivilegeTests(unittest.TestCase):
                     os.setuid(0)
                     left.append(0)
                 except PermissionError:
-                    pass
+                    pass  # as it should be: what was root can't be root again
                 status = Path("/proc/self/status").read_text()
                 os.write(writer, json.dumps([left, "NoNewPrivs:\t1" in status]).encode())
             finally:

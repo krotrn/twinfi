@@ -445,15 +445,16 @@ def _be_the_web_side(listener: socket.socket, tls: ssl.SSLContext, root: socket.
     try:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_DFL)
-        os.dup2(os.open(os.devnull, os.O_RDONLY), 0)  # what tells the root side that whoever started it is gone
+        with open(os.devnull, "rb") as nothing:
+            os.dup2(nothing.fileno(), 0)  # what tells the root side that whoever started it is gone
         # It reads the page's files, which may be where only root can: twinfi in /root, say.
         server = phoneweb.PhoneServer(listener, tls, _Line(root).ask, lambda ip: phoneweb.mac_of(ip, interface))
         phoneweb.drop_privileges()
         server.serve_forever()
-    except BaseException as exc:  # noqa: BLE001 - never go on as a copy of the root side
+    except Exception as exc:  # noqa: BLE001 - said here, as nothing else would
         sys.stderr.write(f"The page for phones ended: {type(exc).__name__}: {exc}\n")
         sys.stderr.flush()
-    finally:
+    finally:  # never go on as a copy of the root side
         os._exit(1)
 
 
