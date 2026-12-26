@@ -10,7 +10,9 @@ name: Runtime
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "docs-theme/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "docs-theme/**"]
   workflow_dispatch:
 
 permissions:
@@ -25,38 +27,34 @@ jobs:
     name: Runtime (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Each on a computer of its own, all at once. test_runtime_jobs.py checks that every runtime test is in one.
+    # Each on a computer of its own, all at once, and all about as long: fewer would take longer than the
+    # packages' builds, more would only wait for a free runner. test_runtime_jobs.py checks that every
+    # runtime test is in one.
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: hotspot
-            tests: hotspot.HotspotTest hotspot.SecurityTest hotspot.LiveSettingsTest hotspot.CrashTest
+            tests: >-
+              hotspot.HotspotTest hotspot.SecurityTest hotspot.LiveSettingsTest hotspot.CrashTest
+              system.WatcherTest system.SleepTest
           - name: access
-            tests: hotspot.BlockTest hotspot.PeopleTest hotspot.IsolationTest hotspot.PauseTest devices.WhoMayJoinTest
-          - name: guests and IPv6
-            tests: hotspot.GuestNetworkTest hotspot.Ipv6Test hotspot.SpeedLimitTest
-          - name: sites and ports
-            tests: devices.SitesTest devices.GroupsTest devices.ForwardsTest
-          - name: limits
-            tests: devices.DataCapTest devices.TimesTest devices.IdleStopTest
-          - name: VPN
-            tests: vpn.WireGuardTest
-            packages: wireguard-tools conntrack
-          - name: VPN files
-            tests: vpn.VpnFileTest
-            packages: wireguard-tools conntrack openvpn openssl network-manager network-manager-openvpn
-          - name: phone page and backup
-            tests: phone.PhonePageTest system.BackupTest system.ReportTest
+            tests: >-
+              hotspot.BlockTest hotspot.PeopleTest hotspot.IsolationTest hotspot.PauseTest devices.WhoMayJoinTest
+              system.BackupTest system.ReportTest
+          - name: guests, ports and phone page
+            tests: hotspot.GuestNetworkTest hotspot.Ipv6Test hotspot.SpeedLimitTest devices.ForwardsTest phone.PhonePageTest
             packages: openssl
-          - name: service and schedule
-            tests: system.BootServiceTest system.WatcherTest system.ScheduleTest
-          - name: firewalld
-            tests: system.FirewalldTest
-            packages: firewalld
-          - name: Wi-Fi and hotspot
-            tests: modes.WifiTest modes.FiveGhzTest modes.NetworkManagerTest
-            packages: network-manager
+          - name: sites and limits
+            tests: devices.SitesTest devices.GroupsTest devices.DataCapTest devices.TimesTest devices.IdleStopTest
+          - name: VPN
+            tests: vpn.WireGuardTest vpn.VpnFileTest
+            packages: wireguard-tools conntrack openvpn openssl network-manager network-manager-openvpn
+          - name: service and update
+            tests: system.BootServiceTest system.ScheduleTest upgrade.UpgradeTest
+          - name: Wi-Fi and firewalld
+            tests: modes.WifiTest modes.FiveGhzTest modes.NetworkManagerTest system.FirewalldTest
+            packages: network-manager firewalld
           - name: two channels
             tests: modes.OwnChannelTest
             channels: "2"
@@ -107,6 +105,16 @@ jobs:
       - name: Check the lab
         run: sudo --preserve-env=TWINFI_RT_BIN TWINFI_RUNTIME=1 "$(command -v python)" -m unittest -v tests.runtime.test_hotspot_runtime.LabTest
 
+      # What someone who updates to this version has.
+      - name: Get the latest release
+        if: contains(matrix.tests, 'UpgradeTest')
+        run: |
+          tag=$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | awk -F/ 'NR == 1 { print $3 }')
+          git fetch --depth 1 origin tag "$tag"
+          mkdir "$RUNNER_TEMP/release"
+          git archive "$tag" | tar -x -C "$RUNNER_TEMP/release"
+          echo "TWINFI_RT_OLD=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+
       - name: Runtime tests
         run: |
           names=()
@@ -154,3 +162,29 @@ jobs:
       - name: Tear down the lab
         if: always()
         run: sudo tests/runtime/teardown.sh
+
+  # Where systemd isn't: a container of the distribution, which its own init starts and which shares this
+  # computer's virtual radios.
+  init:
+    name: Runtime (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: OpenRC on Alpine
+            distribution: alpine
+          - name: runit on Void
+            distribution: void
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Get the kernel's virtual radios
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"
+
+      - name: Test the service, the watcher and sleep
+        run: sudo tests/runtime/init/run.sh ${{ matrix.distribution }} tests.runtime.test_init_runtime

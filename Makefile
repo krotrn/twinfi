@@ -48,7 +48,7 @@ typecheck: _require-dev
 # Same shellcheck/actionlint versions as CI (needs Docker).
 lint-ci:
 	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -s sh get.sh twinfi_cli/data/twinfi-sleep twinfi_cli/data/twinfi.runit panel/install.sh tests/runtime/udhcpc.sh
-	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh packaging/rpm/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh tests/runtime/installed_files.sh tests/panel/session.sh tests/panel/prepare.sh tests/panel/checks.sh tests/panel/gnome.sh tests/panel/plasma.sh
+	docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x install.sh scripts/hardware_check.sh packaging/arch/ci-build.sh packaging/arch/ci-repo.sh packaging/deb/ci-build.sh packaging/rpm/ci-build.sh tests/runtime/setup.sh tests/runtime/teardown.sh tests/runtime/installed_files.sh tests/runtime/init/run.sh tests/runtime/init/inside.sh tests/panel/session.sh tests/panel/prepare.sh tests/panel/checks.sh tests/panel/gnome.sh tests/panel/plasma.sh
 	docker run --rm -v "$(CURDIR):/repo" -w /repo rhysd/actionlint:1.7.12
 
 fmt: _require-dev

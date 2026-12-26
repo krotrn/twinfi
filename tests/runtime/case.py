@@ -31,6 +31,7 @@ from tests.runtime.lab import (
     scrub,
     twinfi_binary,
     twinfi_processes,
+    unit_is,
 )
 from twinfi_cli.schema import ClientJson, HotspotJson, StartJson, Status
 
@@ -48,7 +49,7 @@ def set_up() -> None:
     if not ENV_FILE.exists():
         raise RuntimeError(f"TWINFI_RUNTIME=1 but {ENV_FILE} is missing: run tests/runtime/setup.sh first")
     for unit in ("twinfi.service", "twinfi-on.timer"):  # they start a hotspot meanwhile, and the tests turn them off
-        if run(["systemctl", "is-enabled", "--quiet", unit], check=False).returncode == 0:
+        if unit_is("enabled", unit):
             raise RuntimeError(f"{unit} is on: first run twinfi disable and twinfi schedule off")
     keep_own_settings()
 
@@ -91,14 +92,15 @@ class RuntimeCase(unittest.TestCase):
 
     def service(self, unit: str, on: bool = True) -> None:
         """Start or stop a service of this computer; after the test it runs again, or doesn't, as before."""
-        ran = run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+        ran = unit_is("active", unit)
         self.addCleanup(run, ["systemctl", "start" if ran else "stop", unit], check=False)
         run(["systemctl", "start" if on else "stop", unit])
 
     # ── twinfi ────────────────────────────────────────────────────────────────
 
     def twinfi(self, *args: str, check: bool = True, input: Optional[str] = None) -> subprocess.CompletedProcess[str]:
-        return run([twinfi_binary(), *args], check=check, input=input, env=self.twinfi_env, timeout=120)
+        # Not from the sources: 0.15.0 and older, when installed, would run what is in the current directory.
+        return run([twinfi_binary(), *args], check=check, input=input, env=self.twinfi_env, timeout=120, cwd="/")
 
     def configure(self, **settings: str) -> None:
         """A new profile: the lab's network on the lab's radio, with the class's settings and ``settings``."""

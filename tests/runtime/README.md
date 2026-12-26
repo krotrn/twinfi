@@ -54,10 +54,21 @@ phone and lets it go on; another device, a guest and the network outside can't o
 | ---- | -------------- |
 | `BootServiceTest` | `twinfi enable`: the service starts the hotspot, brings it back after hostapd is killed, and stops it. |
 | `WatcherTest` | A hotspot whose interface is gone comes back. |
+| `SleepTest` | Before sleep a hotspot that nothing watches is stopped, and it is back after with its options; a watched one is its watcher's. |
 | `ScheduleTest` | The schedule starts and stops the hotspot, also by systemd's timer; `off` leaves none. |
 | `BackupTest` | Phones join with the passwords they know after everything was lost and restored. |
 | `ReportTest` | A problem report has no names, passwords or addresses. |
 | `FirewalldTest` | A hotspot with guests, a blocked site and a forwarded port through firewalld, which is as before after the stop. |
+
+`test_upgrade_runtime.py`: `UpgradeTest`: from the latest release to this version with `install.sh`.
+A hotspot stays up through it, is still brought back when its interface goes, and stops whole; names,
+blocked devices, the password and the boot service are as before.
+
+`test_init_runtime.py`: `InitServiceTest`: `twinfi enable` without systemd, with OpenRC on Alpine and
+runit on Void. The service starts the hotspot, brings it back, leaves a stopped one alone, and goes
+without ending it; pm-utils' sleep hook. `init/run.sh` runs it in a container of the distribution,
+which its own init starts and which uses this computer's network and radios (needs Docker, and no lab set up):
+`sudo tests/runtime/init/run.sh alpine tests.runtime.test_init_runtime`.
 
 `test_modes_runtime.py`, with this computer on a Wi-Fi network itself:
 
@@ -85,6 +96,10 @@ sudo tests/runtime/setup.sh
 sudo TWINFI_RUNTIME=1 .venv/bin/python -m unittest -v tests.runtime.test_hotspot_runtime
 sudo ./install.sh  # the boot service runs the installed twinfi
 sudo TWINFI_RUNTIME=1 TWINFI_RT_BIN=/usr/local/bin/twinfi .venv/bin/python -m unittest -v tests.runtime.test_system_runtime
+# the update: the latest release's sources in a directory of their own
+git worktree add --detach ../twinfi-release "$(git tag --sort=-v:refname | head -n 1)"
+sudo TWINFI_RUNTIME=1 TWINFI_RT_BIN=/usr/local/bin/twinfi TWINFI_RT_OLD="$(realpath ../twinfi-release)" \
+    .venv/bin/python -m unittest -v tests.runtime.test_upgrade_runtime
 sudo tests/runtime/teardown.sh
 ```
 

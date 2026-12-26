@@ -18,8 +18,12 @@ class RuntimeJobsTest(unittest.TestCase):
             for name in re.findall(r"^class (\w+Test)\(", file.read_text(encoding="utf-8"), re.MULTILINE)
         ]
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        run = Counter(name for line in re.findall(r"^ +tests: (.*)$", workflow, re.MULTILINE) for name in line.split())
+        lists = re.findall(r"^ +tests: (?:>-\n)?((?:.*\n)(?: +\w+\.\w.*\n)*)", workflow, re.MULTILINE)
+        run = Counter(name for tests in lists for name in tests.split())
         run["hotspot.LabTest"] += 1  # first in every job
+        run["init.InitServiceTest"] += workflow.count(
+            "run.sh ${{ matrix.distribution }} tests.runtime.test_init_runtime"
+        )
         self.assertGreater(len(written), 20)
         self.assertEqual(run, Counter(written))
 

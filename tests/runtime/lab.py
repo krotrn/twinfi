@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 LAB_DIR = Path("/run/twinfi-runtime")
 ENV_FILE = LAB_DIR / "env"
 
+SYSTEMD = Path("/run/systemd/system").is_dir()  # else services are looked after by another init
 INET = "twinfi-inet"  # the fake internet's namespace
 SSID = "twinfi-runtime"
 PASSWORD = "correct-horse-battery"
@@ -41,6 +42,7 @@ def run(
     timeout: float = 60,
     input: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
+    cwd: Optional[str] = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``argv``; with ``check``, a non-zero exit fails the test with its output."""
     proc = subprocess.run(
@@ -50,6 +52,7 @@ def run(
         text=True,
         timeout=timeout,
         env={**os.environ, **(env or {})},
+        cwd=cwd,
     )
     if check and proc.returncode != 0:
         raise CommandFailed(
@@ -187,6 +190,8 @@ class Phone:
         """Start wpa_supplicant and give it one network, as a phone's settings would over its control
         interface. ``key_mgmt`` "SAE" is WPA3 only (with protected frames), "NONE" an open network."""
         self.stop_supplicant()
+        self.log.touch()
+        to_file = "-f = " in run(["wpa_supplicant", "-h"], check=False).stdout  # Alpine's can't, and prints its help
         self.conf.write_text(f"ctrl_interface=DIR={self.ctrl_dir}\nupdate_config=0\n", encoding="utf-8")
         self.sh(
             "wpa_supplicant",
@@ -199,8 +204,7 @@ class Phone:
             str(self.conf),
             "-P",
             str(self.pidfile),
-            "-f",
-            str(self.log),
+            *(["-f", str(self.log)] if to_file else []),
             "-t",
             "-d",
         )
@@ -492,7 +496,12 @@ def twinfi_processes() -> Dict[int, str]:
 
 
 def active_units() -> List[str]:
-    return [unit for unit in UNITS if run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0]
+    return [unit for unit in UNITS if unit_is("active", unit)]
+
+
+def unit_is(state: str, unit: str) -> bool:
+    """``state``: active or enabled."""
+    return SYSTEMD and run(["systemctl", f"is-{state}", "--quiet", unit], check=False).returncode == 0
 
 
 def _remove_iptables_rules() -> None:
@@ -509,7 +518,7 @@ def _remove_iptables_rules() -> None:
 
 def scrub(lab: Lab, snapshot: Snapshot) -> None:
     """Remove what a failed test left, so the next one starts clean (its own checks have run)."""
-    for unit in UNITS:
+    for unit in UNITS if SYSTEMD else ():
         run(["systemctl", "stop", unit], check=False)
     for pid in twinfi_processes():
         try:
