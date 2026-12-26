@@ -768,6 +768,8 @@ class ServiceCommandTests(unittest.TestCase):
         self.enable("openrc")
         self.assertFalse(paths.STOP_REQUEST.exists())  # a watcher that waits after a stop goes on
         self.assertIn('command="/opt/twinfi/bin/twinfi"', service.OPENRC_SCRIPT.read_text())
+        # Gentoo's and Alpine's names for it: `need` with one that isn't there would refuse the start.
+        self.assertRegex(service.OPENRC_SCRIPT.read_text(), r"(?m)^    want NetworkManager networkmanager$")
         self.assertTrue(self.sh.called("rc-update", "add", "twinfi", "default"))
         self.assertTrue(service.PM_SLEEP_HOOK.exists())
         self.disable("openrc")

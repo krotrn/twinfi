@@ -8,6 +8,7 @@ supervisor="supervise-daemon"
 respawn_delay=10
 
 depend() {
-    need NetworkManager
-    after net
+    # As Gentoo and Artix call it, and as Alpine does. OpenRC refuses a start that needs one it doesn't have.
+    want NetworkManager networkmanager
+    after net NetworkManager networkmanager
 }
