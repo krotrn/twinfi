@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import json
 import os
 import signal
 import socket
+import tempfile
 import threading
 import unittest
 import unittest.mock as mock
+from contextlib import redirect_stderr
+from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, cast
 
 from tests import documents
 from tests.support import as_root, isolate_paths
 from twinfi_cli.config import model, store
 from twinfi_cli.core import paths, shell
-from twinfi_cli.core.errors import SetupError, UsageError
+from twinfi_cli.core.errors import SetupError, TwinfiError, UsageError
+from twinfi_cli.net import phoneweb
 from twinfi_cli.services import phone
 from twinfi_cli.services.phone import Desk
 from twinfi_cli.state import HotspotState
@@ -330,19 +336,225 @@ class LineTests(unittest.TestCase):
 
         self.ends(web_side)
 
+    def answered(self, answer: bytes) -> Dict[str, object]:
+        """What the web side makes of the root side's ``answer``."""
+        ours, theirs = socket.socketpair()
+        with ours, theirs:
+            theirs.sendall(answer)
+            with mock.patch.object(phone, "_end_with"):
+                found = phone._Line(ours).ask({"op": "knock"})
+            self.assertEqual(json.loads(theirs.recv(1024)), {"op": "knock"})
+        return found
+
+    def test_an_answer_that_is_none(self) -> None:
+        self.assertEqual(self.answered(b'{"ok": true}\n'), {"ok": True})
+        self.assertEqual(self.answered(b"[]\n")["code"], 500)
+
+
+def a_hotspot() -> HotspotState:
+    return HotspotState(
+        method="hostapd",
+        base_interface="wlo1",
+        ap_interface="wlo1_ap",
+        ssid="Net",
+        channel=6,
+        band="bg",
+        same_channel_required=True,
+    )
+
+
+class RootSideTests(unittest.TestCase):
+    """The side that may do things: what comes from the other one is anything a phone's owner can think of."""
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        phone.save(on=True, devices=[PHONE])
+        self.st = a_hotspot()
+        self.web, self.root = socket.socketpair()
+        read, self.watcher = os.pipe()
+        self.stdin = open(read)  # noqa: SIM115 - closed below
+        for end in (self.web, self.root, self.stdin):
+            self.addCleanup(end.close)
+        self.asked: List[Mapping[str, object]] = []
+        self.current: Optional[HotspotState] = self.st
+        self.web.settimeout(5)
+        for patch in (
+            mock.patch("sys.stdin", self.stdin),
+            mock.patch.object(phone, "CHECK_SECONDS", 0.05),
+            mock.patch("twinfi_cli.services.hotspot.current", side_effect=lambda: self.current),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def answer(self, asked: Mapping[str, object]) -> Dict[str, object]:
+        self.asked.append(asked)
+        return {"n": len(self.asked)}
+
+    def runs(self) -> threading.Thread:
+        desk = mock.Mock(answer=self.answer)
+        side = threading.Thread(target=phone._answer_until_done, args=(self.root, desk, self.st), daemon=True)
+        side.start()
+        return side
+
+    def ended(self, side: threading.Thread) -> None:
+        side.join(5)
+        self.assertFalse(side.is_alive(), "it goes on")
+
+    def test_requests_however_they_come(self) -> None:
+        side = self.runs()
+        self.web.sendall(b'{"op": "kno')
+        threading.Event().wait(0.1)
+        self.assertEqual(self.asked, [])
+        self.web.sendall(b'ck"}\n{"op": "status"}\n')
+        answers = b""
+        while answers.count(b"\n") < 2:
+            answers += self.web.recv(1024)
+        self.assertEqual(answers, b'{"n": 1}\n{"n": 2}\n')
+        self.assertEqual(self.asked, [{"op": "knock"}, {"op": "status"}])
+        os.close(self.watcher)
+        self.ended(side)
+
+    def test_what_is_no_request(self) -> None:
+        for line in (b"", b"no JSON", b"[1]", b'"text"', b"\xff\xfe", b"[" * 60000):
+            with self.subTest(line[:10]):
+                self.assertEqual(phone._asked(line), {})
+        self.assertEqual(phone._asked(b'{"op": "knock"}'), {"op": "knock"})
+
+    def test_a_line_that_never_ends(self) -> None:
+        sender = threading.Thread(target=self.web.sendall, args=(b"x" * (phone._MAX_LINE + 1),), daemon=True)
+        sender.start()
+        with self.assertRaisesRegex(SetupError, "ended"):
+            phone._answer_until_done(self.root, mock.Mock(), self.st)
+        sender.join(5)
+
+    def test_the_other_side_is_gone(self) -> None:
+        self.web.close()
+        with self.assertRaisesRegex(SetupError, "ended"):
+            phone._answer_until_done(self.root, mock.Mock(), self.st)
+
+    def test_it_ends_when_it_is_not_wanted(self) -> None:
+        def turned_off() -> None:
+            phone.save(on=False, devices=[PHONE])
+
+        def stopped() -> None:
+            self.current = None
+
+        def started_again() -> None:
+            self.current = a_hotspot()
+            self.current.started_at = "later"
+
+        for change in (turned_off, stopped, started_again):
+            with self.subTest(change.__name__):
+                phone.save(on=True, devices=[PHONE])
+                self.current = self.st
+                side = self.runs()
+                threading.Event().wait(0.15)
+                self.assertTrue(side.is_alive())
+                change()
+                self.ended(side)
+        os.close(self.watcher)
+
+
+class ServeTests(unittest.TestCase):
+    """A page that can't come up says why, there and in ``twinfi phone``."""
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        self.st = a_hotspot()
+        phone.save(on=True, devices=[PHONE])
+        phone.set_password(PASSWORD)
+        for patch in (
+            mock.patch("twinfi_cli.services.hotspot.current", side_effect=lambda: self.st),
+            mock.patch("signal.signal"),
+            mock.patch.object(phone, "ensure_certificate"),
+            mock.patch.object(phone, "tls_context"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def problem(self) -> str:
+        with redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(phone.serve("twinfi"), 1)
+        found = phone.problem() or ""
+        self.assertIn(found, said.getvalue())
+        return found
+
+    def test_without_a_hotspot(self) -> None:
+        with (
+            mock.patch("twinfi_cli.services.hotspot.current", return_value=None),
+            self.assertRaisesRegex(TwinfiError, "not running"),
+        ):
+            phone.serve("twinfi")
+
+    def test_without_a_password(self) -> None:
+        paths.PHONE_PASSWORD.unlink()
+        self.assertIn("no password", self.problem())
+
+    def test_without_an_address(self) -> None:
+        with mock.patch.object(phone, "ip_of", return_value=None):
+            self.assertIn("no address yet", self.problem())
+
+    def test_a_port_that_is_taken(self) -> None:
+        with mock.patch.object(phone, "ip_of", return_value="192.168.42.1"):
+            for number, word in ((errno.EADDRINUSE, "Another program uses port"), (errno.EACCES, "denied")):
+                with (
+                    self.subTest(word),
+                    mock.patch.object(phoneweb, "listen", side_effect=OSError(number, os.strerror(number))),
+                ):
+                    self.assertIn(word, self.problem())
+
+
+class ChildTests(unittest.TestCase):
+    """The watcher's end of ``twinfi phone serve``."""
+
+    def child(self, does: str) -> phone.Child:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        program = Path(folder.name, "twinfi")
+        program.write_text(f"#!/bin/sh\n{does}\n")
+        program.chmod(0o755)
+        return phone.Child(str(program))
+
+    def test_it_ends_when_its_input_does(self) -> None:
+        child = self.child('[ "$*" = "phone serve" ] || exit 3; read _; exit 0')
+        self.assertIsNone(child.poll())
+        child.stop()
+        self.assertEqual(child.poll(), 0)
+
+    def test_one_that_stays_is_ended(self) -> None:
+        child = self.child("exec sleep 60")
+        with mock.patch.object(phone, "CHECK_SECONDS", 0.1):
+            child.stop()
+        self.assertEqual(child.poll(), -signal.SIGTERM)
+
+
+class OverviewTests(unittest.TestCase):
+    def test_blocked_devices_are_listed_once(self) -> None:
+        """Those of the settings and of the hotspot, and not one that is connected still."""
+        isolate_paths(self)
+        config = store.load()
+        model.set_field(config, "blocked_macs", f"{OTHER},{TV}")
+        store.save(config)
+        status = documents.status(
+            hotspot=documents.hotspot(blocked=[OTHER, "aa:bb:cc:dd:ee:03", PHONE]),
+            clients=[documents.client(mac=PHONE)],
+        )
+        status["config"]["device_names"] = {OTHER: "Console"}
+        with mock.patch("twinfi_cli.services.hotspot.status", return_value=status):
+            found = phone._devices(PHONE)
+        listed = [(device["name"], device["you"], device["blocked"]) for device in found]
+        blocked = [("Console", False, True), (TV, False, True), ("aa:bb:cc:dd:ee:03", False, True)]
+        self.assertEqual(listed, [(PHONE, True, False), *blocked])
+
+    def test_a_guest_network_without_an_answer(self) -> None:
+        for printed in ("", "no JSON", "[]", '{"problem": null}'):
+            self.assertEqual(phone._guest_message(printed), "The guest network is on")
+
 
 class ProblemTests(unittest.TestCase):
     def test_why_the_page_cannot_be_opened(self) -> None:
         isolate_paths(self)
-        st = HotspotState(
-            method="hostapd",
-            base_interface="wlo1",
-            ap_interface="wlo1_ap",
-            ssid="Net",
-            channel=6,
-            band="bg",
-            same_channel_required=True,
-        )
+        st = a_hotspot()
         with mock.patch("twinfi_cli.services.hotspot.current", return_value=st):
             self.assertIsNone(phone.problem())  # off
             phone.save(on=True, devices=[PHONE])
