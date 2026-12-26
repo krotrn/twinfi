@@ -199,6 +199,36 @@ jobs:
           path: gui-screenshots/
           if-no-files-found: ignore
 
+  # The runner has Chrome.
+  phone-page:
+    name: Phone page in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Test it at a phone's size
+        run: |
+          python -m pip install playwright
+          python -m unittest -v tests.browser.test_phone_page
+        env:
+          TWINFI_BROWSER: google-chrome
+          TWINFI_SCREENSHOTS: phone-page-screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: phone-page-screenshots
+          path: phone-page-screenshots/
+          if-no-files-found: ignore
+
   # The panel switches in the desktops they are for, on a virtual screen, with a stand-in command.
   panel:
     name: Panel in ${{ matrix.name }}
