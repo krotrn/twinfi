@@ -78,7 +78,8 @@ jobs:
           sudo apt-get update
           # shellcheck disable=SC2086 # a list
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils $PACKAGES
+            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils \
+            wireless-regdb $PACKAGES
           # Off until a test starts them.
           sudo systemctl stop firewalld NetworkManager 2>/dev/null || true
         env:
