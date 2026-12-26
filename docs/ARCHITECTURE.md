@@ -760,7 +760,8 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   with wpa_supplicant and reach a fake internet behind a veth pair. They cover
   what devices may do (joining, blocking, limits, times, sites, ports, guests),
   a VPN with real servers, the page for phones, the boot service, watcher and
-  schedule, firewalld, and a hotspot next to a Wi-Fi connection by every method,
+  schedule, sleep, firewalld, an update from the latest release, OpenRC and runit in
+  containers of Alpine and Void, and a hotspot next to a Wi-Fi connection by every method,
   and check that stop leaves the computer as it was. Skipped unless
   `TWINFI_RUNTIME=1`; the CI workflow `runtime.yml` runs them on every pull
   request, in jobs side by side, with twinfi installed by `install.sh`. `tests/runtime/README.md` says how to run them on your computer.

@@ -57,7 +57,7 @@ load_hwsim() {
 # The phys hwsim created, in the order of its radios.
 hwsim_phys() {
     local radio
-    for radio in $(find /sys/devices/virtual/mac80211_hwsim -mindepth 1 -maxdepth 1 -name 'hwsim*' -printf '%f\n' | sort -V); do
+    for radio in $(basename -a /sys/devices/virtual/mac80211_hwsim/hwsim* | sort -V); do
         ls "/sys/devices/virtual/mac80211_hwsim/$radio/ieee80211"
     done
 }
@@ -68,7 +68,9 @@ netdev_of() {
 
 mkdir -p "$LAB"
 load_hwsim
-udevadm settle || true
+if command -v udevadm >/dev/null 2>&1; then # not in a container (init/)
+    udevadm settle || true
+fi
 
 mapfile -t PHYS < <(hwsim_phys)
 if [ "${#PHYS[@]}" -ne 4 ]; then
@@ -150,7 +152,7 @@ ip netns exec twinfi-inet dnsmasq --conf-file=/dev/null --no-hosts --no-resolv -
 
 # This computer's own resolver asks it for its names. (Without systemd-resolved, make
 # it the first nameserver in /etc/resolv.conf.)
-if systemctl is-active --quiet systemd-resolved; then
+if [ -d /run/systemd/system ] && systemctl is-active --quiet systemd-resolved; then
     resolvectl dns "$UP_IF" "$DNS_V4"
     resolvectl domain "$UP_IF" "~twinfi.test"
 fi

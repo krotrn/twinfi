@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from tests.runtime.case import RuntimeCase, runtime, set_up, tear_down
-from tests.runtime.lab import PASSWORD, SSID, ap_interface, inet, json_document, run, wait_until
+from tests.runtime.lab import PASSWORD, SSID, ap_interface, inet, json_document, run, stays_false, unit_is, wait_until
 from twinfi_cli.schema import HotspotJson, PersonJson
 
 setUpModule = set_up
@@ -36,9 +36,6 @@ class SystemCase(RuntimeCase):
     def started_again(self, before: str) -> bool:
         now = self.status()["hotspot"]
         return now is not None and now["started_at"] != before
-
-    def unit_is_active(self, unit: str) -> bool:
-        return run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
 
 
 @runtime
@@ -65,7 +62,7 @@ class BootServiceTest(SystemCase):
         self.online(self.phone, self.hotspot())
 
         self.twinfi("disable")
-        self.assertFalse(self.unit_is_active("twinfi.service"))
+        self.assertFalse(unit_is("active", "twinfi.service"))
         self.assertFalse(self.status()["autostart"]["enabled"])
         self.stop_and_check()
 
@@ -76,14 +73,56 @@ class WatcherTest(SystemCase):
 
     def test_the_hotspot_comes_back_after_its_interface_is_gone(self) -> None:
         self.online(self.phone, self.start())
-        self.assertTrue(self.unit_is_active("twinfi-watch.service"))
+        self.assertTrue(unit_is("active", "twinfi-watch.service"))
         started = self.hotspot()["started_at"]
         run(["iw", "dev", ap_interface(self.lab), "del"])
         wait_until(lambda: self.started_again(started), UP, "a new start")
         self.phone.leave()
         self.online(self.phone, self.hotspot())
         self.stop_and_check()
-        self.assertFalse(self.unit_is_active("twinfi-watch.service"))
+        self.assertFalse(unit_is("active", "twinfi-watch.service"))
+
+
+@runtime
+class SleepTest(SystemCase):
+    """What runs before and after sleep, as systemd does it. (A virtual machine can't sleep.)"""
+
+    HOOK = "/usr/lib/systemd/system-sleep/twinfi-sleep"
+
+    def sleep(self) -> None:
+        run([self.HOOK, "pre", "suspend"])
+
+    def wake(self) -> None:
+        run([self.HOOK, "post", "suspend"])
+
+    def test_a_hotspot_nothing_watches(self) -> None:
+        """It is stopped before, and started again after with the options it had."""
+        self.configure(method="nmcli")  # which isn't there: only the option starts one
+        self.twinfi("start", "--method", "hostapd")
+        run(["systemctl", "stop", "twinfi-watch.service"])
+        self.online(self.phone, self.hotspot())
+        self.sleep()
+        self.assertFalse(self.running())
+        self.assert_nothing_left()
+        self.wake()
+        wait_until(self.running, UP, "the hotspot after waking")
+        self.phone.leave()
+        self.online(self.phone, self.hotspot())
+        self.stop_and_check()
+        self.sleep()
+        self.wake()
+        self.assertTrue(stays_false(self.running, 5), "waking started one that was off")
+
+    def test_one_that_is_watched(self) -> None:
+        """It is left to its watcher, which brings it back when the card comes back without it."""
+        started = self.start()["started_at"]
+        self.sleep()
+        self.assertEqual(self.hotspot()["started_at"], started)
+        run(["iw", "dev", ap_interface(self.lab), "del"])  # as drivers do
+        self.wake()
+        wait_until(lambda: self.started_again(started), UP, "a new start")
+        self.online(self.phone, self.hotspot())
+        self.stop_and_check()
 
 
 @runtime
@@ -100,7 +139,7 @@ class ScheduleTest(SystemCase):
         wait_until(self.running, UP, "the schedule to start the hotspot")
         self.online(self.phone, self.hotspot())
         for timer in ("twinfi-on.timer", "twinfi-off.timer"):
-            self.assertTrue(self.unit_is_active(timer), timer)
+            self.assertTrue(unit_is("active", timer), timer)
 
         self.twinfi("schedule", self.window(timedelta(hours=2), timedelta(hours=3)))
         wait_until(lambda: not self.running(), UP, "the schedule to stop it")
@@ -108,7 +147,7 @@ class ScheduleTest(SystemCase):
 
         self.twinfi("schedule", "off")
         self.assertEqual(list(Path("/etc/systemd/system").glob("twinfi-o*")), [])
-        self.assertFalse(self.unit_is_active("twinfi-on.timer"))
+        self.assertFalse(unit_is("active", "twinfi-on.timer"))
 
     def test_a_timer_starts_it(self) -> None:
         """Not twinfi's own command, but systemd at the time that was set."""
