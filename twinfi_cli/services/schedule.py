@@ -75,9 +75,19 @@ def info() -> ScheduleJson:
     return {"on": schedule.on, "off": schedule.off, "days": schedule.days} if schedule else None
 
 
+def leave_to_nixos() -> None:
+    """TwinfiError on NixOS. Asked before looking for the binary to start, which is in the Nix store there."""
+    if paths.NIXOS.exists():
+        raise TwinfiError(
+            "NixOS takes timers from the system's configuration only.",
+            hints=["Run `twinfi start` and `twinfi stop` from systemd.services there, each with its own startAt."],
+        )
+
+
 def install(schedule: Schedule, binary: str) -> None:
     """Install and start the timers for ``schedule``, replacing any earlier ones; if systemd
     won't take them, nothing is left behind. Root."""
+    leave_to_nixos()
     remove()
     paths.SYSTEMD_UNIT_DIR.mkdir(parents=True, exist_ok=True)
     try:

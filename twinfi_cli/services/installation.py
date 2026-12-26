@@ -1,8 +1,8 @@
 """How this copy of twinfi was installed, and the latest release.
 
 `twinfi update` and `twinfi uninstall` go through the same route the install
-took: the pacman repository, the .deb (PPA or release asset), the .rpm, install.sh
-(source, under PREFIX/lib/twinfi) or pip. Downloads come from GitHub releases;
+took: the pacman repository, the .deb (PPA or release asset), the .rpm (COPR or
+release asset), install.sh (source, under PREFIX/lib/twinfi), Nix or pip. Downloads come from GitHub releases;
 release assets are checked against the release's SHA256SUMS.
 """
 
@@ -41,7 +41,7 @@ EXTRA_FILES = (
 
 @dataclass(frozen=True)
 class Installation:
-    method: str  # "pacman", "deb", "rpm", "source" (install.sh), "checkout" (git) or "pip"
+    method: str  # "pacman", "deb", "rpm", "nix", "source" (install.sh), "checkout" (git) or "pip"
     root: Path  # the directory holding twinfi_cli
 
     @property
@@ -51,6 +51,8 @@ class Installation:
 
 
 def detect(root: Path = PACKAGE_ROOT) -> Installation:
+    if root.is_relative_to("/nix/store"):
+        return Installation("nix", root)
     if root.name == "twinfi" and root.parent.name == "lib":
         return Installation("source", root)
     if (root / ".git").exists():
@@ -148,6 +150,11 @@ def install_script(inst: Installation, version: str, dest: Path) -> Path:
 
 def uses_ppa() -> bool:
     return "/krotrn/apsta/" in shell.out(["apt-cache", "policy", "twinfi"])
+
+
+def from_copr() -> bool:
+    """Whether the installed .rpm was built by COPR, so that dnf has its repository."""
+    return "Copr" in shell.out(["rpm", "-q", "--queryformat", "%{VENDOR}", "twinfi"])
 
 
 def without_pacman_repo(text: str) -> str:

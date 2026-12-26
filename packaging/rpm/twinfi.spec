@@ -17,8 +17,8 @@ Requires:       NetworkManager
 Requires:       NetworkManager-wifi
 Requires:       iw
 Requires:       iproute
-# tc: speed limits.
-Requires:       iproute-tc
+# tc: speed limits. On openSUSE it is in iproute2.
+Requires:       (iproute-tc or iproute2)
 Requires:       usbutils
 Requires:       pciutils
 Requires:       hicolor-icon-theme
@@ -34,11 +34,22 @@ Recommends:     gtk4
 Recommends:     libadwaita
 Recommends:     python3-qrcode
 Recommends:     polkit
+# The same on openSUSE.
+Recommends:     python3-gobject-Gdk
+Recommends:     typelib(Gtk) = 4.0
+Recommends:     typelib(Adw) = 1
+Recommends:     pkexec
 
 # Everything is in a directory of its own, not in site-packages: those belong to one
-# Python version, and this package is for every Fedora release.
+# Python version, and this package is for every Fedora and openSUSE release.
 %global appdir %{_datadir}/%{name}
 %global restart_service /run/twinfi-restart-service
+
+# openSUSE has the same directories, but no macros for them.
+%{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
+%{!?bash_completions_dir:%global bash_completions_dir %{_datadir}/bash-completion/completions}
+%{!?zsh_completions_dir:%global zsh_completions_dir %{_datadir}/zsh/site-functions}
+%{!?fish_completions_dir:%global fish_completions_dir %{_datadir}/fish/vendor_completions.d}
 
 %description
 twinfi broadcasts a Wi-Fi hotspot while the computer stays connected to its own

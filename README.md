@@ -11,7 +11,7 @@
 twinfi is a command-line tool and GTK 4 desktop app for Linux that shares your
 internet over a Wi-Fi hotspot while the same Wi-Fi card stays connected to
 your Wi-Fi network (AP+STA mode). It works with NetworkManager, hostapd and
-dnsmasq on Ubuntu, Debian, Fedora, Arch and other distributions.
+dnsmasq on Ubuntu, Debian, Fedora, openSUSE, Arch, NixOS and other distributions.
 
 `nmcli device wifi hotspot` takes over your WiFi card and drops your
 connection. Most modern cards can actually be a client and an access point at
@@ -114,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/krotrn/twinfi/main/get.sh | sh
 ```
 
 It uses the package below for your distribution (pacman repository, PPA, or
-the release `.deb` on Debian or `.rpm` on Fedora), and installs from source when there is none,
+the release `.deb` on Debian or `.rpm` on Fedora and openSUSE), and installs from source when there is none,
 with the dependencies from your package manager. It also installs `hostapd`
 and `dnsmasq`, and the desktop app's libraries when you're in a graphical
 session. Run it again to update. Options go after `sh -s --`, e.g.
@@ -159,6 +159,58 @@ every Fedora release. Then:
 ```bash
 sudo dnf install ./twinfi-*.noarch.rpm
 ```
+
+### openSUSE (Tumbleweed, Leap 16)
+
+The same `twinfi-*.noarch.rpm` from the
+[latest release](https://github.com/krotrn/twinfi/releases/latest). It isn't
+signed; the release's `SHA256SUMS` has its checksum.
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./twinfi-*.noarch.rpm
+```
+
+### NixOS
+
+Try it with `nix run github:krotrn/twinfi -- detect`. To install it, add the flake
+and its module to your system's `flake.nix`:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.twinfi.url = "github:krotrn/twinfi";
+  inputs.twinfi.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, twinfi, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        twinfi.nixosModules.default
+        {
+          programs.twinfi.enable = true;
+          programs.twinfi.startAtBoot = true;  # instead of `twinfi enable`
+        }
+      ];
+    };
+  };
+}
+```
+
+Update it with `nix flake update twinfi` and `sudo nixos-rebuild switch`. NixOS keeps
+services in its configuration, so `twinfi enable`, `twinfi schedule` and `twinfi update`
+don't change anything there and say what to set instead. With
+`networking.nftables.enable`, the firewall must also let devices reach this computer
+for an address: `twinfi start` names the interface to allow.
+
+With Nix on another distribution, install it for the whole computer:
+
+```bash
+sudo nix profile add --profile /nix/var/nix/profiles/default github:krotrn/twinfi
+sudo /nix/var/nix/profiles/default/bin/twinfi enable   # start the hotspot at boot
+```
+
+`twinfi enable` and `twinfi schedule` refuse to use a copy in a user's own profile: that
+user could replace what root then starts.
 
 ### From source (any distribution)
 
@@ -670,11 +722,12 @@ polkit. It's remembered for a few minutes, so you aren't asked on every click.
 **Requirements.** The packages above install everything. From source, install
 your distribution's GTK bindings:
 
-| Distribution           | Packages                                                               |
-| ---------------------- | ---------------------------------------------------------------------- |
-| Ubuntu / Debian / Mint | `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-qrcode`                |
-| Fedora                 | `python3-gobject gobject-introspection gtk4 libadwaita python3-qrcode` |
-| Arch                   | `python-gobject gtk4 libadwaita python-qrcode`                         |
+| Distribution           | Packages                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| Ubuntu / Debian / Mint | `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-qrcode`                                    |
+| Fedora                 | `python3-gobject gobject-introspection gtk4 libadwaita python3-qrcode`                     |
+| openSUSE               | `python3-gobject python3-gobject-Gdk typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 python3-qrcode` |
+| Arch                   | `python-gobject gtk4 libadwaita python-qrcode`                                             |
 
 It works with libadwaita 1.1 / GTK 4.6 and newer, and uses newer libadwaita
 features when your system has them. CI checks it on Ubuntu 22.04, Debian 12,
@@ -855,7 +908,7 @@ group on its own channel when the card supports it. See
 
 Any Linux distribution with NetworkManager, `iw` and `iproute2`, and
 Python 3.10 or newer. There are packages for Ubuntu and Pop!\_OS (PPA),
-Debian, Fedora and Arch Linux, a package on PyPI, and an installer for everything else. CI
+Debian, Fedora, openSUSE and Arch Linux, a Nix flake, a package on PyPI, and an installer for everything else. CI
 tests Ubuntu 22.04 and 24.04, Debian 12, Fedora and Arch.
 
 ### Can I control the hotspot from the system tray?

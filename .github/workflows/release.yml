@@ -301,3 +301,35 @@ jobs:
       - name: Upload with dput
         if: env.GPG_PRIVATE_KEY != ''
         run: dput "$PPA" packaging/deb/out/*_source.changes
+
+  copr:
+    name: Build in COPR
+    needs: [verify, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: fedora:latest
+    env:
+      COPR_API_CONFIG: ${{ secrets.COPR_API_CONFIG }}
+      COPR: ${{ vars.COPR || 'krotrn/twinfi' }}
+    steps:
+      - name: Skip without COPR token
+        if: env.COPR_API_CONFIG == ''
+        run: echo "::notice::COPR_API_CONFIG not set; skipping COPR build"
+
+      - name: Install copr-cli
+        if: env.COPR_API_CONFIG != ''
+        run: dnf install -y --setopt=install_weak_deps=False copr-cli
+
+      - name: Download source package
+        if: env.COPR_API_CONFIG != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-source
+          path: srpm
+
+      # It waits for the build, and fails if one Fedora release's does.
+      - name: Build
+        if: env.COPR_API_CONFIG != ''
+        run: |
+          (umask 077 && printf '%s\n' "$COPR_API_CONFIG" > "$RUNNER_TEMP/copr")
+          copr-cli --config "$RUNNER_TEMP/copr" build "$COPR" srpm/*.src.rpm

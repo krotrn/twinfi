@@ -1,6 +1,6 @@
 name: Packages
 
-# Builds the Arch, Debian/Ubuntu and Fedora packages and checks that they install.
+# Builds the Arch, Debian/Ubuntu, Fedora/openSUSE and Nix packages and checks that they install.
 # Runs on pull requests and main, and is called by release.yml, which
 # publishes the artifacts built here.
 
@@ -135,7 +135,7 @@ jobs:
           python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
 
   rpm:
-    name: Build Fedora package
+    name: Build Fedora/openSUSE package
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: fedora:latest
@@ -164,7 +164,14 @@ jobs:
         with:
           name: rpm-package
           if-no-files-found: error
-          path: packaging/rpm/out/*.rpm
+          path: packaging/rpm/out/*.noarch.rpm
+
+      - name: Upload source package
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-source
+          if-no-files-found: error
+          path: packaging/rpm/out/*.src.rpm
 
   rpm-install:
     name: Install .rpm on ${{ matrix.image }}
@@ -198,3 +205,66 @@ jobs:
           PYTHONPATH=/usr/share/twinfi python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
           twinfi uninstall --yes
           test ! -e /usr/share/twinfi
+
+  rpm-opensuse:
+    name: Build and install .rpm on ${{ matrix.image }}
+    needs: rpm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["opensuse/tumbleweed", "opensuse/leap:16.0"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          zypper --non-interactive install --no-recommends git-core tar gzip findutils gawk rpm-build \
+            systemd-rpm-macros python3 python3-jeepney desktop-file-utils
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/rpm/ci-build.sh
+
+      # The release has one package for both, built on Fedora.
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-package
+          path: rpm
+
+      - name: Install and smoke test
+        run: |
+          zypper --non-interactive install --recommends --allow-unsigned-rpm ./rpm/*.rpm
+          twinfi --version
+          twinfi completion bash > /dev/null
+          twinfi config --json > /dev/null
+          test -f /usr/lib/systemd/system/twinfi.service
+          test -f /usr/share/polkit-1/actions/com.github.twinfi.policy
+          test -f /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg
+          cd /  # not the checkout's modules
+          PYTHONPATH=/usr/share/twinfi python3 -c "import twinfi_gui.app"
+          twinfi uninstall --yes
+          test ! -e /usr/share/twinfi
+
+  nix:
+    name: Build Nix package and test it on NixOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31.10.6
+
+      # In a virtual machine, with simulated Wi-Fi: packaging/nix/test.nix.
+      - name: Build and test
+        run: nix flake check --print-build-logs

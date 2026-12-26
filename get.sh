@@ -6,6 +6,7 @@
 # Arch and derivatives: the twinfi pacman repository.
 # Ubuntu and derivatives: the PPA (the release .deb when the PPA has no build).
 # Debian and derivatives: the release .deb, checked against SHA256SUMS.
+# Fedora and openSUSE: the release .rpm, checked the same way.
 # Everything else, and whenever no package is available: dependencies from
 #   the distribution, then install.sh from the latest release into /usr/local.
 #
@@ -23,6 +24,7 @@ set -eu
 REPO=krotrn/twinfi
 LATEST="https://github.com/$REPO/releases/latest/download"
 ARCH_REPO="https://github.com/$REPO/releases/download/arch-repo"
+SUSE_GUI="python3-gobject python3-gobject-Gdk typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 python3-qrcode"
 OS_RELEASE=${TWINFI_OS_RELEASE:-/etc/os-release}  # tests point this at fixtures
 
 DRY_RUN=0
@@ -35,7 +37,7 @@ say() { printf '  %s  %s\n' "$1" "$2"; }
 die() { say "✘" "$*" >&2; exit 1; }
 
 usage() {
-    sed -n '2,20s/^# \{0,1\}//p' "$0" 2>/dev/null || echo "See https://github.com/$REPO#install"
+    sed -n '2,21s/^# \{0,1\}//p' "$0" 2>/dev/null || echo "See https://github.com/$REPO#install"
 }
 
 run() {  # run <command...>: run it, or print it with --dry-run
@@ -48,7 +50,11 @@ run() {  # run <command...>: run it, or print it with --dry-run
 
 as_root() {
     # shellcheck disable=SC2086  # $SUDO is empty or one word
-    run $SUDO "$@"
+    run $SUDO "$@" || case $1/$? in
+        # zypper did it, but: reboot or restart needed, a repository skipped, a scriptlet failed.
+        zypper/102 | zypper/103 | zypper/106 | zypper/107) ;;
+        *) return 1 ;;
+    esac
 }
 
 fetch() {  # fetch <url> <file>
@@ -80,7 +86,7 @@ release_asset() {  # release_asset <awk regex> <example>: name of the latest rel
 
 # ── Detection ────────────────────────────────────────────────────────────────
 
-family() {  # arch | ubuntu | debian | fedora | suse | alpine | void | unknown
+family() {  # arch | ubuntu | debian | fedora | suse | alpine | void | nixos | unknown
     for id in ${ID:-} ${ID_LIKE:-}; do
         case $id in
             arch | archarm | manjaro* | endeavouros | cachyos) echo arch; return ;;
@@ -90,6 +96,7 @@ family() {  # arch | ubuntu | debian | fedora | suse | alpine | void | unknown
             opensuse* | suse | sles) echo suse; return ;;
             alpine) echo alpine; return ;;
             void) echo void; return ;;
+            nixos) echo nixos; return ;;
         esac
     done
     echo unknown
@@ -173,22 +180,36 @@ install_deb() {
     as_root apt-get install -y "$package"
 }
 
-install_rpm() {
+install_rpm() {  # install_rpm <family>
     # An earlier install from source would hide the package's commands and service.
     if [ -d /usr/local/lib/twinfi ] || [ -d /usr/local/lib/apsta ]; then
         say "→" "twinfi is installed from source here; updating that"
         return 1
     fi
     release_package '^twinfi-.*\.noarch\.rpm$' twinfi-VERSION-1.noarch.rpm || return 1
-    if ! as_root dnf install -y --setopt=install_weak_deps=False "$package"; then
+    optional="hostapd dnsmasq python3-jeepney nftables"
+    if [ "$1" = suse ]; then
+        # The package has no signature; its checksum was checked.
+        set -- zypper --non-interactive install --no-recommends --allow-unsigned-rpm
+        optional_install="zypper --non-interactive install"
+        gui="$SUSE_GUI pkexec"
+    else
+        set -- dnf install -y --setopt=install_weak_deps=False
+        optional_install="dnf install -y"
+        gui="python3-gobject gtk4 libadwaita python3-qrcode polkit"
+    fi
+    if ! as_root "$@" "$package"; then
         # The source install would hide the package that is there.
-        rpm -q twinfi >/dev/null 2>&1 && die "dnf could not update twinfi."
+        rpm -q twinfi >/dev/null 2>&1 && die "Could not update the twinfi package."
         return 1
     fi
-    optional="hostapd dnsmasq python3-jeepney nftables"
-    want_gui && optional="$optional python3-gobject gtk4 libadwaita python3-qrcode polkit"
+    # Apart: zypper installs nothing at all when it doesn't know one of the names.
     # shellcheck disable=SC2086
-    as_root dnf install -y $optional || say "!" "Could not install some of: $optional"
+    as_root $optional_install $optional || say "!" "Could not install some of: $optional"
+    if want_gui; then
+        # shellcheck disable=SC2086
+        as_root $optional_install $gui || say "!" "Could not install the desktop app's libraries: $gui"
+    fi
 }
 
 source_deps() {  # source_deps <family>: install.sh's dependencies from the distribution
@@ -208,8 +229,7 @@ source_deps() {  # source_deps <family>: install.sh's dependencies from the dist
             ;;
         suse)
             set -- "python3 NetworkManager iw iproute2" "hostapd dnsmasq python3-jeepney" \
-                "python3-gobject python3-gobject-Gdk typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 python3-qrcode" \
-                zypper --non-interactive install
+                "$SUSE_GUI" zypper --non-interactive install
             ;;
         alpine)
             set -- "bash python3 networkmanager iw iproute2" "hostapd dnsmasq py3-jeepney" \
@@ -287,6 +307,7 @@ main() {
         . "$OS_RELEASE"
     fi
     distro=$(family)
+    [ "$distro" != nixos ] || die "On NixOS, use twinfi's flake: nix run github:$REPO (see https://github.com/$REPO#nixos)."
     [ "$DRY_RUN" = 1 ] || tmpdir
     if want_gui; then gui_note="with the desktop app"; else gui_note="command line only"; fi
     say "→" "Installing twinfi for ${PRETTY_NAME:-$distro} ($gui_note)"
@@ -295,11 +316,11 @@ main() {
         0/arch) install_arch ;;
         0/ubuntu) install_ubuntu ;;
         0/debian) install_deb ;;
-        0/fedora) install_rpm ;;
+        0/fedora | 0/suse) install_rpm "$distro" ;;
         *) false ;;
     esac || {
         case $SOURCE/$distro in
-            0/arch | 0/ubuntu | 0/debian | 0/fedora) say "→" "No package used; installing from source instead" ;;
+            0/arch | 0/ubuntu | 0/debian | 0/fedora | 0/suse) say "→" "No package used; installing from source instead" ;;
         esac
         source_deps "$distro"
         source_install
