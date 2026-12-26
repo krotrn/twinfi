@@ -16,7 +16,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import List, Mapping, Optional, Sequence
 
-from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, SlowJson, Status, UsageDays, conforms
+from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, PhoneJson, SlowJson, Status, UsageDays, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
 
@@ -29,6 +29,7 @@ class Result:
     stderr: str = ""  # a success's warnings
     config: Optional[ConfigJson] = None  # from secrets()
     join: Optional[Join] = None  # from add_person() and show_person()
+    phones: Optional[PhoneJson] = None  # from allow_phone() and what else is about the page for phones
     problem: str = ""  # why that password doesn't work now
     restart: bool = False  # what was saved waits for the running hotspot's restart
 
@@ -117,6 +118,11 @@ class TwinfiBackend:
         """``speed``: measure too, which downloads some megabytes."""
         data = self._json("why-slow", "--json", *(["--speed"] if speed else []), timeout=90 if speed else 30)
         return data if conforms(data, SlowJson) else None
+
+    def phones(self) -> Optional[PhoneJson]:
+        """The page phones control the hotspot with."""
+        data = self._json("phone", "show", "--json")
+        return data if conforms(data, PhoneJson) else None
 
     def usage(self) -> Optional[UsageDays]:
         data = self._json("usage", "--json")
@@ -258,6 +264,35 @@ class TwinfiBackend:
 
     def turn_off_guest(self) -> Result:
         return self.privileged("guest", "off", success="The guest network is off.")
+
+    def allow_phone(self, mac: str) -> Result:
+        """Let ``mac`` control the hotspot, and turn the page for that on."""
+        return self._phones("on", "--json", "--", mac, success="That phone can control the hotspot.")
+
+    def turn_on_phones(self) -> Result:
+        return self._phones("on", "--json", success="Your phones can control the hotspot.")
+
+    def new_phone_password(self) -> Result:
+        return self._phones("password", "--json", success="The page has a new password.")
+
+    def turn_off_phones(self) -> Result:
+        return self.privileged("phone", "off", success="Phones can't control the hotspot any more.")
+
+    def forbid_phone(self, mac: str) -> Result:
+        return self.privileged("phone", "remove", mac, success="That phone can't control the hotspot any more.")
+
+    def _phones(self, *args: str, success: str) -> Result:
+        result = self.privileged("phone", *args, success=success)
+        if not result.ok:
+            return result
+        try:
+            data: object = json.loads(result.stdout)
+        except ValueError:
+            data = None
+        if not conforms(data, PhoneJson):
+            return Result(False, "Could not read the page's address.")
+        result.phones = data
+        return result
 
     def make_backup(self) -> Result:
         """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""

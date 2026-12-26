@@ -15,6 +15,7 @@
   nftables,
   iptables,
   conntrack-tools,
+  openssl,
   usbutils,
   pciutils,
   systemd,
@@ -31,6 +32,7 @@ let
     nftables
     iptables
     conntrack-tools
+    openssl
     usbutils
     pciutils
     systemd
@@ -69,6 +71,7 @@ python3Packages.buildPythonApplication {
     gtk4
     libadwaita
   ];
+  nativeCheckInputs = [ openssl ];
 
   checkPhase = ''
     runHook preCheck

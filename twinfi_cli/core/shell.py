@@ -97,6 +97,11 @@ def run(
     return Result(argv, proc.returncode, proc.stdout, proc.stderr)
 
 
+def spawn(argv: Sequence[str]) -> subprocess.Popen[bytes]:
+    """Start ``argv`` beside this process, with its output. Its stdin stays open as long as this process lives."""
+    return subprocess.Popen([str(a) for a in argv], stdin=subprocess.PIPE)
+
+
 def run_visible(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None) -> Result:
     """Run ``argv`` on the terminal, without a timeout: package managers show their own progress."""
     argv = [str(a) for a in argv]

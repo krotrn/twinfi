@@ -342,6 +342,32 @@ class StatusConfig(Settings):
     device_names: Dict[str, str]
 
 
+class PhoneJson(TypedDict):
+    """The page phones control the hotspot with."""
+
+    on: bool
+    devices: List[str]  # the MAC addresses of those that may open it
+    address: Optional[str]  # None while no hotspot runs
+    fingerprint: Optional[str]  # its certificate's, SHA-256; None if not made yet, or without root
+    problem: Optional[str]  # why it can't be opened now
+    password: Optional[str]  # only when it was just set
+
+
+class PhoneRunning(TypedDict):
+    """``paths.PHONE_RUNNING``."""
+
+    started_at: str  # the hotspot's
+    problem: Optional[str]
+
+
+class PhonePortRecord(TypedDict):
+    """``paths.PHONE_PORT_SHARED``."""
+
+    ap: str
+    port: int
+    zone: Optional[str]  # firewalld's zone the port was opened in; None: an iptables rule
+
+
 class AdListJson(TypedDict):
     """The ad list on this computer."""
 

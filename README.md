@@ -91,6 +91,7 @@ Verdict
 - **Groups of devices**, such as *Kids*, that are paused and limited together.
 - **Is it slow?** says why, and measures whether the internet or the hotspot is the
   slow part.
+- **Control from your phone**: see who is connected, pause, block, and add a guest.
 - **Backup** of every setting to a file, and back.
 - **Problem report**: one file for an issue, without your passwords and names.
 - **Fixed addresses and port forwarding**, to reach a game or a server on a
@@ -576,6 +577,27 @@ The stop works like `twinfi stop`, so nothing restarts the hotspot until the
 next start. Removing twinfi (`twinfi uninstall`, or the package) removes the
 timers.
 
+### Control it from your phone
+
+```bash
+sudo twinfi phone on "Mia's phone"   # connect it first; shows the address and a password
+twinfi phone                         # the address and its QR code, and which phones may
+sudo twinfi phone add PHONE          # let another one, or: remove PHONE
+sudo twinfi phone password           # a new password; phones have to log in again
+sudo twinfi phone off
+```
+
+The phone opens a page on this computer: who is connected and what they used, with
+buttons to pause or block a device, and the code a guest scans to join the guest
+network. In the app: *Settings*, *Control from a phone*.
+
+The page is for the phones you allow, with the password, and only over the hotspot:
+not from the network this computer is on, the guest network or the internet. The first
+time, the browser warns about the certificate, because this computer made it itself;
+`sudo twinfi phone` shows its fingerprint to compare. It needs `openssl`, and something
+that watches the hotspot (`twinfi start` with systemd, or `sudo twinfi enable`).
+A backup doesn't hold any of this.
+
 ### Backup
 
 ```bash
@@ -660,7 +682,7 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Settings**, in short pages: groups of devices that share limits, network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, passwords
-  for people, a guest network, blocked sites, profiles (create and delete), a backup of
+  for people, a guest network, control from a phone, blocked sites, profiles (create and delete), a backup of
   every setting, notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi

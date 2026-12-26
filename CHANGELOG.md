@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Control the hotspot from your phone: `sudo twinfi phone on PHONE`, or *Control from a
+  phone* in the app's settings. A page on this computer shows who is connected, pauses
+  and blocks devices, and shows guests the code they join with. Only phones on the
+  hotspot that you allow can open it, with a password and over HTTPS.
 - `twinfi report`, and *Report a Problem* in the app's menu: one file with what an
   issue needs (versions, what the card can do, settings, logs), without your
   passwords and the names and addresses of networks, devices and people.

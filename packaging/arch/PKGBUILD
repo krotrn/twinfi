@@ -15,7 +15,7 @@ depends=(
   'pciutils'
 )
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
-checkdepends=('python-jeepney')
+checkdepends=('openssl' 'python-jeepney')
 optdepends=(
   'hostapd: AP+STA on split-combination cards such as Intel AX200'
   'dnsmasq: DHCP for hotspot clients in hostapd mode'
@@ -24,6 +24,7 @@ optdepends=(
   'gtk4: twinfi-gtk GUI'
   'libadwaita: twinfi-gtk GUI'
   'polkit: privileged actions from twinfi-gtk'
+  'openssl: control from a phone (twinfi phone)'
   'python-qrcode: QR codes in twinfi-gtk'
   'python-jeepney: Wi-Fi Direct hotspot when wpa_supplicant has no control socket'
 )
