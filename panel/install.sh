@@ -18,5 +18,6 @@ install -m644 "$here/gnome/metadata.json" "$here/gnome/extension.js" "$gnome/"
 install -m644 "$here/plasma/metadata.json" "$plasma/"
 install -m644 "$here/plasma/contents/ui/main.qml" "$plasma/contents/ui/"
 for dir in "$gnome" "$plasma/contents/ui"; do
-    sed "s|/usr/bin/twinfi|$twinfi|" "$here/logic.mjs" | install -m644 /dev/stdin "$dir/logic.mjs"
+    sed "s|/usr/bin/twinfi|$twinfi|" "$here/logic.mjs" > "$dir/logic.mjs"
+    chmod 644 "$dir/logic.mjs"
 done

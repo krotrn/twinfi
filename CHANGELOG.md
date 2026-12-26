@@ -132,6 +132,8 @@ All notable changes to this project are documented here. The format follows
 
 - `twinfi enable` works on Alpine: its service asked for one named `NetworkManager`, which is
   `networkmanager` there, so OpenRC refused to start it.
+- Running `install.sh` again to update works on Ubuntu 26.04. It stopped at the panel toggles,
+  and kept the old shell completions: `install` there can't replace a file with a command's output.
 - `twinfi stop` after a hotspot run by NetworkManager (`method=nmcli`, `nmcli-single`) turns
   IPv4 forwarding off again if it was off before: NetworkManager leaves it on.
 - The hotspot started at boot (`twinfi enable`, with systemd) can use hostapd mode:

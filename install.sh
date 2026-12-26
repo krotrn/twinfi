@@ -145,7 +145,8 @@ say "✔" "desktop entry and icon"
 say "✔" "GNOME and Plasma panel toggles (off until you turn them on, see README)"
 
 completion() {  # completion <shell> <file>: install it when that shell is installed
-    if command -v "$1" >/dev/null 2>&1 && "$BIN/twinfi" completion "$1" | install -Dm644 /dev/stdin "$2"; then
+    if command -v "$1" >/dev/null 2>&1 && install -d "$(dirname "$2")" \
+        && "$BIN/twinfi" completion "$1" > "$2" && chmod 644 "$2"; then
         say "✔" "$1 completion"
     fi
 }
