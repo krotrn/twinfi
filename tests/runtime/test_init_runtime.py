@@ -92,6 +92,10 @@ class InitServiceTest(RuntimeCase):
         self.assertEqual(self.hotspot()["started_at"], started, "turning the service off ended the hotspot")
         self.assertEqual(watchers(), [])
         self.assertFalse(self.status()["autostart"]["enabled"])
+        self.twinfi("enable")  # at once, before runit saw that it was off
+        wait_until(lambda: len(watchers()) == 1, 30, "a watcher again")
+        self.twinfi("disable")
+        self.assertEqual(watchers(), [])
         self.stop_and_check()
 
     def test_a_stop_lasts(self) -> None:
