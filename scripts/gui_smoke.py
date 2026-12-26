@@ -66,6 +66,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from tests import documents  # noqa: E402
 from twinfi_cli.config import groups  # noqa: E402
+from twinfi_cli.config.vpnfile import LARGEST  # noqa: E402
+from twinfi_cli.core.errors import UsageError  # noqa: E402
 from twinfi_cli.hw.capability import HardwareCapability  # noqa: E402
 from twinfi_cli.hw.interfaces import StaLink  # noqa: E402
 from twinfi_cli.net.channels import Channel  # noqa: E402
@@ -82,7 +84,7 @@ from twinfi_cli.schema import (  # noqa: E402
     VpnJson,
 )
 from twinfi_cli.services.slow import Facts, Neighbour, findings  # noqa: E402
-from twinfi_gui import compat  # noqa: E402
+from twinfi_gui import compat, vpnfile  # noqa: E402
 
 # PyGObject < 3.44 can't return GskRenderNode from Gtk.Snapshot.to_node()
 # (3.42.1 even emits a GLib critical), so only the screenshots are skipped there.
@@ -98,6 +100,7 @@ from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
 from twinfi_gui.pages.slow import NOTHING  # noqa: E402
 from twinfi_gui.pages.usage import UsagePage  # noqa: E402
+from twinfi_gui.pages.vpn import VpnPage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.share import PhoneDialog  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
@@ -229,6 +232,8 @@ class FakeBackend(TwinfiBackend):
         self.csv: Optional[str] = "date,device,mac,bytes\n"
         self.slow: Optional[SlowJson] = None
         self.fail_start = ""  # what a start says when it fails
+        self.fail_vpn = ""  # and what `vpn` does
+        self.given: List[Optional[str]] = []  # what the commands got through standard input
         self.phone: PhoneJson = {
             "on": False,
             "devices": [],
@@ -274,6 +279,9 @@ class FakeBackend(TwinfiBackend):
         self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
     ) -> Result:
         self.commands.append(args)
+        self.given.append(stdin)
+        if self.fail_vpn and args[0] == "vpn":
+            return Result(False, self.fail_vpn)
         if self.restart_needed and args[0] == "config":
             return Result(True, success, "Restart the hotspot to apply: sudo twinfi restart")
         if self.fail_start and args[0] == "start":
@@ -302,6 +310,13 @@ def pump(seconds: float) -> None:
     while time.monotonic() < end:
         ctx.iteration(False)
         time.sleep(0.005)
+
+
+def draw(widget: Gtk.Widget, seconds: float = 0.8) -> None:
+    """As pump, for what moves: without a viewer, the display draws only when it is asked to."""
+    for _ in range(round(seconds / 0.05)):
+        widget.queue_draw()
+        pump(0.05)
 
 
 def x11_screenshot(widget: Gtk.Widget, path: Path) -> bool:
@@ -1372,6 +1387,7 @@ def check_setting_pages(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     check_guest_network(win, page, out)
     check_phones(win, page, out)
     check_vpn(win, page, out)
+    check_vpn_files(win, page, out)
     check_backup(win, page, out)
     check_groups(win, page, out)
 
@@ -1638,13 +1654,138 @@ def check_guest_network(win: TwinfiWindow, page: SettingsPage, out: Path) -> Non
     page.show_list()
 
 
+def check_vpn_files(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
+    """Adding a VPN from its file, one that is refused, and connecting and deleting those added."""
+    backend, vpn, data = win.backend, page.vpn, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    page.open("vpn")
+    certificate = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    shown: List[vpnfile.VpnFileDialog] = []
+    refused: List[str] = []
+
+    class Asked(vpnfile.VpnFileDialog):
+        def present(self) -> None:
+            shown.append(self)
+            super().present()
+
+    class Refused(vpnfile.RefusedDialog):
+        def __init__(self, parent: Gtk.Window, exc: UsageError) -> None:
+            refused.append(exc.message)
+            super().__init__(parent, exc)
+
+        def present(self) -> None:
+            super().present()
+            draw(win)
+            screenshot(win, out / "vpn-file-refused.png")
+            self.dialog.close()
+            draw(win)
+            assert not self.dialog.widget.get_mapped(), "the dialog doesn't close"
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "Home VPN.ovpn"
+
+        def choose(text: str) -> None:
+            path.write_text(text)
+            file = Gio.File.new_for_path(str(path))
+            with (
+                mock.patch("twinfi_gui.window.ask_what_to_open", side_effect=lambda _parent, chosen: chosen(file)),
+                mock.patch.object(vpnfile, "VpnFileDialog", Asked),
+                mock.patch.object(vpnfile, "RefusedDialog", Refused),
+            ):
+                press(vpn.add_file)
+                pump(0.5)
+
+        choose("client\nremote h\nup /tmp/x.sh\n")
+        choose("client\nremote h\nca missing.crt\n")
+        choose("x" * (LARGEST + 1))
+        assert "runs a command" in refused[0] and "missing.crt" in refused[1] and not shown, refused
+        assert "too large" in refused[2], refused
+        (Path(folder) / "ca.crt").write_text(certificate)
+        choose("client\nremote vpn.example.com 1194\nauth-user-pass\nca ca.crt\nroute-nopull\n")
+    check_vpn_login(win, vpn, shown[0], out)
+    check_vpn_rows(win, vpn, data, out)
+    page.show_list()
+
+
+def check_vpn_login(win: TwinfiWindow, vpn: VpnPage, asked: vpnfile.VpnFileDialog, out: Path) -> None:
+    """The dialog that asks for the name and the login: a wrong one can be typed again."""
+    backend, data = win.backend, win.data
+    assert isinstance(backend, FakeBackend) and data is not None
+    assert asked.user is not None and asked.password is not None and asked.passphrase is None
+    assert asked.name.get_text() == "Home-VPN" and not asked.button.get_sensitive(), "can be added without a login"
+    asked.user.set_text("robin")
+    asked.password.set_text("secret")
+    asked.name.set_text("a b")
+    assert asked.wrong.get_visible() and not asked.button.get_sensitive(), "takes a name no VPN can have"
+    asked.name.set_text("home")
+    asked.password.set_text("two\nlines")
+    assert asked.wrong.get_visible() and not asked.button.get_sensitive(), "takes a password of two lines"
+    asked.password.set_text("secret\n")  # pasted with its line's end
+    assert not asked.wrong.get_visible() and asked.button.get_sensitive()
+    draw(win)
+    screenshot(win, out / "vpn-file.png")
+    backend.fail_vpn = "The VPN refused the login."
+    asked.button.emit("clicked")
+    pump(0.5)
+    assert "refused" in asked.wrong.get_label() and not asked.dialog.closed and asked.button.get_sensitive()
+    screenshot(win, out / "vpn-file-wrong.png")
+    backend.fail_vpn = ""
+    data["vpns"] = [{"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True}]
+    asked.button.emit("clicked")
+    draw(win)
+    assert asked.dialog.closed and backend.ran("vpn") == ("vpn", "import", "-", "--name", "home"), backend.commands
+    given = backend.given[-1] or ""
+    assert "robin\nsecret" in given and "MIIB" in given and "ca.crt" not in given, given
+    assert not any("secret" in each for command in backend.commands for each in command)
+    assert vpn.options.at(vpn.choice.get_selected()).value == "home", "the VPN just added isn't picked"
+    press_toast(win, "Undo")
+    assert backend.ran("vpn") == ("vpn", "delete", "home"), backend.commands
+
+
+def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> None:
+    backend = win.backend
+    assert isinstance(backend, FakeBackend)
+    data["vpns"] = [
+        {"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True},
+        {"name": "work", "kind": "wireguard", "up": False, "imported": True, "wanted": False},
+        {"name": "far", "kind": "openvpn", "up": False, "imported": True, "wanted": True},
+        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False},
+    ]
+    win.refresh()
+    pump(0.3)
+    assert list(vpn.file_rows) == ["home", "work", "far"], vpn.file_rows
+    assert [row.stop.get_visible() for row in vpn.file_rows.values()] == [False, False, True]
+    vpn.file_rows["work"].switch.grab_focus()
+    pump(0.5)
+    screenshot(win, out / "vpn-files.png")
+    for name, action in (("home", "disconnect"), ("work", "connect")):
+        vpn.file_rows[name].switch.emit("clicked")
+        pump(0.5)
+        assert backend.ran("vpn") == ("vpn", action, name), backend.commands
+    vpn.file_rows["far"].stop.emit("clicked")
+    pump(0.5)
+    assert backend.ran("vpn") == ("vpn", "disconnect", "far"), backend.commands
+    vpn.file_rows["work"].delete.emit("clicked")
+    assert backend.ran("vpn") == ("vpn", "disconnect", "far"), "deleted by one click"
+    vpn.file_rows["work"].delete.emit("clicked")
+    pump(0.5)
+    assert backend.ran("vpn") == ("vpn", "delete", "work"), backend.commands
+    data["vpns"] = []
+    win.refresh()
+    pump(0.3)
+    assert not vpn.file_rows
+
+
 def check_vpn(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
     """Sending devices through the VPN: all, one, one more, and none."""
     backend, vpn, data = win.backend, page.vpn, win.data
     assert isinstance(backend, FakeBackend) and data is not None
     before, names = data["hotspot"], data["config"]["device_names"]
     data["hotspot"] = smoke_hotspot()
-    data["vpns"] = [{"name": "wg0", "kind": "wireguard", "up": True}, {"name": "tun0", "kind": "tun", "up": False}]
+    data["vpns"] = [
+        {"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False},
+        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False},
+    ]
     data["config"]["device_names"] = {"12:34:56:78:9a:bc": "Work laptop", "de:ad:be:ef:00:07": "TV"}
     page.open("vpn")
 

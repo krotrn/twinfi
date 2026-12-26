@@ -26,7 +26,7 @@ class Result:
     ok: bool
     message: str
     stdout: str = ""
-    stderr: str = ""  # a success's warnings
+    stderr: str = ""  # its warnings, or what an error advises
     config: Optional[ConfigJson] = None  # from secrets()
     join: Optional[Join] = None  # from add_person() and show_person()
     phones: Optional[PhoneJson] = None  # from allow_phone() and what else is about the page for phones
@@ -48,6 +48,12 @@ def first_error(text: str) -> str:
 def warnings_in(stderr: str) -> List[str]:
     lines = (line.strip() for line in strip_ansi(stderr).splitlines())
     return [line.lstrip("⚠ ") for line in lines if line.startswith("⚠")]
+
+
+def hints_in(stderr: str) -> List[str]:
+    """What an error's text advises, but not what is for the terminal."""
+    after = strip_ansi(stderr).rpartition("✘")[2].splitlines()[1:]
+    return [line.strip() for line in after if line.startswith("     ") and "sudo " not in line]
 
 
 def pkexec_failure(returncode: int, stderr: str) -> Optional[str]:
@@ -163,7 +169,7 @@ class TwinfiBackend:
             reason = pkexec_failure(proc.returncode, proc.stderr)
             if reason:
                 return Result(False, reason)
-        return Result(False, first_error(proc.stderr or proc.stdout))
+        return Result(False, first_error(proc.stderr or proc.stdout), stderr=proc.stderr)
 
     def _changed(self, result: Result) -> Result:
         """Say so when the change waits for a restart."""
@@ -294,11 +300,15 @@ class TwinfiBackend:
         result.phones = data
         return result
 
-    def _by_vpn(self, *args: str, success: str) -> Result:
+    def _by_vpn(self, *args: str, success: str, timeout: float = 120) -> Result:
         """``twinfi vpn ...``, saying so when the devices have no internet now."""
-        result = self.privileged("vpn", *args, success=success)
-        if result.ok:
-            result.message = " ".join([result.message, *warnings_in(result.stderr)])
+        return self._warned(self.privileged("vpn", *args, success=success, timeout=timeout))
+
+    @staticmethod
+    def _warned(result: Result) -> Result:
+        """Say what the CLI warns of, too, or what it advises: such as the package that is missing."""
+        more = warnings_in(result.stderr) if result.ok else hints_in(result.stderr)
+        result.message = " ".join([result.message, *more])
         return result
 
     def turn_on_vpn(self, name: str, devices: Optional[Sequence[str]]) -> Result:
@@ -320,6 +330,24 @@ class TwinfiBackend:
 
     def remove_from_vpn(self, client: str) -> Result:
         return self._by_vpn("remove", client, success="The device goes past the VPN now.")
+
+    def import_vpn(self, name: str, text: str) -> Result:
+        """Add the VPN in ``text``, with its login, as ``name``, and connect it."""
+        result = self.privileged(
+            "vpn", "import", "-", "--name", name, stdin=text, success=f"{name} is added.", timeout=300
+        )
+        if result.ok and "and connected it" in result.stdout:
+            result.message = f"{name} is added and connected."
+        return self._warned(result)
+
+    def connect_vpn(self, name: str) -> Result:
+        return self._by_vpn("connect", name, success=f"{name} is connected.", timeout=300)
+
+    def disconnect_vpn(self, name: str) -> Result:
+        return self._by_vpn("disconnect", name, success=f"{name} is disconnected, until you connect it.")
+
+    def delete_vpn(self, name: str) -> Result:
+        return self._by_vpn("delete", name, success=f"{name} is deleted.")
 
     def make_backup(self) -> Result:
         """Every setting, with the passwords, as the text of a file, in the result's ``stdout``."""

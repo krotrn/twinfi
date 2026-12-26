@@ -11,7 +11,7 @@ flowchart TD
     GUI["<b>twinfi_gui</b> (GTK 4 / libadwaita)<br/>a client of the CLI:<br/>--json reads, pkexec writes"]
     PANEL["<b>panel/</b> (GNOME Shell, Plasma 6)<br/>a client of the CLI too"]
     CMD["<b>cmd/*</b> · present<br/>registry.py: COMMANDS<br/>thin handlers: print results"]
-    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>phone.py: control from a phone<br/>report.py: a problem report, redact.py: with no one in it<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
+    SVC["<b>services/</b> · use cases<br/>hotspot.py: the public interface of<br/>lifecycle (up? stop), starting (strategy selection),<br/>live (blocks, limits), overview (status)<br/>detect.py: what the card can do, which methods are ready<br/>watch.py: twinfi run keeps the hotspot healthy<br/>guard.py: runs it behind twinfi start<br/>slow.py: what makes the hotspot slow (twinfi why-slow)<br/>phone.py: control from a phone<br/>report.py: a problem report, redact.py: with no one in it<br/>vpnfiles.py: VPNs added from a file<br/>schedule.py: timers that start and stop it daily<br/>(the watcher also keeps net/usage.py's day-by-day history)<br/>installation.py: how twinfi was installed, for update / uninstall"]
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
@@ -421,6 +421,19 @@ in `StartOptions`) is refused while `config.json` is damaged, or missing after a
 had a wall. `had-wall`, next to `config.json`, says so also after a reboot; turning the VPN
 off removes it, or a start by hand without one. It isn't part of a backup.
 
+A VPN can be made from its file. `config/vpnfile.py` reads it without touching anything, so the
+app says what is wrong with a file before root is asked for: a file with an option that runs a
+program is refused, and what NetworkManager will leave out is named. The app hands root one
+text with everything in it, the login too, through standard input, and root reads it again.
+`net/nmvpn.py` writes the connection as a keyfile, because `nmcli` takes a password only on its
+command line, or in an editor that drops spaces; what OpenVPN's options are called there is
+asked of NetworkManager's own importer, by a temporary connection. `services/vpnfiles.py` keeps
+the certificates in `/etc/twinfi/vpn/NAME/` (root only), and in `NAME.json` what everyone may
+know. Its `Keeper` connects the wanted one from the watcher, without waiting for it and less
+often after each failure. A command that connects one notes that in the record, with the VPN
+to go back to, and holds the command lock only before and after: whoever disconnects it
+meanwhile wins, and what a killed command leaves is settled by the `Keeper`. The wall doesn't know where a VPN comes from.
+
 The top of `vpnwall.py` lists each way past the VPN that was thought of, and what is done
 about it.
 
@@ -552,6 +565,7 @@ pages/        one class per tab, each builds its widgets and exposes update(data
   widgets.py    what several pages use: number tiles, badges, a field with its own Apply button
   settings.py   a list of pages (PARTS): network, radio, limits (each saves its own settings), profiles, schedule, start at boot and login, hardware report
 share.py      Share dialog (QR code + password)
+vpnfile.py    adding a VPN from its file: the dialog for its name and login
 guide.py      setup guide: the card, a name and password, start, QR code; opens by itself once (GuiPrefs.guide_shown)
 data/style.css  the app's own styling: only libadwaita's colours, only GTK 4.6 CSS
 compat.py     newest libadwaita widget when available, fallback otherwise

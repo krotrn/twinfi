@@ -78,6 +78,9 @@ class Window(Protocol):
     def open_file(self, chosen: Callable[[str], object]) -> None:
         """Ask for a file, and call ``chosen`` with the text in it."""
 
+    def add_vpn(self, added: Callable[[str], object]) -> None:
+        """Ask for a VPN's file and what it doesn't say, add the VPN, and call ``added`` with its name."""
+
     def show_page(self, name: str) -> None:
         """Switch to the tab called ``name``."""
 

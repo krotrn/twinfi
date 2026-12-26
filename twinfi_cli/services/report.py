@@ -23,7 +23,7 @@ from ..config import store
 from ..core import paths, shell
 from ..core.errors import TwinfiError
 from ..schema import Settings
-from . import detect, installation, overview
+from . import detect, installation, overview, vpnfiles
 from .autostart import detect_init
 from .redact import Redactor
 
@@ -218,9 +218,15 @@ def _names() -> List[Tuple[str, List[str]]]:
         names += [*(settings["people"] or []), *(settings["device_groups"] or {})]
         sites += _sites(settings)
     networks += _saved_networks()
+    vpns = vpnfiles.imported()
     computer = platform.node()
     names += [computer, computer.split(".")[0], _user()]
-    return [("network", networks), ("name", names), ("site", sites)]
+    return [
+        ("network", networks),
+        ("name", names),
+        ("site", [*sites, *(server for vpn in vpns for server in vpn.servers)]),
+        ("vpn", [vpn.name for vpn in vpns]),
+    ]
 
 
 def _saved_networks() -> List[str]:

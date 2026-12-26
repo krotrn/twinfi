@@ -13,14 +13,57 @@ from ..compat import button_row, describe, esc, switch_row
 from ..helpers import (
     Choice,
     Choices,
+    FileState,
     device_title,
     other_profile_runs,
+    vpn_files,
     vpn_newcomers,
     vpn_options,
     vpn_problem,
     vpn_state,
 )
 from ..protocols import Window
+
+
+class FileRow:
+    """A VPN added from a file: how it is, connecting it, and deleting it with a second click."""
+
+    def __init__(self, name: str, switch: Callable[[str, bool], object], delete: Callable[[str], object]):
+        self.name, self._up, self._delete = name, False, delete
+        self.switch = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.switch.connect("clicked", lambda *_: switch(name, not self._up))
+        self.stop = Gtk.Button(label="Stop Trying", valign=Gtk.Align.CENTER)
+        self.stop.connect("clicked", lambda *_: switch(name, False))
+        describe(self.stop, f"Stop trying to connect {name}")
+        self.delete = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.delete.connect("clicked", lambda *_: self._clicked())
+        self.row = Adw.ActionRow(title=esc(name))
+        self.row.add_suffix(self.stop)
+        self.row.add_suffix(self.switch)
+        self.row.add_suffix(self.delete)
+        self._ask(False)
+
+    def show(self, state: FileState) -> None:
+        self._up = state.up
+        self.row.set_subtitle(esc(state.about))
+        self.stop.set_visible(state.waits)
+        self.switch.set_label("Disconnect" if state.up else "Connect")
+        describe(self.switch, f"{'Disconnect' if state.up else 'Connect'} {self.name}")
+
+    def _ask(self, sure: bool) -> None:
+        self._asked = sure
+        if sure:
+            self.delete.set_label("Confirm Delete")
+            self.delete.add_css_class("destructive-action")
+        else:
+            self.delete.set_icon_name("user-trash-symbolic")
+            self.delete.remove_css_class("destructive-action")
+        describe(self.delete, f"{'Really delete' if sure else 'Delete'} {self.name}")
+
+    def _clicked(self) -> None:
+        if self._asked:
+            self._delete(self.name)
+        self._ask(not self._asked)
 
 
 class VpnPage:
@@ -35,7 +78,7 @@ class VpnPage:
         self.form = Adw.PreferencesGroup(
             title="VPN",
             description="Send devices through a VPN this computer is connected to. While the VPN is down they have "
-            "no internet, so nothing gets past it. Connect the VPN itself with its own program.",
+            "no internet, so nothing gets past it. Connect the VPN with its own program, or add its file below.",
         )
         self.row, self.switch = switch_row("Send devices through a VPN")
         self.switch.connect("notify::active", lambda *_: self._switched())
@@ -47,7 +90,8 @@ class VpnPage:
         for row in (self.note, self.row, self.choice):
             self.form.add(row)
         self._build_devices()
-        self.groups: List[Adw.PreferencesGroup] = [self.form, self.devices]
+        self._build_files()
+        self.groups: List[Adw.PreferencesGroup] = [self.form, self.devices, self.files]
 
     def _build_devices(self) -> None:
         self.devices = Adw.PreferencesGroup(title="Devices")
@@ -63,6 +107,19 @@ class VpnPage:
         self.devices.add(self.all_row)
         self.rows: Dict[str, Adw.ActionRow] = {}
         self.removes: Dict[str, Gtk.Button] = {}
+
+    def _build_files(self) -> None:
+        self.files = Adw.PreferencesGroup(
+            title="VPNs from a file",
+            description="Your VPN gives you a file for OpenVPN (.ovpn) or WireGuard (.conf). One at a time is "
+            "connected, for this computer too, and again when it drops while the hotspot runs.",
+        )
+        file_row, self.add_file = button_row(
+            "Add a VPN File…", lambda: self.window.add_vpn(self._pick), subtitle="An .ovpn or .conf file"
+        )
+        self.files.add(file_row)
+        self.file_rows: Dict[str, FileRow] = {}
+        self._wish = ""  # the VPN just added, to be used once devices are sent through one
 
     # ── showing ───────────────────────────────────────────────────────────────
 
@@ -87,11 +144,25 @@ class VpnPage:
         if vpn is not None:
             self._show_devices({mac: device_title(mac, data) for mac in vpn["devices"] or []})
             self._show_newcomers(vpn_newcomers(data), everyone=vpn["devices"] is None)
+        self._show_files(vpn_files(data))
+
+    def _show_files(self, files: Mapping[str, FileState]) -> None:
+        for gone in [name for name in self.file_rows if name not in files]:
+            self.files.remove(self.file_rows.pop(gone).row)
+        for name, state in files.items():
+            if name not in self.file_rows:
+                self.file_rows[name] = FileRow(name, self._switch_file, self._delete_file)
+                self.files.add(self.file_rows[name].row)
+            self.file_rows[name].show(state)
 
     def _show_options(self, data: Status) -> None:
         """The VPNs there are; without one in use, what was picked for when it is turned on stays."""
         options, vpn = vpn_options(data), data["vpn"]
-        picked = vpn["setting"] if vpn is not None else self._picked()
+        if self._wish in options.values:
+            picked, self._wish = self._wish, ""
+        else:
+            picked = self._picked()
+        picked = vpn["setting"] if vpn is not None else picked
         if (options.values, options.labels) != (self.options.values, self.options.labels):
             self.options = options
             self._model.splice(0, self._model.get_n_items(), options.labels)
@@ -163,6 +234,16 @@ class VpnPage:
 
     def _send_all(self) -> None:
         self._run(self.window.backend.send_all_through_vpn)
+
+    def _pick(self, name: str) -> None:
+        self._wish = name
+
+    def _switch_file(self, name: str, on: bool) -> None:
+        backend = self.window.backend
+        self._run((lambda: backend.connect_vpn(name)) if on else (lambda: backend.disconnect_vpn(name)))
+
+    def _delete_file(self, name: str) -> None:
+        self._run(lambda: self.window.backend.delete_vpn(name))
 
     def _run(self, act: Callable[[], Result]) -> None:
         self.window.run_privileged(act)

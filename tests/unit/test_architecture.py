@@ -41,6 +41,8 @@ APP_MAY_IMPORT = {
     f"{CLI}.config.groups",
     f"{CLI}.config.validate",
     f"{CLI}.config.window",
+    f"{CLI}.config.vpnfile",
+    f"{CLI}.core.errors",
 }
 
 
@@ -121,8 +123,8 @@ class LayerTests(unittest.TestCase):
         self.assertLessEqual(used, APP_MAY_IMPORT, "the app imports CLI code that does I/O")
 
     def test_the_pure_modules_stay_pure(self) -> None:
-        """What the app may import doesn't reach further into the CLI than the core errors."""
-        allowed = APP_MAY_IMPORT | {f"{CLI}.core.errors"}
+        """What the app may import doesn't reach further into the CLI."""
+        allowed = APP_MAY_IMPORT
         for module, path in _modules(CLI):
             if module not in APP_MAY_IMPORT:
                 continue

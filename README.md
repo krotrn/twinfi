@@ -89,7 +89,8 @@ Verdict
 - **Guest network** with its own name and password, apart from your devices, and
   passwords of their own for people.
 - **Through your VPN**: all devices, or those you choose, use the VPN of this
-  computer, and have no internet while it is down.
+  computer, and have no internet while it is down. Add one from its `.ovpn` or
+  WireGuard file.
 - **Groups of devices**, such as *Kids*, that are paused and limited together.
 - **Is it slow?** says why, and measures whether the internet or the hotspot is the
   slow part.
@@ -489,15 +490,45 @@ breaks, and stops the hotspot if it can't. Only a program that empties the whole
 (`nft flush ruleset`) also removes what keeps devices in, for the seconds until the
 watcher looks, or for good without a watcher; `sudo twinfi vpn` then says it isn't applied.
 
-twinfi doesn't connect the VPN: NetworkManager, `wg-quick`, OpenVPN or your VPN's own
-program does, and it has to be one with an interface, such as `wg0` or `tun0`
-(WireGuard, OpenVPN and most VPN apps). The connection your computer itself is online by,
+The VPN can be one you add from its file (see below), or one that NetworkManager,
+`wg-quick`, OpenVPN or your VPN's own program connects. It has to have an interface, such
+as `wg0` or `tun0` (WireGuard, OpenVPN and most VPN apps). The connection your computer itself is online by,
 such as mobile data or PPPoE, isn't taken for one. An L2TP or PPTP VPN that carries all of
 this computer's traffic looks the same: it is only taken if NetworkManager connected it. If several are up, name one. Your VPN's own
 kill switch may refuse to forward for other devices: allow that there. With chosen
 devices, remember that one which changes its MAC address (see *Private Wi-Fi Address*
 below) isn't chosen any more, so it goes past the VPN; send every device to be sure.
 A chosen device has no internet on the guest network. This works with every method.
+
+#### A VPN from its file
+
+Most VPNs give you a file for OpenVPN (`.ovpn`) or WireGuard (`.conf`):
+
+```bash
+sudo twinfi vpn import home.ovpn     # asks for the name and password if there are any, and connects
+sudo twinfi vpn on home              # send the hotspot's devices through it
+sudo twinfi vpn disconnect home      # until: sudo twinfi vpn connect home
+sudo twinfi vpn delete home
+```
+
+It gets the file's name, up to 15 letters, or the one you give with `--name`. Certificates
+in files of their own are read from the same folder. One such VPN is connected at a time, for
+this computer too. While the hotspot runs, twinfi connects it (also after a boot) and
+connects it again when it drops; without a hotspot, `connect` does.
+
+NetworkManager makes the connection. OpenVPN needs its plugin: `network-manager-openvpn` on
+Debian and Ubuntu, `NetworkManager-openvpn` on Fedora and openSUSE, `networkmanager-openvpn`
+on Arch. Your login is kept in NetworkManager's file, which only root can read. The VPN
+isn't part of a backup: import its file again on another computer.
+
+twinfi refuses a file that runs commands (`up`, `plugin`, `PostUp` and the like), as they
+would run as root. Only the usual scripts that set the VPN's DNS are left out instead, since
+NetworkManager does that. It also can't use a VPN that asks for a new code each time, a key on
+a smart card, or an AmneziaWG file: connect those with their own program. If it leaves out
+something else that NetworkManager can't do, it says so. With a VPN that has no IPv6, this
+computer's own IPv6 connections go past it; the hotspot's devices have none meanwhile.
+
+#### If the settings are lost
 
 If the settings are lost while such a hotspot runs (`config.json` is damaged or gone), it
 stays as it is, devices kept to the VPN, and nothing can be changed: put them back with
@@ -724,7 +755,7 @@ hotspot and shows the QR code to join; it's in the menu too (*Setup Guide…*).
 - **Settings**, in short pages: groups of devices that share limits, network name, password (or a new random one), band,
   channel, speed, security (WPA2 and WPA3, or WPA2 only), metered, method,
   interface, IPv6, *Stop when unused*, data caps, the devices allowed to join, passwords
-  for people, a guest network, control from a phone, a VPN for devices, blocked sites, profiles (create and delete), a backup of
+  for people, a guest network, control from a phone, a VPN for devices (also from its file), blocked sites, profiles (create and delete), a backup of
   every setting, notifications, a schedule (start and stop at set
   times; systemd only), *Start automatically* (boot +
   recovery after sleep), *Show in the tray at login*, and what your WiFi

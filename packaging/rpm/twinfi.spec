@@ -29,6 +29,8 @@ Recommends:     dnsmasq
 Recommends:     (nftables or iptables-nft)
 # Wi-Fi Direct: Fedora's wpa_supplicant has no control socket.
 Recommends:     python3-jeepney
+# twinfi vpn import, for an .ovpn file.
+Suggests:       NetworkManager-openvpn
 # twinfi-gtk, the desktop app.
 Recommends:     python3-gobject
 Recommends:     gtk4
