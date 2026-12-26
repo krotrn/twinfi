@@ -70,26 +70,30 @@ if ARGS.jobs > 1 and ARGS.part is None:
     sys.exit(run_parts(ARGS.jobs, ARGS.out))
 
 
-def start_display() -> subprocess.Popen[bytes]:
+def serve_display(*command: str) -> None:
+    """Run ``command`` until this process has ended: GDK ends it with an error if the display goes first."""
+    ended, _ours = os.pipe()  # nothing closes ours before that
+    until = '"$@" & read -r _; kill $!'
+    quiet = subprocess.DEVNULL
+    subprocess.Popen(["sh", "-c", until, "sh", *command], stdin=ended, stdout=quiet, stderr=quiet)
+    os.close(ended)
+
+
+def start_display() -> None:
     """Start a headless display server and point GDK at it."""
     broadwayd = shutil.which("gtk4-broadwayd") or shutil.which("broadwayd")
     if broadwayd:
-        proc = subprocess.Popen([broadwayd, DISPLAY], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        serve_display(broadwayd, DISPLAY)
         os.environ.update(GDK_BACKEND="broadway", BROADWAY_DISPLAY=DISPLAY)
     elif shutil.which("Xvfb"):
-        proc = subprocess.Popen(
-            ["Xvfb", DISPLAY, "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        serve_display("Xvfb", DISPLAY, "-screen", "0", "1280x1024x24", "-nolisten", "tcp")
         os.environ.update(GDK_BACKEND="x11", DISPLAY=DISPLAY, GSK_RENDERER="cairo")
     else:
         sys.exit("Need gtk4-broadwayd or Xvfb for a headless display.")
     time.sleep(1.5)
-    return proc
 
 
-DISPLAY_SERVER = start_display()
+start_display()
 SCREENSHOTS: Dict[str, bool] = {"enabled": True}
 
 import gi  # noqa: E402
@@ -2577,7 +2581,6 @@ def main() -> int:
 
     app.connect("activate", activate)
     app.run([])
-    DISPLAY_SERVER.terminate()
     shutil.rmtree(os.environ["XDG_CONFIG_HOME"], ignore_errors=True)
     version = ".".join(map(str, compat.ADW_VERSION))
     gtk = f"{Gtk.get_major_version()}.{Gtk.get_minor_version()}"
