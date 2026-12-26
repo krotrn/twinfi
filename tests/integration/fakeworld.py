@@ -130,6 +130,7 @@ class World(_World, total=False):
     clsact: List[str]  # the interfaces with a clsact qdisc
     metered: str  # what `nmcli -g METERED general` prints
     nm_version: str  # what `nmcli --version` reports
+    offline: bool  # no IPv4 default route
     ipv6_uplink: bool  # the computer's own connection has IPv6 (a default route)
     ip6tables: List[str]  # rules, as iptables has them
     vpns: List[str]  # WireGuard interfaces that are up
@@ -326,6 +327,8 @@ def ip(w: World, a: List[str]) -> Output:
     if a[:4] == ["-4", "-o", "addr", "show"]:
         return "\n".join(f"3: x    inet {cidr} brd 0" for cidr in w["addrs"])
     if a[:3] == ["-4", "route", "show"]:
+        if w.get("offline"):
+            return ""
         return "default via 192.168.1.1 dev wlo1\n192.168.1.0/24 dev wlo1 proto kernel"
     if a[:3] == ["-4", "route", "get"]:
         return f"{a[3]} via 192.168.1.1 dev wlo1 src 192.168.1.23"
