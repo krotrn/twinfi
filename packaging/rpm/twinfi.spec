@@ -103,7 +103,7 @@ python3 -m twinfi_cli completion fish > %{buildroot}%{fish_completions_dir}/twin
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/com.github.twinfi.Gtk.desktop
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t .
+PYTHONDONTWRITEBYTECODE=1 python3 -m tests.run
 
 %pre
 if [ $1 -gt 1 ]; then

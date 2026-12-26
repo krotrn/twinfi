@@ -5,6 +5,7 @@ import unittest
 import unittest.mock as mock
 from typing import List, Optional, Set
 
+from tests.integration import fakeworld
 from tests.integration.base import HOME_24GHZ, PHONE, FakeWorldTestCase
 from tests.support import Body, BusReply, FakeBus, FakeWpaSupplicant, variant
 from twinfi_cli.core import paths
@@ -39,7 +40,7 @@ class WifiDirectWorld(FakeWorldTestCase):
             data["ifaces"]["p2p-wlo1-0"] = {"type": "P2P-GO", "addr": "e4:00:00:00:00:02", "link": None}
             data["ifaces"]["p2p-wlo1-0"]["ssid"] = self.ssid
             data["ifaces"]["p2p-wlo1-0"]["channel"] = self.wide_channel if "ht40" in args else None
-            (self.root / "world.json").write_text(json.dumps(data))
+            fakeworld.save(self.root, data)
             sysfs.mkdir(parents=True, exist_ok=True)
             (sysfs / "operstate").write_text("up\n")
         if verb == "P2P_GROUP_REMOVE":
@@ -47,7 +48,7 @@ class WifiDirectWorld(FakeWorldTestCase):
                 return "FAIL\n"  # as wpa_supplicant answers for a group that is already gone
             data = self.world
             data["ifaces"].pop(args[0], None)
-            (self.root / "world.json").write_text(json.dumps(data))
+            fakeworld.save(self.root, data)
             for child in sysfs.glob("*"):
                 child.unlink()
             sysfs.rmdir()
@@ -395,7 +396,7 @@ class WifiDirectOverDBusTests(FakeWorldTestCase):
             for child in sysfs.glob("*"):
                 child.unlink()
             sysfs.rmdir()
-        (self.root / "world.json").write_text(json.dumps(data))
+        fakeworld.save(self.root, data)
         return self.bus.default(path, member, body)
 
     def test_hotspot_runs_on_its_own_channel(self) -> None:

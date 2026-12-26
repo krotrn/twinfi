@@ -74,6 +74,7 @@ class FakeWorldTestCase(unittest.TestCase):
                 os.kill(int(pidfile.read_text()), signal.SIGKILL)
             except (ValueError, OSError):
                 pass  # the daemon already exited
+        fakeworld.stop_daemons()
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
@@ -125,9 +126,7 @@ class FakeWorldTestCase(unittest.TestCase):
         return fakeworld.load(self.root)
 
     def update_world(self, **changes: object) -> None:
-        data: Dict[str, object] = dict(self.world)
-        data.update(changes)
-        (self.root / "world.json").write_text(json.dumps(data))
+        fakeworld.save(self.root, cast(fakeworld.World, {**self.world, **changes}))
 
     def state(self) -> Optional[state_store.HotspotState]:
         return state_store.load()
