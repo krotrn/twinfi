@@ -353,7 +353,6 @@ class ProblemTests(unittest.TestCase):
             self.assertEqual(phone.problem(), "The port is in use.")
             phone.note_running(st, None)
             self.assertIsNone(phone.problem())
-            os.chmod(paths.PHONE_RUNNING, 0o640)
         with mock.patch("twinfi_cli.services.hotspot.current", return_value=None):
             self.assertIsNone(phone.problem())
 
