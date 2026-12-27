@@ -663,7 +663,7 @@ def check_tray(app: Adw.Application) -> None:
     assert win.data, "no status after 10 s"
     client = TrayClient(bus, tray.icon.name)
     labels = check_tray_menu(client)
-    check_tray_icon(client, tray, win)
+    check_tray_icon(client, tray, win, backend)
     check_tray_drives_the_window(client, labels, win, backend)
     tray.close()
     win.tray = None
@@ -671,7 +671,7 @@ def check_tray(app: Adw.Application) -> None:
     pump(0.2)
 
 
-def check_tray_icon(client: TrayClient, tray: AppTray, win: TwinfiWindow) -> None:
+def check_tray_icon(client: TrayClient, tray: AppTray, win: TwinfiWindow, backend: FakeBackend) -> None:
     """The app's own icon: by name when it's installed in the system theme, and always as
     pixmaps (no IconThemePath: Quickshell reads it as a flat folder); passive while off, if asked."""
     tray.set_hide_when_off(False)  # whatever this user's saved setting is
@@ -685,19 +685,23 @@ def check_tray_icon(client: TrayClient, tray: AppTray, win: TwinfiWindow) -> Non
     assert client.prop("IconPixmap"), "no pixmaps"
     assert client.prop("Status") == "Active"
     statuses = client.statuses()
-    saved = win.data
+    saved = backend.status()
     assert saved is not None
     off = saved.copy()
     off["hotspot"] = None
-    win.data = off
+    # From the backend, not into the window: it reads the status again every two seconds.
+    backend._status = off
+    win.refresh_now()
+    until(lambda: win.data == off, "the window never saw it off")
     tray.set_hide_when_off(True)
     pump(0.2)
     assert client.prop("Status") == "Passive" and statuses == ["Passive"], statuses
     assert client.prop("IconName") == shown(f"{APP_ID}-off-symbolic"), client.prop("IconName")
     assert tray.icon.icon == f"{APP_ID}-off-symbolic", tray.icon.icon
     tray.set_hide_when_off(False)
-    win.data = saved
-    win.update_tray()
+    backend._status = saved
+    win.refresh_now()
+    until(lambda: win.data == saved, "the window never saw it on again")
     pump(0.2)
     assert client.prop("Status") == "Active" and statuses == ["Passive", "Active"], statuses
 
