@@ -191,8 +191,9 @@ The watcher keeps `twinfi phone serve` running (`Keeper`). It forks: the web sid
 the phone's MAC address, over a socket pair. The root side (`Desk` in
 `services/phone.py`) checks each request again, the phone and its login, and
 knows a fixed list of actions: it runs `twinfi clients pause MAC` and the like, with a
-MAC address it knows itself. Stopping the hotspot isn't one of them, nor is seeing the
-hotspot's password. What the root side and the watcher have open ends with them, so no
+MAC address it knows itself. Stopping the hotspot isn't one of them. The hotspot's
+password it shows only for the page's own once more, so not to whoever picks up a phone
+that is logged in, and the page hides it when you leave it. What the root side and the watcher have open ends with them, so no
 page stays behind.
 
 ### Processes are supervised

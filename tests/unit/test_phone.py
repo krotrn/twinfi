@@ -169,6 +169,31 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(self.ask("guest_on", token=token), {"message": "The guest network is on"})
         self.assertEqual(self.ran, [["guest", "on", "--json"]])
 
+    def test_the_hotspots_password_only_with_the_pages_again(self) -> None:
+        """Whoever picks up a phone that is logged in doesn't get it."""
+        token = self.log_in()
+        join = {"ssid": "Home", "password": "hotspot pass", "hidden": False, "restart_needed": False}
+        with mock.patch("twinfi_cli.services.hotspot.join_details", return_value=join) as read:
+            self.refused(self.ask("join", password=PASSWORD), 401)  # not logged in
+            for more in ({}, {"password": "wrong"}):
+                self.assertEqual(self.refused(self.ask("join", token=token, **more), 403), "Wrong password.")
+            read.assert_not_called()
+            answer = self.ask("join", token=token, password=PASSWORD)
+        self.assertEqual((answer["ssid"], answer["password"]), ("Home", "hotspot pass"))
+        self.assertIn("qr", answer)
+        self.assertIn("devices", self.ask("status", token=token), "a wrong password logged it out")
+
+    def test_the_hotspots_password_cannot_be_used_to_guess_the_pages(self) -> None:
+        token = self.log_in()
+        for _ in range(phone.FREE_TRIES):
+            self.refused(self.ask("join", token=token, password="wrong"), 403)
+        self.refused(self.ask("join", token=token, password=PASSWORD), 429)
+        self.refused(self.ask("login", password=PASSWORD), 429)
+
+    def test_a_hotspot_without_a_password_yet(self) -> None:
+        with mock.patch("twinfi_cli.services.hotspot.join_details", return_value=None):
+            self.refused(self.ask("join", token=self.log_in(), password=PASSWORD), 500)
+
     def test_a_guest_network_that_does_not_come_up(self) -> None:
         join = {"ssid": "Visitors", "password": "guest pass", "hidden": False}
         why = "It starts when the hotspot is restarted."

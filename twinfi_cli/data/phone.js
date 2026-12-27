@@ -32,7 +32,7 @@ function showLogin() {
   $("login").hidden = false;
   $("ssid").textContent = "twinfi";
   $("summary").textContent = "Your hotspot";
-  hideGuest();
+  hideSecrets();
 }
 
 function size(bytes) {
@@ -98,11 +98,14 @@ function show(state) {
     const again = [...document.querySelectorAll("button[data-key]")].find((each) => each.dataset.key === focused);
     if (again) again.focus();
   }
+  $("share-part").hidden = !state.ssid;
+  if (!state.ssid) hideShare();
+  $("share-text").textContent = `Let another device join “${state.ssid}”.`;
   $("guest-text").textContent = state.guest
     ? `Guests join “${state.guest}”: they reach the internet, not your devices.`
     : "Guests can have a network of their own, apart from your devices.";
   $("guest").dataset.on = state.guest ? "yes" : "";
-  if (!state.guest) hideGuest();
+  if (!state.guest) hideJoin("guest");
   nameGuestButton();
 }
 
@@ -110,18 +113,39 @@ function nameGuestButton() {
   $("guest").textContent = !$("guest").dataset.on ? "Turn on the guest network" : $("guest-join").hidden ? "Add a guest" : "Hide";
 }
 
-function hideGuest() {
-  $("guest-join").hidden = true;
-  $("code").replaceChildren();
-  $("guest-ssid").textContent = $("guest-password").textContent = "";
+// "guest" or "share": what a device joins the guest network or the hotspot with.
+function hideJoin(part) {
+  $(`${part}-join`).hidden = true;
+  $(`${part}-code`).replaceChildren();
+  $(`${part}-ssid`).textContent = $(`${part}-password`).textContent = "";
 }
 
-function draw(rows) {
+function showJoin(part, join, label) {
+  $(`${part}-ssid`).textContent = join.ssid;
+  $(`${part}-password`).textContent = join.password;
+  $(`${part}-code`).replaceChildren(...(join.qr ? [draw(join.qr, label)] : []));
+  $(`${part}-join`).hidden = false;
+}
+
+function hideShare() {
+  hideJoin("share");
+  $("share-ask").hidden = true;
+  $("share-again").value = "";
+  $("share").textContent = "Share the Wi-Fi";
+}
+
+function hideSecrets() {
+  hideShare();
+  hideJoin("guest");
+  nameGuestButton();
+}
+
+function draw(rows, label) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", `0 0 ${rows.length} ${rows.length}`);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "QR code to join the guest network");
+  svg.setAttribute("aria-label", label);
   svg.setAttribute("shape-rendering", "crispEdges");
   const path = document.createElementNS(ns, "path");
   path.setAttribute("d", rows.map((line, y) => [...line].map((dark, x) => (dark === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join(""));
@@ -132,12 +156,8 @@ function draw(rows) {
 async function guest() {
   if (!$("guest").dataset.on) return ask("guest_on");
   if ($("guest-join").hidden) {
-    const join = await ask("guest");
-    $("guest-ssid").textContent = join.ssid;
-    $("guest-password").textContent = join.password;
-    $("code").replaceChildren(...(join.qr ? [draw(join.qr)] : []));
-    $("guest-join").hidden = false;
-  } else hideGuest();
+    showJoin("guest", await ask("guest"), "QR code to join the guest network");
+  } else hideJoin("guest");
   nameGuestButton();
   return {};
 }
@@ -181,6 +201,26 @@ $("login").addEventListener("submit", (event) => {
   });
 });
 $("logout").addEventListener("click", () => act($("logout"), async () => { await ask("logout"); showLogin(); return {}; }));
+$("share").addEventListener("click", () => {
+  if (!$("share-ask").hidden || !$("share-join").hidden) { hideShare(); return; }
+  $("share-ask").hidden = false;
+  $("share").textContent = "Hide";
+  $("share-again").focus();
+});
+$("share-ask").addEventListener("submit", (event) => {
+  event.preventDefault();
+  act(event.submitter || $("share-again"), async () => {
+    try {
+      const join = await ask("join", { password: $("share-again").value });
+      if (document.hidden || $("share-ask").hidden) return {}; // hidden meanwhile
+      showJoin("share", join, "QR code to join the hotspot");
+      $("share-ask").hidden = true;
+    } finally {
+      $("share-again").value = "";
+    }
+    return {};
+  });
+});
 $("guest").addEventListener("click", () => act($("guest"), guest));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) hideSecrets(); else refresh(); });
 refresh();

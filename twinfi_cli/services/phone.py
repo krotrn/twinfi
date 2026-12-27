@@ -25,13 +25,13 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, NamedTuple, NoReturn, Optional, Protocol, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, NamedTuple, NoReturn, Optional, Protocol, Sequence, Tuple, Union
 
 from ..config import model, store, validate
 from ..core import fsutil, output, paths, shell
 from ..core.errors import SetupError, TwinfiError, UsageError
 from ..net import clients, phoneport, phoneweb
-from ..schema import PhoneJson, PhoneRunning, conforms
+from ..schema import Join, JoinStatus, PhoneJson, PhoneRunning, conforms
 from ..share import qr_matrix, wifi_share_string
 from ..state import HotspotState
 from . import hotspot
@@ -216,13 +216,16 @@ class Desk:
             return _overview(mac)
         if op == "act":
             return self._act(mac, asked.get("action"), asked.get("device"))
+        if op == "join":
+            return self._hotspot_code(mac, asked.get("password"))
         if op == "guest":
             return _guest_code()
         if op == "guest_on":
             return {"message": _guest_message(self._run(["guest", "on", "--json"]))}
         raise _Refused(400, "The page can't do that.")
 
-    def _log_in(self, mac: str, password: object) -> str:
+    def _check_password(self, mac: str, password: object, code: int) -> None:
+        """Refused, with ``code`` if it is wrong; one that guesses has to wait."""
         now = self._clock()
         tries = self._tries.setdefault(mac, _Tries())
         if now < tries.wait_until:
@@ -232,13 +235,24 @@ class Desk:
             if tries.wrong >= FREE_TRIES:
                 tries.wait_until = now + min(FIRST_WAIT * 2 ** min(tries.wrong - FREE_TRIES, 20), LONGEST_WAIT)
                 output.warn(f"{mac} gave {tries.wrong} wrong passwords for the page for phones.")
-            raise _Refused(401, "Wrong password.")
+            raise _Refused(code, "Wrong password.")
         del self._tries[mac]
+
+    def _hotspot_code(self, mac: str, password: object) -> Dict[str, object]:
+        """Being logged in isn't enough: whoever picks up the phone would get it."""
+        self._check_password(mac, password, 403)  # 401 is for who has to log in
+        join = hotspot.join_details(store.load())
+        if join is None:
+            raise _Refused(500, "The hotspot has no password yet.")
+        return _code(join)
+
+    def _log_in(self, mac: str, password: object) -> str:
+        self._check_password(mac, password, 401)
         own = [token for token, session in self._sessions.items() if session.mac == mac]
         for token in own[: len(own) - SESSIONS_EACH + 1] if len(own) >= SESSIONS_EACH else []:
             del self._sessions[token]
         token = secrets.token_urlsafe(32)
-        self._sessions[_token_hash(token)] = _Session(mac, now + SESSION_SECONDS, _password_file())
+        self._sessions[_token_hash(token)] = _Session(mac, self._clock() + SESSION_SECONDS, _password_file())
         return token
 
     def _require_session(self, token: str, mac: str) -> None:
@@ -335,9 +349,12 @@ def _overview(own: str) -> Dict[str, object]:
 
 
 def _guest_code() -> Dict[str, object]:
-    """What a guest joins with, for the phone to show."""
     running = hotspot.current()
-    join = hotspot.guest_join(running.profile if running else None)
+    return _code(hotspot.guest_join(running.profile if running else None))
+
+
+def _code(join: Union[Join, JoinStatus]) -> Dict[str, object]:
+    """What a device joins with, for the phone to show."""
     code = qr_matrix(wifi_share_string(join["ssid"], join["password"], join["hidden"]))
     rows = ["".join("1" if dark else "0" for dark in row) for row in code] if code else None
     return {"ssid": join["ssid"], "password": join["password"], "qr": rows}
