@@ -297,7 +297,7 @@ jobs:
 
       - name: Get the latest release's packages
         run: |
-          gh release download --repo "$GITHUB_REPOSITORY" --dir release
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*' --dir release  # the latest
           (cd release && sha256sum --check --ignore-missing SHA256SUMS)
           mkdir -p packages/old
           find built -type f -name 'twinfi[-_]*' -exec cp {} packages/ \;
