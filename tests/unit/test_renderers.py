@@ -310,6 +310,10 @@ class UnmanagedConfTests(unittest.TestCase):
         text = nm.render_unmanaged_conf("wlo1_ap")
         self.assertIn("[keyfile]\nunmanaged-devices+=interface-name:wlo1_ap\n", text)
 
+    def test_holds_against_an_exception_in_the_users_settings(self) -> None:
+        text = nm.render_unmanaged_conf("wlo1_ap", "wlo1_gu")
+        self.assertIn("[device-twinfi]\nmatch-device=interface-name:wlo1_ap,interface-name:wlo1_gu\nmanaged=0\n", text)
+
 
 class SubnetTests(unittest.TestCase):
     def test_first_candidate_when_free(self) -> None:
