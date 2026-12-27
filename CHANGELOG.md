@@ -136,6 +136,14 @@ All notable changes to this project are documented here. The format follows
   Now the hotspot stays up while the WiFi is away, twinfi looks for it and for other networks you
   saved, and the hotspot moves to its channel once it is there, as on a phone. It doesn't look
   if you disconnected the WiFi yourself.
+- Installing the Debian and Ubuntu package no longer turns the hotspot on. It started one at once
+  and at every boot, which only `sudo twinfi enable` should do. An update leaves it as it is: if
+  yours starts at boot and you don't want that, run `sudo twinfi disable` once.
+- Updating the Debian, Ubuntu or Arch package while a hotspot runs starts it again afterwards,
+  as the Fedora package and `install.sh` do. It stayed off. An update doesn't start one you
+  stopped, and removing these packages turns off the start at boot too.
+- The hotspot comes back after sleep on computers where systemd is installed but another init
+  system runs, such as Debian with sysvinit.
 - `twinfi enable` works on Alpine: its service asked for one named `NetworkManager`, which is
   `networkmanager` there, so OpenRC refused to start it.
 - Running `install.sh` again to update works on Ubuntu 26.04. It stopped at the panel toggles,

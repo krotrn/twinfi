@@ -109,7 +109,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m tests.run
 if [ $1 -gt 1 ]; then
     # Stop a hotspot started by the old version while its code is still installed;
     # %posttrans starts it again.
-    if systemctl is-active --quiet twinfi.service 2>/dev/null; then
+    # stop-requested: a user stopped the hotspot, and the service is about to end.
+    if systemctl is-active --quiet twinfi.service 2>/dev/null && [ ! -e /run/twinfi/stop-requested ]; then
         touch %{restart_service}
     fi
     twinfi stop --for-resume >/dev/null 2>&1 || :
@@ -128,7 +129,7 @@ fi
 %posttrans
 if [ -e %{restart_service} ]; then
     rm -f %{restart_service} /run/twinfi/resume-pending
-    systemctl start --no-block twinfi.service >/dev/null 2>&1 || :
+    systemctl restart --no-block twinfi.service >/dev/null 2>&1 || :
 elif [ -e /run/twinfi/resume-pending ]; then
     %{_prefix}/lib/systemd/system-sleep/twinfi-sleep post || :
 fi

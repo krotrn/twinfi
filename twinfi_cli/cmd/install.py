@@ -139,7 +139,7 @@ def cmd_update(args: Args) -> int:
         output.ok(f"twinfi {release.version} installed.")
     if hotspot.current():
         output.info("The running hotspot uses the new version after a restart: sudo twinfi restart")
-    elif running and inst.method == "rpm":
+    elif running and inst.method != "source":  # the packages do that; install.sh leaves it running
         output.info("The hotspot was stopped for the update; it starts again by itself.")
     elif running:
         output.info("The hotspot was stopped for the update. Start it again: sudo twinfi start")

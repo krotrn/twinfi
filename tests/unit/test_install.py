@@ -311,7 +311,7 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("after a restart", run_cli("update")[1])
 
     def test_a_hotspot_the_package_stopped(self) -> None:
-        for method, said in (("pacman", "sudo twinfi start"), ("rpm", "starts again by itself")):
+        for method, said in ((m, "starts again by itself") for m in ("pacman", "deb", "rpm")):
             self.installed(method)
             with (
                 mock.patch.object(installation, "download_asset", return_value=Path("/tmp/x/twinfi.rpm")),

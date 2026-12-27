@@ -19,3 +19,8 @@ execute_after_dh_auto_install:
 	install -Dm644 packaging/zsh/_apsta -t debian/twinfi/usr/share/zsh/vendor-completions/
 	python3 -m twinfi_cli completion fish | install -Dm644 /dev/stdin debian/twinfi/usr/share/fish/vendor_completions.d/twinfi.fish
 	panel/install.sh debian/twinfi/usr/share
+
+# Installing it must not turn a hotspot on: `twinfi enable` does. debian/twinfi.prerm and .postinst start what ran
+# before an update again.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade

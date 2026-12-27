@@ -8,8 +8,13 @@ post_install() {
 }
 
 pre_upgrade() {
-  # Stop a hotspot started by the old version while its code is still installed.
-  twinfi stop >/dev/null 2>&1 || true
+  # Stop a hotspot started by the old version while its code is still installed;
+  # post_upgrade starts it again.
+  # stop-requested: a user stopped the hotspot, and the service is about to end.
+  if systemctl is-active --quiet twinfi.service 2>/dev/null && [ ! -e /run/twinfi/stop-requested ]; then
+    touch /run/twinfi-restart-service
+  fi
+  twinfi stop --for-resume >/dev/null 2>&1 || true
 }
 
 post_upgrade() {
@@ -18,9 +23,18 @@ post_upgrade() {
   if [ -f /etc/twinfi/config.json ]; then
     twinfi config >/dev/null 2>&1 || true
   fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if [ -e /run/twinfi-restart-service ]; then
+    rm -f /run/twinfi-restart-service /run/twinfi/resume-pending
+    systemctl restart --no-block twinfi.service >/dev/null 2>&1 || true
+  elif [ -e /run/twinfi/resume-pending ]; then
+    /usr/lib/systemd/system-sleep/twinfi-sleep post || true
+  fi
 }
 
 pre_remove() {
-  twinfi schedule off >/dev/null 2>&1 || true  # its timers would run a binary that is gone
+  # Their units would run a binary that is gone.
+  twinfi schedule off >/dev/null 2>&1 || true
+  twinfi disable >/dev/null 2>&1 || true
   twinfi stop >/dev/null 2>&1 || true
 }
