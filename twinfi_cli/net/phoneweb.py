@@ -31,13 +31,14 @@ CONNECTIONS = 32  # at once
 MAX_REQUEST = 8192
 _LONGEST_TOKEN = 64  # they have 43 characters
 _MAX_IGNORED = 65536  # of a request that is refused
-OPERATIONS = ("login", "logout", "status", "act", "join", "guest", "guest_on")
-_PASSED_ON = ("password", "action", "device")  # of what a phone sends
+OPERATIONS = ("login", "logout", "status", "act", "join", "guest", "guest_on", "power", "usage", "slow")
+_PASSED_ON = ("password", "action", "device", "value")  # of what a phone sends
 _COOKIE = "__Host-twinfi"  # browsers let only this address set it, and only over TLS
 _DATA = Path(__file__).resolve().parent.parent / "data"
 _FILES = {
     "/": ("phone.html", "text/html; charset=utf-8"),
     "/phone.js": ("phone.js", "text/javascript; charset=utf-8"),
+    "/phone-more.js": ("phone-more.js", "text/javascript; charset=utf-8"),
     "/phone.css": ("phone.css", "text/css; charset=utf-8"),
 }
 _HEADERS = {

@@ -24,17 +24,18 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, NamedTuple, NoReturn, Optional, Protocol, Sequence, Tuple, Union
 
-from ..config import model, store, validate
+from ..config import store, validate
 from ..core import fsutil, output, paths, shell
 from ..core.errors import SetupError, TwinfiError, UsageError
 from ..net import clients, phoneport, phoneweb
 from ..schema import Join, JoinStatus, PhoneJson, PhoneRunning, conforms
 from ..share import qr_matrix, wifi_share_string
 from ..state import HotspotState
-from . import hotspot
+from . import guard, hotspot, phoneacts
 
 SESSION_SECONDS = 12 * 3600.0
 SESSIONS_EACH = 5
@@ -42,16 +43,11 @@ FREE_TRIES = 5  # wrong passwords in a row before the next has to wait
 FIRST_WAIT, LONGEST_WAIT = 30.0, 3600.0
 RETRY_MIN, RETRY_MAX = 5.0, 300.0
 CHECK_SECONDS = 5.0  # how often the root side looks whether it is still wanted
-ACTION_SECONDS = 60.0
+ACTION_SECONDS = 100.0  # downloading the ad list, or measuring the speed, may take a while
+ASKED_UNIT = "twinfi-asked.service"
 CERTIFICATE_DAYS = 800  # phones refuse longer ones
 _RENEW_SECONDS = 30 * 86400
 _MAX_LINE = 65536  # between the two processes
-_ACTIONS: Dict[str, List[str]] = {
-    "pause": ["clients", "pause"],
-    "resume": ["clients", "resume"],
-    "block": ["clients", "disconnect", "--block"],
-    "unblock": ["clients", "unblock"],
-}
 _NOT_YOURSELF = ("pause", "block")
 
 
@@ -180,18 +176,35 @@ class Desk:
     """Answers what the web side passes on, and trusts nothing in it but that the kernel gave the MAC address."""
 
     def __init__(
-        self, run_twinfi: Callable[[Sequence[str]], shell.Result], clock: Callable[[], float] = time.monotonic
+        self,
+        run_twinfi: Callable[[Sequence[str]], shell.Result],
+        launch: Callable[[Sequence[str]], None],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """``launch`` starts a command that ends this very process, and must outlive it."""
         self._run_twinfi = run_twinfi
+        self._launch = launch
         self._clock = clock
         self._sessions: Dict[str, _Session] = {}  # by the token's hash
         self._tries: Dict[str, _Tries] = {}
+        self._does: Dict[str, Callable[[str, Mapping[str, object]], Dict[str, object]]] = {
+            "status": lambda mac, _: phoneacts.overview(mac),
+            "act": self._act,
+            "join": lambda mac, asked: self._hotspot_code(mac, asked.get("password")),
+            "guest": lambda *_: _guest_code(),
+            "guest_on": lambda *_: {"message": _guest_message(self._run(["guest", "on", "--json"]))},
+            "power": lambda mac, asked: self._power(mac, asked.get("action"), asked.get("password")),
+            "usage": lambda *_: self._usage(),
+            "slow": lambda _, asked: self._slow(asked.get("action") == "speed"),
+        }
 
     def answer(self, asked: Mapping[str, object]) -> Dict[str, object]:
         try:
             return self._answer(asked)
         except _Refused as exc:
             return {"error": str(exc), "code": exc.code}
+        except phoneacts.NotOffered:
+            return {"error": "The page can't do that.", "code": 400}
         except TwinfiError as exc:
             return {"error": exc.message, "code": 500}
         except Exception as exc:  # noqa: BLE001 - one odd request must not end the page for everyone
@@ -212,17 +225,16 @@ class Desk:
         if op == "logout":
             del self._sessions[token]
             return {"message": "Logged out"}
-        if op == "status":
-            return _overview(mac)
-        if op == "act":
-            return self._act(mac, asked.get("action"), asked.get("device"))
-        if op == "join":
-            return self._hotspot_code(mac, asked.get("password"))
-        if op == "guest":
-            return _guest_code()
-        if op == "guest_on":
-            return {"message": _guest_message(self._run(["guest", "on", "--json"]))}
-        raise _Refused(400, "The page can't do that.")
+        does = self._does.get(op) if isinstance(op, str) else None
+        if does is None:
+            raise phoneacts.NotOffered
+        return does(mac, asked)
+
+    def _usage(self) -> Dict[str, object]:
+        return phoneacts.usage(self._run(["usage", "--json"]), date.today())
+
+    def _slow(self, measured: bool) -> Dict[str, object]:
+        return phoneacts.slowness(self._run(["why-slow", "--json", *(["--speed"] if measured else [])]))
 
     def _check_password(self, mac: str, password: object, code: int) -> None:
         """Refused, with ``code`` if it is wrong; one that guesses has to wait."""
@@ -263,16 +275,31 @@ class Desk:
         if session is None or session.mac != mac:
             raise _Refused(401, "Log in first.")
 
-    def _act(self, own: str, action: object, device: object) -> Dict[str, object]:
-        argv = _ACTIONS.get(action) if isinstance(action, str) else None
-        names = {str(known["mac"]): str(known["name"]) for known in _devices(own)}
-        if argv is None or not isinstance(device, str) or device not in names:
-            raise _Refused(400, "The page can't do that.")
-        if device == own and action in _NOT_YOURSELF:
-            raise _Refused(400, "That is this phone: do it at the computer.")
-        lines = _lines(self._run([*argv, device]))
+    def _act(self, own: str, asked: Mapping[str, object]) -> Dict[str, object]:
+        action, device, value = asked.get("action"), asked.get("device"), asked.get("value")
+        names = phoneacts.shown_macs(own)
+        if device is None:
+            away = phoneacts.chosen_for_vpn() if action == "vpn_only" else []
+            argv = phoneacts.for_everyone(action, value, [*names, *away])
+        elif not isinstance(device, str) or device not in names:
+            raise phoneacts.NotOffered
+        else:
+            argv = phoneacts.for_device(action, device, value)
+            if device == own and action in _NOT_YOURSELF:
+                raise _Refused(400, "That is this phone: do it at the computer.")
+        lines = _lines(self._run(argv))
         said = _sentences(lines) if action == "resume" else "".join(lines[:1])  # what else keeps it offline
-        return {"message": said.replace(device, names[device]) or "Done"}
+        for mac, name in names.items():
+            said = said.replace(mac, name)
+        return {"message": said or "Done"}
+
+    def _power(self, mac: str, action: object, password: object) -> Dict[str, object]:
+        """This phone goes offline by it, and after a stop can't undo it: not for whoever picks it up."""
+        if action not in ("stop", "restart"):
+            raise phoneacts.NotOffered
+        self._check_password(mac, password, 403)
+        self._launch([str(action)])
+        return {"message": "The hotspot stops now." if action == "stop" else "The hotspot restarts now."}
 
     def _run(self, argv: Sequence[str]) -> str:
         result = self._run_twinfi(argv)
@@ -306,46 +333,6 @@ def _guest_message(printed: str) -> str:
         document = None
     problem = document.get("problem") if isinstance(document, dict) else None
     return f"Guests can't join yet. {problem}" if problem else "The guest network is on"
-
-
-def _devices(own: str) -> List[Dict[str, object]]:
-    """The devices connected, and those blocked."""
-    status = hotspot.status()
-    names = status["config"]["device_names"]
-    running = status["hotspot"]
-    config = model.profile_or_active(store.load(), running["profile"] if running else None)
-    found: List[Dict[str, object]] = [
-        {
-            "mac": client["mac"],
-            "name": client["name"] or client["hostname"] or client["person"] or client["mac"],
-            "you": client["mac"] == own,
-            "paused": client["paused"],
-            "resumable": client["mac"] in (config["paused_macs"] or []),  # not its downtime, or its group
-            "blocked": False,
-            "guest": client["guest"],
-            "used_bytes": client["used_bytes"],
-        }
-        for client in status["clients"]
-    ]
-    here = {str(device["mac"]) for device in found}
-    blocked: List[str] = [*(config["blocked_macs"] or []), *(running["blocked"] if running else [])]
-    for mac in dict.fromkeys(blocked):
-        if mac not in here:
-            nothing = {"you": False, "paused": False, "resumable": False, "guest": False, "used_bytes": None}
-            found.append({"mac": mac, "name": names.get(mac, mac), "blocked": True, **nothing})
-    return found
-
-
-def _overview(own: str) -> Dict[str, object]:
-    status = hotspot.status()
-    running = status["hotspot"]
-    guest = running["guest"] if running else None
-    return {
-        "ssid": running["ssid"] if running else None,
-        "used_bytes": status["data_used_bytes"],
-        "guest": guest["ssid"] if guest else None,
-        "devices": _devices(own),
-    }
 
 
 def _guest_code() -> Dict[str, object]:
@@ -447,7 +434,9 @@ def _serve(st: HotspotState, binary: str) -> int:
         phoneport.open_port(st.ap_interface, phoneweb.PORT)
         note_running(st, None)
         output.ok(f"Phones you allowed can control the hotspot at {address(st)}")
-        desk = Desk(lambda argv: shell.run([binary, *argv], timeout=ACTION_SECONDS))
+        desk = Desk(
+            lambda argv: shell.run([binary, *argv], timeout=ACTION_SECONDS), lambda argv: _launch([binary, *argv])
+        )
         _answer_until_done(ours, desk, st)
     finally:
         phoneport.close_port()
@@ -456,6 +445,17 @@ def _serve(st: HotspotState, binary: str) -> int:
         os.kill(child, signal.SIGKILL)
         os.waitpid(child, 0)
     return 0
+
+
+def _launch(argv: Sequence[str]) -> None:
+    """Run ``argv`` apart from the watcher, which would take it down with itself, and once the phone has its answer."""
+    later = ["sh", "-c", 'sleep 1; exec "$@"', "sh", *argv]
+    if not guard.available():
+        shell.leave(later)
+        return
+    result = shell.run(["systemd-run", f"--unit={ASKED_UNIT}", "--collect", "--quiet", "--", *later])
+    if not result.ok:
+        raise TwinfiError("It didn't work. Is the hotspot already stopping or restarting?")
 
 
 def _be_the_web_side(listener: socket.socket, tls: ssl.SSLContext, root: socket.socket, interface: str) -> NoReturn:

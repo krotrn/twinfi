@@ -95,7 +95,8 @@ Verdict
 - **Groups of devices**, such as *Kids*, that are paused and limited together.
 - **Is it slow?** says why, and measures whether the internet or the hotspot is the
   slow part.
-- **Control from your phone**: see who is connected, pause, block, and add a guest.
+- **Control from your phone**: see who is connected, pause, block and limit devices, add a guest,
+  switch the VPN, block sites and ads, see the usage, restart the hotspot.
 - **Backup** of every setting to a file, and back.
 - **Problem report**: one file for an issue, without your passwords and names.
 - **Fixed addresses and port forwarding**, to reach a game or a server on a
@@ -666,8 +667,14 @@ sudo twinfi phone off
 
 The phone opens a page on this computer: who is connected and what they used, with
 buttons to pause or block a device, and the codes to scan: a guest's for the guest
-network, and the hotspot's own for a new device of yours (asks for the page's password
-again). In the app: *Settings*, *Control from a phone*.
+network, and the hotspot's own for a new device of yours. Tap a device to name it, limit
+its speed, data or hours a day, or block sites for it. *More* has the VPN, blocked sites
+and ads, the usage day by day, why it is slow, and *Restart or stop*. In the app:
+*Settings*, *Control from a phone*.
+
+It asks for its password again before it shows the hotspot's, and before it restarts or
+stops the hotspot. Your phone goes offline by those; after a stop, only the computer can
+start the hotspot again.
 
 The page is for the phones you allow, with the password, and only over the hotspot:
 not from the network this computer is on, the guest network or the internet. The first

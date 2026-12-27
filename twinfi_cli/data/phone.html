@@ -7,9 +7,11 @@
 <title>twinfi</title>
 <link rel="stylesheet" href="/phone.css">
 <script src="/phone.js" defer></script>
+<script src="/phone-more.js" defer></script>
 </head>
 <body>
 <header>
+<button id="back" type="button" hidden>Back</button>
 <div><h1 id="ssid">twinfi</h1><p id="summary">Your hotspot</p></div>
 <button id="logout" class="plain" type="button" hidden>Log out</button>
 </header>
@@ -20,7 +22,9 @@
 <button type="submit">Log in</button>
 <p class="dim">It was shown when the page was turned on. Forgot it? On the computer: <code>sudo twinfi phone password</code></p>
 </form>
+<p id="ended" class="card" hidden></p>
 <div id="control" hidden>
+<div data-view="main">
 <section aria-labelledby="devices-title"><h2 id="devices-title">Devices</h2><ul id="devices" class="card"></ul></section>
 <section aria-labelledby="blocked-title" id="blocked-part" hidden><h2 id="blocked-title">Blocked</h2><ul id="blocked" class="card"></ul></section>
 <section aria-labelledby="share-title" id="share-part"><h2 id="share-title">Wi-Fi</h2>
@@ -33,8 +37,62 @@
 <div id="share-join" class="join" hidden><div id="share-code" class="code"></div><dl><dt>Network</dt><dd id="share-ssid"></dd><dt>Password</dt><dd id="share-password"></dd></dl></div></div>
 </section>
 <section aria-labelledby="guest-title"><h2 id="guest-title">Guests</h2>
-<div class="card"><p id="guest-text"></p><button id="guest" class="main" type="button"></button>
+<div class="card"><p id="guest-text"></p><button id="guest" class="main" type="button"></button><button id="guest-off" type="button" hidden>Turn it off</button>
 <div id="guest-join" class="join" hidden><div id="guest-code" class="code"></div><dl><dt>Network</dt><dd id="guest-ssid"></dd><dt>Password</dt><dd id="guest-password"></dd></dl></div></div>
+</section>
+<section aria-labelledby="more-title"><h2 id="more-title">More</h2><ul class="card">
+<li><button class="open" type="button" data-open="vpn"><span class="name">VPN</span><span id="vpn-brief" class="detail"></span></button></li>
+<li><button class="open" type="button" data-open="sites"><span class="name">Blocked sites and ads</span><span id="sites-brief" class="detail"></span></button></li>
+<li><button class="open" type="button" data-open="usage"><span class="name">Usage</span><span class="detail">What each device used, day by day</span></button></li>
+<li><button class="open" type="button" data-open="slow"><span class="name">Why is it slow?</span><span class="detail">Finds what slows the hotspot</span></button></li>
+<li><button class="open" type="button" data-open="power"><span class="name">Restart or stop</span><span class="detail">This phone goes offline by it</span></button></li>
+</ul></section>
+</div>
+<section data-view="device" aria-labelledby="device-title" hidden><h2 id="device-title"></h2>
+<form id="device-form" class="card">
+<label for="device-name">Name</label><input id="device-name" maxlength="40" autocomplete="off">
+<label for="device-limit">Speed limit, in Mbit/s</label><input id="device-limit" type="number" inputmode="decimal" min="0.1" step="any" placeholder="No limit">
+<label for="device-cap">Data cap, in GB (0: none for it)</label><input id="device-cap" type="number" inputmode="decimal" min="0" step="any" placeholder="As for every device">
+<label for="device-time">Internet a day, in hours</label><input id="device-time" type="number" inputmode="decimal" min="0.1" max="23.9" step="any" placeholder="All day">
+<button type="submit">Save</button>
+</form>
+<h2>Blocked for this device</h2>
+<div class="card"><ul id="device-sites"></ul><form id="device-site-form" class="add">
+<label for="device-site">Site or app</label><input id="device-site" list="services" placeholder="example.com or TikTok" autocapitalize="none" autocomplete="off" maxlength="253" required>
+<button type="submit">Block it</button></form></div>
+</section>
+<section data-view="vpn" aria-labelledby="vpn-title" hidden><h2 id="vpn-title">VPN</h2>
+<div class="card"><p id="vpn-text"></p><p id="vpn-problem" class="warn"></p>
+<form id="vpn-form"><fieldset><legend>Who goes through it</legend>
+<label class="pick"><input type="radio" name="vpn-who" value="all" id="vpn-all">Every device</label>
+<label class="pick"><input type="radio" name="vpn-who" value="only" id="vpn-only">Only these</label>
+<div id="vpn-devices"></div></fieldset>
+<button type="submit" id="vpn-save"></button></form>
+<button id="vpn-off" type="button" class="wide">Turn it off</button></div>
+</section>
+<section data-view="sites" aria-labelledby="sites-title" hidden><h2 id="sites-title">Blocked for every device</h2>
+<div class="card"><ul id="sites"></ul><form id="site-form" class="add">
+<label for="site">Site or app</label><input id="site" list="services" placeholder="example.com or TikTok" autocapitalize="none" autocomplete="off" maxlength="253" required>
+<button type="submit">Block it</button></form></div>
+<h2>Ads</h2><div class="card"><p id="ads-text"></p><button id="ads" class="main" type="button"></button></div>
+<datalist id="services"></datalist>
+</section>
+<section data-view="usage" aria-labelledby="usage-title" hidden><h2 id="usage-title">Usage</h2>
+<div class="card"><p id="usage-none" hidden>Nothing yet: it is counted while the hotspot runs.</p>
+<div id="usage-some" hidden><label for="usage-of">Show</label><select id="usage-of"></select>
+<p id="usage-day" aria-live="polite"></p><div id="usage-chart"></div><p id="usage-ends" class="dim"><span></span><span></span></p>
+<div class="scroll"><table><thead><tr><th scope="col">Device</th><th scope="col">Today</th><th scope="col">7 days</th><th scope="col">30 days</th></tr></thead><tbody id="usage-table"></tbody></table></div></div></div>
+</section>
+<section data-view="slow" aria-labelledby="slow-title" hidden><h2 id="slow-title">Why is it slow?</h2>
+<div class="card"><p>It looks at the Wi-Fi, the limits and the devices. Measuring the speed too takes longer and uses some data.</p>
+<button id="slow" class="main" type="button">Check now</button><button id="slow-speed" class="wide" type="button">Measure the speed too</button></div>
+<div id="slow-found" aria-live="polite"></div>
+</section>
+<section data-view="power" aria-labelledby="power-title" hidden><h2 id="power-title">Restart or stop</h2>
+<form id="power-form" class="card"><p>Every device goes offline, this phone too. After a restart they come back by themselves. After a stop, you can only start it again at the computer.</p>
+<label for="power-again">Type the password of this page</label>
+<input id="power-again" type="password" autocomplete="current-password" maxlength="64" required>
+<button type="submit" value="restart">Restart the hotspot</button><button type="submit" value="stop" class="danger">Stop the hotspot</button></form>
 </section>
 </div>
 <noscript><p class="card">This page needs JavaScript.</p></noscript>

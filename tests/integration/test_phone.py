@@ -7,13 +7,13 @@ import subprocess
 import sys
 import unittest
 import unittest.mock as mock
-from typing import cast
+from typing import Dict, List, Sequence, cast
 
 from tests.integration.base import PHONE, FakeWorldTestCase
-from twinfi_cli.core import paths
+from twinfi_cli.core import paths, shell
 from twinfi_cli.net import phoneport, phoneweb
 from twinfi_cli.schema import PhoneJson
-from twinfi_cli.services import hotspot, phone
+from twinfi_cli.services import hotspot, phone, phoneacts
 
 
 class PhoneTests(FakeWorldTestCase):
@@ -122,12 +122,58 @@ class PhoneTests(FakeWorldTestCase):
         self.ok("guest", "on", "Visitors")
         self.update_world(stations=[{"mac": PHONE}])
         self.ok("clients", "name", PHONE, "Mia's phone")
-        answer = json.dumps(phone._overview(PHONE))
+        answer = json.dumps(phoneacts.overview(PHONE))
         self.assertIn("Mia's phone", answer)
         self.assertIn("Visitors", answer)
         code = phone._guest_code()
         self.assertEqual(code["ssid"], "Visitors")
         self.assertIsNotNone(hotspot.current())
+
+    def test_what_the_page_sets_is_set(self) -> None:
+        """Through the real commands, and shown again."""
+        self.ok("start")
+        self.update_world(stations=[{"mac": PHONE}])
+        phone.save(on=True, devices=[PHONE])
+        phone.set_password("my own words")
+
+        def run_twinfi(argv: Sequence[str]) -> shell.Result:
+            return shell.Result(list(argv), *self.twinfi(*argv))
+
+        desk = phone.Desk(run_twinfi, lambda _argv: None)
+        token = desk.answer({"op": "login", "mac": PHONE, "password": "my own words"})["token"]
+
+        def ask(op: str, **more: object) -> Dict[str, object]:
+            answer = desk.answer({"op": op, "mac": PHONE, "token": token, **more})
+            self.assertNotIn("error", answer)
+            return answer
+
+        def mine() -> Dict[str, object]:
+            return cast(List[Dict[str, object]], ask("status")["devices"])[0]
+
+        for action, value, key, shown in (
+            ("name", "Mia's phone", "named", "Mia's phone"),
+            ("limit", "8000", "limit_kbps", 8000),
+            ("cap", "1500", "cap_mb", 1500),
+            ("cap", "0", "cap_mb", 0),
+            ("screentime", "90", "screen_time", 90),
+            ("block_site", "tiktok", "sites", [{"site": "tiktok", "title": "TikTok"}]),
+            ("unblock_site", "tiktok", "sites", []),
+            ("screentime", "", "screen_time", None),
+            ("cap", "", "cap_mb", None),
+            ("limit", "", "limit_kbps", None),
+            ("name", "", "named", ""),
+        ):
+            with self.subTest(action=action, value=value):
+                ask("act", device=PHONE, action=action, value=value)
+                self.assertEqual(mine()[key], shown)
+        ask("act", action="block_site", value="example.com")
+        self.assertEqual(ask("status")["sites"], [{"site": "example.com", "title": "example.com"}])
+        ask("guest_on")
+        self.assertTrue(ask("status")["guest"])
+        ask("act", action="guest_off")
+        self.assertIsNone(ask("status")["guest"])
+        self.assertEqual(ask("usage")["devices"], [])
+        self.assertIn("findings", ask("slow"))
 
 
 # Logs in and asks for the status, as the page does. When it ends, so does what has its output as stdin.

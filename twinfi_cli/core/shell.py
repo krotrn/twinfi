@@ -101,6 +101,12 @@ def spawn(argv: Sequence[str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen([str(a) for a in argv], stdin=subprocess.PIPE)
 
 
+def leave(argv: Sequence[str]) -> None:
+    """Start ``argv`` in a session of its own, to go on when this process ends."""
+    nothing = subprocess.DEVNULL
+    subprocess.Popen([str(a) for a in argv], stdin=nothing, stdout=nothing, stderr=nothing, start_new_session=True)
+
+
 def follow(argv: Sequence[str]) -> subprocess.Popen[str]:
     """Start ``argv``, whose output is read line by line as it comes. The caller ends it."""
     argv = [str(a) for a in argv]
