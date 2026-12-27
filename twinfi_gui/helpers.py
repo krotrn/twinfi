@@ -39,7 +39,7 @@ TRAY_ICON_ON = f"{APP_ID}-symbolic"
 TRAY_ICON_OFF = f"{APP_ID}-off-symbolic"
 TRAY_ICON_ERROR = f"{APP_ID}-error-symbolic"
 TRAY_ICONS = (TRAY_ICON_ON, TRAY_ICON_OFF, TRAY_ICON_ERROR)
-POLL_INTERVAL = 5  # seconds between status refreshes
+POLL_INTERVAL = 2  # seconds between status refreshes
 USAGE_INTERVAL = 30  # between looks at the usage history, which the watcher adds to as often
 HIDDEN_POLL_INTERVAL = 15  # the same while only the tray shows the status
 
@@ -1346,7 +1346,7 @@ def usage_by_device(history: UsageDays, today: date, data: Optional[Status]) -> 
 
 SPEED_BARS = 60
 SPEED_BAR_SECONDS = 5.0  # what a bar stands for: 5 minutes in all
-SPEED_MIN_SECONDS = 2.0  # looks closer together say little about the speed
+SPEED_MIN_SECONDS = 3.5  # looks closer together say little about the speed
 SPEED_MAX_SECONDS = 60.0  # an average over longer (suspend) says little either: a gap in the graph
 
 

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Optional, Sequence
+import sys
+from typing import Optional, Sequence, TextIO
 
 from .. import units
 from ..config import validate
 from ..core import output
-from ..core.errors import UsageError
+from ..core.errors import TwinfiError, UsageError
 from ..core.output import C
 from ..schema import InterfaceJson, Status, VpnJson
 from ..services import hotspot
@@ -24,6 +25,9 @@ def cmd_status(args: Args) -> int:
 
     if args.check:
         return 0 if hotspot.current() else EXIT_INACTIVE
+
+    if args.serve:
+        return _serve()
 
     data = hotspot.status()
     if args.json:
@@ -50,6 +54,19 @@ def cmd_status(args: Args) -> int:
     cfg = data["config"]
     output.info(f"Profile: {cfg['active_profile']}  (SSID {cfg['ssid']})")
     output.blank()
+    return 0
+
+
+def _serve() -> int:
+    """Until the input ends. Starting twinfi takes many times longer than reading the status."""
+    asked: TextIO = sys.stdin
+    while asked.readline():
+        try:
+            answer = json.dumps(hotspot.status())
+        except (TwinfiError, OSError) as exc:
+            output.warn(str(exc))
+            answer = "null"
+        print(answer, flush=True)
     return 0
 
 

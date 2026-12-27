@@ -34,6 +34,7 @@ class Args:
     # status, with the deprecated aliases of apsta <= 0.6
     clients: bool = False
     check: bool = False
+    serve: bool = False
     disconnect: Optional[str] = None
     limit_client: Optional[str] = None
     limit_kbps: Optional[int] = None
@@ -146,6 +147,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         for_resume=_flag(values, "for_resume"),
         clients=_flag(values, "clients"),
         check=_flag(values, "check"),
+        serve=_flag(values, "serve"),
         disconnect=_text(values, "disconnect"),
         limit_client=_text(values, "limit_client"),
         limit_kbps=_int(values, "limit_kbps"),

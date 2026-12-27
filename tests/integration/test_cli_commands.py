@@ -10,11 +10,13 @@ from datetime import datetime
 from pathlib import Path
 
 from tests.integration.base import PHONE, FakeWorldTestCase
+from tests.support import schema_errors
 from twinfi_cli import state as state_store
 from twinfi_cli.config import window
 from twinfi_cli.core import paths
 from twinfi_cli.core.errors import TwinfiError
-from twinfi_cli.services import schedule
+from twinfi_cli.schema import Status
+from twinfi_cli.services import hotspot, schedule
 
 
 class ConfigCommandTests(FakeWorldTestCase):
@@ -103,6 +105,20 @@ class SubprocessSmokeTests(unittest.TestCase):
 
 
 class StatusOutputTests(FakeWorldTestCase):
+    def test_a_status_for_each_line(self) -> None:
+        def broken() -> Status:
+            raise OSError("too many open files")
+
+        code, out, _err = self.twinfi("status", "--serve", stdin="\n\n")
+        lines = out.splitlines()
+        self.assertEqual((code, len(lines)), (0, 2))
+        for line in lines:
+            self.assertEqual(schema_errors(json.loads(line), Status), [])
+        with mock.patch.object(hotspot, "status", side_effect=broken):
+            code, out, err = self.twinfi("status", "--serve", stdin="\n\n")
+        self.assertEqual((code, out), (0, "null\nnull\n"), "it ends over one that failed")
+        self.assertIn("too many open files", err)
+
     def test_json_has_the_schedule(self) -> None:
         self.assertIsNone(self.status_json()["schedule"])
         paths.SYSTEMD_UNIT_DIR.mkdir(parents=True)
