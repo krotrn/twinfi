@@ -20,6 +20,7 @@ from .hotspot import StartOptions
 UNIT = "twinfi-watch.service"
 SERVICE_UNIT = "twinfi.service"
 WAIT_STA = 30
+STOP_SECONDS = 95  # systemd ends it after 90
 
 
 def available() -> bool:
@@ -61,6 +62,9 @@ def launch(binary: str, opts: StartOptions) -> bool:
             # Give up after 5 crashes in 10 minutes instead of restarting forever.
             "-p",
             "Restart=on-failure",
+            # A stop reaches the watcher alone, not the commands it takes the hotspot down with.
+            "-p",
+            "KillMode=mixed",
             "-p",
             "RestartSec=10",
             "-p",
@@ -84,5 +88,5 @@ def stop() -> bool:
     """Stop the watcher; True if one was running."""
     if not active():
         return False
-    shell.run(["systemctl", "stop", UNIT], timeout=45)
+    shell.run(["systemctl", "stop", UNIT], timeout=STOP_SECONDS)
     return True
