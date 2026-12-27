@@ -48,6 +48,8 @@ if [ "$status" -ne 0 ]; then
     cat /var/log/twinfi.log /var/log/messages 2>/dev/null | tail -n 200 || true
     if [ -d /run/systemd/system ]; then
         journalctl -b --no-pager | tail -n 300
+        echo "-- all of the hotspot's daemons, since the first test"
+        journalctl -b --no-pager -u 'twinfi*'
     fi
     ps -ef
 fi
