@@ -19,14 +19,27 @@ name=twinfi-init-$distribution
 
 # Docker drops what it doesn't know, in rules that a distribution with the older iptables can't see.
 policy=$(iptables -S FORWARD | awk 'NR == 1 { print $3 }')
+# This computer's systemd-networkd sees the hotspot too, which the container's twinfi can't tell it to
+# leave alone. Set to configure every interface, as GitHub's runners are, it takes the hotspot's address away.
+left_alone=/run/systemd/network/00-twinfi-runtime.network
+networkd() { systemctl is-active --quiet systemd-networkd.service 2>/dev/null; }
 undo() {
     docker rm -f "$name" >/dev/null || true
+    if [ -e "$left_alone" ]; then
+        rm -f "$left_alone"
+        networkctl reload || true
+    fi
     iptables -P FORWARD "$policy"
 }
 
 docker build -t "$name" -f "$HERE/$distribution.Dockerfile" "$HERE"
 trap undo EXIT
 iptables -P FORWARD ACCEPT
+if networkd; then
+    mkdir -p "${left_alone%/*}"
+    printf '[Match]\nName=*_ap *_gu\n\n[Link]\nUnmanaged=yes\n' >"$left_alone"
+    networkctl reload
+fi
 packages=()
 if [ -n "${PACKAGES:-}" ]; then
     packages=(-v "$(realpath "$PACKAGES"):/packages:ro")

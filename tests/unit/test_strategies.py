@@ -9,7 +9,7 @@ from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import hostapd, ipv6, nm, strategies, wpa
+from twinfi_cli.net import hostapd, ipv6, networkd, nm, strategies, wpa
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.strategies import hostapd_ap, p2p_group, sharing
 from twinfi_cli.net.supervisor import Daemon
@@ -206,6 +206,11 @@ class HostapdStrategyTests(unittest.TestCase):
             sh.calls.index(["nmcli", "general", "reload", "conf"]),
             sh.calls.index(["iw", "dev", "wlo1", "interface", "add", "wlo1_ap", "type", "__ap"]),
         )
+        self.assertIn("Name=wlo1_ap\n", networkd.conf_path().read_text())
+        self.assertLess(
+            sh.calls.index(["networkctl", "reload"]),
+            sh.calls.index(["iw", "dev", "wlo1", "interface", "add", "wlo1_ap", "type", "__ap"]),
+        )
         self.assertTrue(sh.called("ip", "addr", "add", "10.42.42.1/24", "dev", "wlo1_ap"))
 
         strategies.HostapdStrategy().stop(state)
@@ -213,6 +218,7 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertFalse((paths.SYSFS_NET / "wlo1_ap").exists())
         self.assertFalse(paths.HOSTAPD_CONF.exists())
         self.assertFalse(nm_conf.exists())
+        self.assertFalse(networkd.conf_path().exists())
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
 
     def ipv6_shell(self, uplink: bool = True) -> FakeShell:

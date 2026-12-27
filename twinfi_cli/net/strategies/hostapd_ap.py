@@ -10,7 +10,7 @@ from typing import Optional
 from ...core import fsutil, output, paths, shell
 from ...core.errors import SetupError
 from ...state import HotspotState
-from .. import hostapd, iface, nm, radio, supervisor
+from .. import hostapd, iface, networkd, nm, radio, supervisor
 from ..radio import RadioMode
 from ..transaction import Transaction
 from . import guest
@@ -70,6 +70,14 @@ def reload(state: HotspotState, conf: str) -> bool:
         fsutil.atomic_write(paths.HOSTAPD_DENY, denied, mode=0o600)
 
 
+def _keep_others_away(ap: str, tx: Transaction) -> None:
+    """From ``ap``, which doesn't exist yet: what configures this computer's network leaves it alone."""
+    nm.keep_away(ap)
+    tx.on_rollback("let NetworkManager manage the interface again", nm.release)
+    networkd.keep_away(ap)
+    tx.on_rollback("let systemd-networkd manage the interface again", networkd.release)
+
+
 def _left_interface() -> Optional[str]:
     """The interface a killed hostapd start created, if twinfi's own files name it.
 
@@ -105,6 +113,7 @@ def clean_up() -> None:
     _remove_acl_files()
     fsutil.remove(paths.HOSTAPD_CONF)
     nm.release()
+    networkd.release()
 
 
 class HostapdStrategy(Strategy):
@@ -125,8 +134,7 @@ class HostapdStrategy(Strategy):
         paths.ensure_run_dir()
         sup = supervisor.get()
 
-        nm.keep_away(iface.ap_name(ctx.base.name))
-        tx.on_rollback("let NetworkManager manage the interface again", nm.release)
+        _keep_others_away(iface.ap_name(ctx.base.name), tx)
         ctx.keep_to_vpn(iface.ap_name(ctx.base.name))
         ap, _mac = iface.create_virtual_ap(ctx.base.name)
         tx.on_rollback(f"delete {ap}", lambda: iface.delete(ap))
@@ -217,6 +225,7 @@ class HostapdStrategy(Strategy):
         fsutil.remove(paths.HOSTAPD_CONF)
         _remove_acl_files()
         nm.release()
+        networkd.release()
 
     def daemons_running(self, state: HotspotState) -> bool:
         return supervisor.get(state.supervisor).running(hostapd_daemon())
