@@ -431,6 +431,9 @@ class VpnJson(TypedDict):
     hint: Optional[str]  # what to look at if they get no DNS; not that they do
 
 
+VPN_STEP = "▸ "  # begins the lines of `vpn connect --log` that say what is being done; the others are the log's
+
+
 class TunnelJson(TypedDict):
     """A VPN interface of this computer."""
 
@@ -439,6 +442,7 @@ class TunnelJson(TypedDict):
     up: bool
     imported: bool  # made from a file, with `twinfi vpn import`: twinfi can connect and delete it
     wanted: bool  # one that is imported: connected while the hotspot runs, and again when it drops
+    connecting: bool  # a command connects it now
 
 
 class VpnStatus(TypedDict):

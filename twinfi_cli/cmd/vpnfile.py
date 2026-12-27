@@ -34,7 +34,7 @@ def import_file(args: Args) -> int:
         output.hint(f"Connect it: sudo twinfi vpn connect {name}")
         return 0
     try:
-        doubt = _connect(name)
+        doubt = _connect(name, args.log)
     except nmvpn.LoginRefused as exc:
         vpnfiles.take_back(name)
         raise SetupError(f"{exc.message} The VPN wasn't added.", hints=exc.hints) from exc
@@ -52,10 +52,10 @@ def import_file(args: Args) -> int:
     return 0
 
 
-def connect(name: Optional[str]) -> int:
+def connect(name: Optional[str], log: bool = False) -> int:
     hotspot.require_root("Connecting a VPN")
     name = vpnfiles.named(name).name
-    doubt = _connect(name)
+    doubt = _connect(name, log)
     output.ok(f"Connected the VPN {name}")
     _tell_more(name, doubt)
     return 0
@@ -81,12 +81,19 @@ def delete(name: Optional[str]) -> int:
     return 0
 
 
-def _connect(name: str) -> Optional[str]:
+def _connect(name: str, log: bool) -> Optional[str]:
     output.info(f"Connecting the VPN {name}…")
     try:
-        return vpnfiles.connect(name)
+        return vpnfiles.connect(name, _say if log else None)
     finally:
         _follow()  # the one from before is gone, if not another is there
+
+
+def _say(line: str) -> None:
+    try:
+        print(line, flush=True)  # now: the app shows each as it comes
+    except BrokenPipeError:
+        pass  # the app was closed: the VPN is still to be connected
 
 
 def _follow() -> None:

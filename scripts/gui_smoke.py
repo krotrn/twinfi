@@ -111,6 +111,7 @@ from twinfi_cli.hw.capability import HardwareCapability  # noqa: E402
 from twinfi_cli.hw.interfaces import StaLink  # noqa: E402
 from twinfi_cli.net.channels import Channel  # noqa: E402
 from twinfi_cli.schema import (  # noqa: E402
+    VPN_STEP,
     ClientJson,
     Detect,
     DeviceGroup,
@@ -123,7 +124,7 @@ from twinfi_cli.schema import (  # noqa: E402
     VpnJson,
 )
 from twinfi_cli.services.slow import Facts, Neighbour, findings  # noqa: E402
-from twinfi_gui import compat, vpnfile  # noqa: E402
+from twinfi_gui import compat, logview, vpnfile  # noqa: E402
 
 # PyGObject < 3.44 can't return GskRenderNode from Gtk.Snapshot.to_node()
 # (3.42.1 even emits a GLib critical), so only the screenshots are skipped there.
@@ -139,7 +140,7 @@ from twinfi_gui.pages.device import DevicePage  # noqa: E402
 from twinfi_gui.pages.settings import SCHEDULE_KEYS, SettingsPage  # noqa: E402
 from twinfi_gui.pages.slow import NOTHING  # noqa: E402
 from twinfi_gui.pages.usage import UsagePage  # noqa: E402
-from twinfi_gui.pages.vpn import VpnPage  # noqa: E402
+from twinfi_gui.pages.vpn import FileRow, VpnPage  # noqa: E402
 from twinfi_gui.pages.widgets import Badges  # noqa: E402
 from twinfi_gui.share import PhoneDialog  # noqa: E402
 from twinfi_gui.tray.bus import register_object  # noqa: E402
@@ -272,6 +273,9 @@ class FakeBackend(TwinfiBackend):
         self.slow: Optional[SlowJson] = None
         self.fail_start = ""  # what a start says when it fails
         self.fail_vpn = ""  # and what `vpn` does
+        self.log: List[str] = []  # what connecting a VPN prints
+        self.goes_on = threading.Event()  # unset while it connects
+        self.goes_on.set()
         self.given: List[Optional[str]] = []  # what the commands got through standard input
         self.phone: PhoneJson = {
             "on": False,
@@ -308,6 +312,12 @@ class FakeBackend(TwinfiBackend):
     def text(self, *args: str) -> str:
         return "No USB WiFi adapters detected."
 
+    def _tell(self, heard: Optional[Callable[[str], object]]) -> None:
+        if heard is not None:
+            for line in self.log:
+                heard(line)
+            self.goes_on.wait(20)
+
     def _phone(self, action: str, *more: str) -> PhoneJson:
         devices = [mac for mac in self.phone["devices"] if action != "remove" or mac not in more]
         added = [mac for mac in more if ":" in mac and action == "on"]
@@ -315,10 +325,16 @@ class FakeBackend(TwinfiBackend):
         return {**self.phone, "password": "Rk4mPz8wXc2nVb7T" if action == "password" or added else None}
 
     def privileged(
-        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+        self,
+        *args: str,
+        stdin: Optional[str] = None,
+        success: str = "Done.",
+        timeout: float = 120,
+        heard: Optional[Callable[[str], object]] = None,
     ) -> Result:
         self.commands.append(args)
         self.given.append(stdin)
+        self._tell(heard)
         if self.fail_vpn and args[0] == "vpn":
             return Result(False, self.fail_vpn)
         if self.restart_needed and args[0] == "config":
@@ -747,7 +763,12 @@ class SlowBackend(FakeBackend):
         return cast(Status, read)
 
     def privileged(
-        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+        self,
+        *args: str,
+        stdin: Optional[str] = None,
+        success: str = "Done.",
+        timeout: float = 120,
+        heard: Optional[Callable[[str], object]] = None,
     ) -> Result:
         self.ends.wait(10)
         status = super().status()
@@ -793,10 +814,10 @@ def check_feedback(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
-def until(done: Callable[[], bool], seconds: float = 5.0) -> None:
+def until(done: Callable[[], bool], why: str = "it never ended", seconds: float = 5.0) -> None:
     deadline = time.monotonic() + seconds
     while not done():
-        assert time.monotonic() < deadline, "it never ended"
+        assert time.monotonic() < deadline, why
         pump(0.02)
 
 
@@ -1831,16 +1852,25 @@ def check_vpn_login(win: TwinfiWindow, vpn: VpnPage, asked: vpnfile.VpnFileDialo
     assert not asked.wrong.get_visible() and asked.button.get_sensitive()
     draw(win)
     screenshot(win, out / "vpn-file.png")
-    backend.fail_vpn = "The VPN refused the login."
+    backend.fail_vpn, backend.log = "The VPN refused the login.", VPN_LOG
+    backend.goes_on.clear()
     asked.button.emit("clicked")
+    until(lambda: "signing in…" in (asked.button.get_label() or ""), "it doesn't say how far it is")
+    asked.log_shown.set_expanded(True)
     pump(0.5)
+    screenshot(win, out / "vpn-file-connecting.png")
+    backend.goes_on.set()
+    until(asked.button.get_sensitive, "it can't be tried again")
+    assert asked.log.said().endswith("refused the login."), asked.log.said()
     assert "refused" in asked.wrong.get_label() and not asked.dialog.closed and asked.button.get_sensitive()
     screenshot(win, out / "vpn-file-wrong.png")
     backend.fail_vpn = ""
-    data["vpns"] = [{"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True}]
+    data["vpns"] = [{"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True, "connecting": False}]
     asked.button.emit("clicked")
     draw(win)
-    assert asked.dialog.closed and backend.ran("vpn") == ("vpn", "import", "-", "--name", "home"), backend.commands
+    assert asked.dialog.closed and backend.ran("vpn") == ("vpn", "import", "-", "--log", "--name", "home"), (
+        backend.commands
+    )
     given = backend.given[-1] or ""
     assert "robin\nsecret" in given and "MIIB" in given and "ca.crt" not in given, given
     assert not any("secret" in each for command in backend.commands for each in command)
@@ -1853,10 +1883,10 @@ def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> 
     backend = win.backend
     assert isinstance(backend, FakeBackend)
     data["vpns"] = [
-        {"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True},
-        {"name": "work", "kind": "wireguard", "up": False, "imported": True, "wanted": False},
-        {"name": "far", "kind": "openvpn", "up": False, "imported": True, "wanted": True},
-        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False},
+        {"name": "home", "kind": "tun", "up": True, "imported": True, "wanted": True, "connecting": False},
+        {"name": "work", "kind": "wireguard", "up": False, "imported": True, "wanted": False, "connecting": False},
+        {"name": "far", "kind": "openvpn", "up": False, "imported": True, "wanted": True, "connecting": False},
+        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False, "connecting": False},
     ]
     win.refresh()
     pump(0.3)
@@ -1865,10 +1895,11 @@ def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> 
     vpn.file_rows["work"].switch.grab_focus()
     pump(0.5)
     screenshot(win, out / "vpn-files.png")
-    for name, action in (("home", "disconnect"), ("work", "connect")):
-        vpn.file_rows[name].switch.emit("clicked")
-        pump(0.5)
-        assert backend.ran("vpn") == ("vpn", action, name), backend.commands
+    vpn.file_rows["home"].switch.emit("clicked")
+    pump(0.5)
+    assert backend.ran("vpn") == ("vpn", "disconnect", "home"), backend.commands
+    check_vpn_connecting(win, vpn, out)
+    check_vpn_cancel(win, vpn, data)
     vpn.file_rows["far"].stop.emit("clicked")
     pump(0.5)
     assert backend.ran("vpn") == ("vpn", "disconnect", "far"), backend.commands
@@ -1883,6 +1914,105 @@ def check_vpn_rows(win: TwinfiWindow, vpn: VpnPage, data: Status, out: Path) -> 
     assert not vpn.file_rows
 
 
+VPN_LOG = [
+    "Connecting the VPN work…",
+    VPN_STEP + "Getting ready",
+    VPN_STEP + "Reaching the server",
+    "10:02:11 OpenVPN 2.6.14 x86_64-pc-linux-gnu [SSL (OpenSSL)] [LZO] [LZ4] [EPOLL] [MH/PKTINFO] [AEAD]",
+    "10:02:11 TCP/UDP: Preserving recently used remote address: [AF_INET]198.51.100.7:1194",
+    "10:02:11 UDPv4 link remote: [AF_INET]198.51.100.7:1194",
+    "10:02:12 TLS: Initial packet from [AF_INET]198.51.100.7:1194, sid=5c1d2a90 7be0113f",
+    VPN_STEP + "The server answered, signing in",
+    "10:02:12 VERIFY OK: depth=1, CN=Example VPN CA",
+    "10:02:12 VERIFY OK: depth=0, CN=vpn.example.com",
+]
+
+
+def shown_buttons(row: FileRow) -> Tuple[bool, ...]:
+    return tuple(each.get_visible() for each in (row.log, row.cancel, row.stop, row.switch, row.delete))
+
+
+def check_vpn_connecting(win: TwinfiWindow, vpn: VpnPage, out: Path) -> None:
+    """While a VPN is connected, its row says how far it is, shows the log, and can cancel it."""
+    backend, row = win.backend, vpn.file_rows["work"]
+    assert isinstance(backend, FakeBackend)
+
+    logs: List[logview.LogDialog] = []
+
+    class Shown(logview.LogDialog):
+        def present(self) -> None:
+            logs.append(self)
+            super().present()
+
+    backend.log = VPN_LOG
+    backend.goes_on.clear()
+    row.switch.emit("clicked")
+    pump(0.1)
+    assert shown_buttons(row) == (True, True, False, False, False), shown_buttons(row)
+    until(lambda: "signing in… 0 s" in (row.row.get_subtitle() or ""), "the step isn't shown")
+    assert backend.ran("vpn") == ("vpn", "connect", "--log", "work"), backend.commands
+    until(lambda: "signing in… 1 s" in (row.row.get_subtitle() or ""), "the seconds don't pass")
+    win.refresh()  # a status that comes meanwhile doesn't hide it
+    pump(0.3)
+    assert shown_buttons(row) == (True, True, False, False, False), shown_buttons(row)
+    vpn.file_rows["home"].switch.emit("clicked")  # others don't wait for it
+    until(lambda: backend.ran("vpn") == ("vpn", "disconnect", "home"), "another action waits for the VPN")
+    screenshot(win, out / "vpn-connecting.png")
+
+    with mock.patch("twinfi_gui.window.LogDialog", Shown):
+        row.log.emit("clicked")
+    pump(0.6)
+    place = logs[0].log.widget.get_vadjustment()
+    until(lambda: place.get_value() + place.get_page_size() >= place.get_upper() - 1, "it doesn't show the newest")
+    draw(win)
+    assert "VERIFY OK: depth=0" in logs[0].log.said(), logs[0].log.said()
+    screenshot(win, out / "vpn-log.png")
+    backend.fail_vpn = "The VPN server didn't answer."
+    data = win.data
+    assert data is not None
+    work = next(each for each in data["vpns"] if each["name"] == "work")
+    work["wanted"] = True
+    backend.goes_on.set()
+    until(lambda: row.switch.get_visible(), "it doesn't say that it failed")
+    assert logs[0].log.said().endswith("didn't answer.") and not logs[0].dialog.closed, "the log is gone"
+    logs[0].dialog.close()
+    pump(0.6)
+    assert shown_buttons(row) == (True, False, True, True, True), shown_buttons(row)
+    said, why = row.row.get_subtitle() or "", "The VPN server didn't answer."
+    assert why in said or compat.esc(why) in said, said  # some libadwaita versions give it without the markup
+    draw(win)
+    screenshot(win, out / "vpn-failed.png")
+    work["wanted"] = False
+    backend.fail_vpn = ""
+
+
+def check_vpn_cancel(win: TwinfiWindow, vpn: VpnPage, data: Status) -> None:
+    """Cancelling a VPN that is being connected: by the app, or by a command in the terminal."""
+    backend, row = win.backend, vpn.file_rows["work"]
+    assert isinstance(backend, FakeBackend)
+    backend.log = VPN_LOG
+    backend.goes_on.clear()
+    row.switch.emit("clicked")
+    until(row.cancel.get_sensitive, "it can't be cancelled")
+    row.cancel.emit("clicked")
+    until(lambda: backend.ran("vpn") == ("vpn", "disconnect", "work"), "Cancel waits for what it cancels")
+    assert "Cancelling" in (row.row.get_subtitle() or "") and not row.cancel.get_sensitive()
+    backend.fail_vpn = "It was disconnected meanwhile."
+    backend.goes_on.set()
+    until(lambda: row.switch.get_visible(), "still cancelling")
+    assert not row.log.get_visible() and "meanwhile" not in (row.row.get_subtitle() or "")
+    backend.fail_vpn, backend.log = "", []
+
+    work = next(each for each in data["vpns"] if each["name"] == "work")
+    work["connecting"] = True  # by a command in the terminal
+    win.refresh()
+    pump(0.3)
+    assert shown_buttons(row) == (False, True, False, False, False) and row.cancel.get_sensitive(), shown_buttons(row)
+    work["connecting"] = False
+    win.refresh()
+    pump(0.3)
+
+
 def check_vpn(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
     """Sending devices through the VPN: all, one, one more, and none."""
     backend, vpn, data = win.backend, page.vpn, win.data
@@ -1890,8 +2020,8 @@ def check_vpn(win: TwinfiWindow, page: SettingsPage, out: Path) -> None:
     before, names = data["hotspot"], data["config"]["device_names"]
     data["hotspot"] = smoke_hotspot()
     data["vpns"] = [
-        {"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False},
-        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False},
+        {"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False, "connecting": False},
+        {"name": "tun0", "kind": "tun", "up": False, "imported": False, "wanted": False, "connecting": False},
     ]
     data["config"]["device_names"] = {"12:34:56:78:9a:bc": "Work laptop", "de:ad:be:ef:00:07": "TV"}
     page.open("vpn")

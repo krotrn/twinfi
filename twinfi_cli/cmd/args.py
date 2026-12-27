@@ -59,6 +59,7 @@ class Args:
     vpn: Optional[str] = None  # one added from a file
     username: Optional[str] = None
     no_connect: bool = False
+    log: bool = False  # show what happens while it connects
     # schedule, clients downtime
     window: Optional[str] = None  # "08:00-23:00" or "off"
     days: Optional[str] = None
@@ -167,6 +168,7 @@ def from_namespace(namespace: argparse.Namespace) -> Args:
         vpn=_text(values, "vpn"),
         username=_text(values, "username"),
         no_connect=_flag(values, "no_connect"),
+        log=_flag(values, "log"),
         window=_text(values, "window"),
         days=_text(values, "days"),
         assignments=_texts(values, "assignments"),

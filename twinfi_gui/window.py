@@ -31,6 +31,7 @@ from .compat import (
     show_shortcuts_in,
     toolbar,
 )
+from .connecting import Connecting
 from .guide import Guide
 from .helpers import (
     HIDDEN_POLL_INTERVAL,
@@ -51,6 +52,7 @@ from .helpers import (
     save_gui_prefs,
     wants_guide,
 )
+from .logview import LogDialog
 from .pages.clients import ClientsPage
 from .pages.hotspot import HotspotPage
 from .pages.settings import SettingsPage
@@ -216,9 +218,15 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.update_tray()
 
     def _act(
-        self, at: Optional[Gtk.Widget], work: Callable[[], Result], done: Callable[[Result], object], doing: str = ""
+        self,
+        at: Optional[Gtk.Widget],
+        work: Callable[[], Result],
+        done: Callable[[Result], object],
+        doing: str = "",
+        beside: bool = False,
     ) -> None:
-        """Run ``work`` after what was clicked before it, then ``done``. ``at`` shows so from now on."""
+        """Run ``work`` after what was clicked before it (or ``beside`` that), then ``done``. ``at`` shows so
+        from now on."""
         if at is not None and any(each.at is at for each in self._running):
             return  # clicked twice
         running = Running(at, doing, Working(at) if at is not None else None)
@@ -231,9 +239,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
                 done(result)
             finally:
                 self.refresh_now()
-                self._queue.next()
+                if not beside:
+                    self._queue.next()
 
-        self._queue.add(lambda: self.run_async(work, ended, failed_result))
+        if beside:
+            self.run_async(work, ended, failed_result)
+        else:
+            self._queue.add(lambda: self.run_async(work, ended, failed_result))
 
     def _settle(self) -> None:
         """The status is one read after these ended: their controls show what came of them."""
@@ -255,6 +267,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
         undo: Optional[Callable[[], Result]] = None,
         on_failure: Optional[Callable[[Result], object]] = None,
         doing: str = "",
+        beside: bool = False,
     ) -> None:
         """Run a privileged backend call for the control ``at``, show its outcome as a toast and refresh.
         The toast of a success offers to ``undo`` it, or to restart the hotspot if the change waits for
@@ -271,7 +284,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             if result.ok and on_success:
                 on_success()
 
-        self._act(at, work, done, doing)
+        self._act(at, work, done, doing, beside)
 
     def _offer(self, label: str, work: Callable[[], Result], doing: str = "") -> ToastButton:
         return ToastButton(label, lambda: self.run_privileged(None, work, doing=doing))
@@ -526,12 +539,20 @@ class TwinfiWindow(Adw.ApplicationWindow):
             vpnfile.RefusedDialog(self, exc).present()
             return
 
-        def add(name: str, text: str, close: Callable[[], object], failed: Callable[[Result], object]) -> None:
+        def add(
+            name: str,
+            text: str,
+            attempt: Connecting,
+            close: Callable[[], object],
+            failed: Callable[[Result], object],
+        ) -> None:
             def done() -> None:
+                attempt.ended()
                 close()
                 added(name)
 
             def tell(result: Result) -> None:
+                attempt.ended(result.message)
                 if dialog.dialog.closed:
                     self.toast(result.message)
                 failed(result)
@@ -539,14 +560,42 @@ class TwinfiWindow(Adw.ApplicationWindow):
             backend = self.backend
             self.run_privileged(
                 None,
-                lambda: backend.import_vpn(name, text),
+                lambda: backend.import_vpn(name, text, self._on_main_loop(attempt.heard)),
                 done,
                 undo=lambda: backend.delete_vpn(name),
                 on_failure=tell,
+                beside=True,
             )
 
         dialog = vpnfile.VpnFileDialog(self, vpn, name_for(file.get_basename() or ""), add)
         dialog.present()
+
+    @staticmethod
+    def _on_main_loop(heard: Callable[[str], object]) -> Callable[[str], object]:
+        """``heard``, to be called from another thread."""
+
+        def deliver(line: str) -> bool:
+            heard(line)
+            return False
+
+        return lambda line: GLib.idle_add(deliver, line)
+
+    def connect_vpn(self, name: str, attempt: Connecting) -> None:
+        def failed(result: Result) -> None:
+            attempt.ended(result.message)
+            if not attempt.cancelled:
+                self.toast(result.message, ToastButton("Show Log", lambda: self.show_log(name, attempt)))
+
+        self.run_privileged(
+            None,
+            lambda: self.backend.connect_vpn(name, self._on_main_loop(attempt.heard)),
+            attempt.ended,
+            on_failure=failed,
+            beside=True,
+        )
+
+    def show_log(self, name: str, attempt: Connecting) -> None:
+        LogDialog(self, name, attempt).present()
 
     def show_join(self, join: Join, title: str, note: str = "") -> None:
         ShareDialog(self, join, title, note).present()

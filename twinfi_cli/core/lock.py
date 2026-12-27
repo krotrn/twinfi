@@ -46,6 +46,19 @@ def command_lock(action: str, wait_seconds: float = 10.0) -> Iterator[None]:
             flock(f.fileno(), LOCK_UN)
 
 
+def is_held(path: Path) -> bool:
+    """Whether a process holds the lock of the file ``path``. Anyone may ask, and nothing is locked for it: a
+    command that wants the lock just now would take that for another one at work."""
+    try:
+        number = str(path.stat().st_ino)
+        locks = Path("/proc/locks").read_text(encoding="ascii").splitlines()
+    except OSError:
+        return False
+    # 1: FLOCK  ADVISORY  WRITE 2207 00:1a:5123 0 EOF
+    found = [line.split() for line in locks]
+    return any(each[1] == "FLOCK" and each[5].rpartition(":")[2] == number for each in found if len(each) > 5)
+
+
 def try_hold(path: Path) -> Optional[IO[str]]:
     """Take ``path``'s lock if no other process holds it: the open file, which holds it until
     closed (or the process ends); None if another has it."""

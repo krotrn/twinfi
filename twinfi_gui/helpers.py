@@ -588,6 +588,7 @@ class FileState(NamedTuple):
     """How a VPN added from a file is."""
 
     up: bool
+    connecting: bool
     waits: bool  # it is to be connected, but isn't
     about: str
 
@@ -598,8 +599,15 @@ def vpn_files(data: Status) -> Dict[str, FileState]:
     return {
         vpn["name"]: FileState(
             vpn["up"],
-            vpn["wanted"] and not vpn["up"],
-            "Connected" if vpn["up"] else waits if vpn["wanted"] else "Not connected",
+            vpn["connecting"],
+            vpn["wanted"] and not vpn["up"] and not vpn["connecting"],
+            "Connected"
+            if vpn["up"]
+            else "Connecting…"
+            if vpn["connecting"]
+            else waits
+            if vpn["wanted"]
+            else "Not connected",
         )
         for vpn in data["vpns"]
         if vpn["imported"]

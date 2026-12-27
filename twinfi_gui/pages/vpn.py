@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Mapping
+import time
+from typing import Callable, Dict, List, Mapping, Optional
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from twinfi_cli.schema import Status
 
 from ..backend import Result
 from ..compat import button_row, describe, esc, switch_row
+from ..connecting import Connecting
 from ..helpers import (
     Choice,
     Choices,
@@ -28,8 +30,20 @@ from ..protocols import Window
 class FileRow:
     """A VPN added from a file: how it is, connecting it, and deleting it with a second click."""
 
-    def __init__(self, name: str, switch: Callable[[str, bool], object], delete: Callable[[str], object]):
+    def __init__(
+        self,
+        name: str,
+        switch: Callable[[str, bool], object],
+        delete: Callable[[str], object],
+        show_log: Callable[[str], object],
+    ):
         self.name, self._up, self._delete = name, False, delete
+        self.log = Gtk.Button(label="Show Log", valign=Gtk.Align.CENTER)
+        self.log.connect("clicked", lambda *_: show_log(name))
+        describe(self.log, f"Show what happens while {name} is connected")
+        self.cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
+        self.cancel.connect("clicked", lambda *_: switch(name, False))
+        describe(self.cancel, f"Stop connecting {name}")
         self.switch = Gtk.Button(valign=Gtk.Align.CENTER)
         self.switch.connect("clicked", lambda *_: switch(name, not self._up))
         self.stop = Gtk.Button(label="Stop Trying", valign=Gtk.Align.CENTER)
@@ -38,15 +52,29 @@ class FileRow:
         self.delete = Gtk.Button(valign=Gtk.Align.CENTER)
         self.delete.connect("clicked", lambda *_: self._clicked())
         self.row = Adw.ActionRow(title=esc(name))
-        self.row.add_suffix(self.stop)
-        self.row.add_suffix(self.switch)
-        self.row.add_suffix(self.delete)
+        for button in (self.log, self.cancel, self.stop, self.switch, self.delete):
+            self.row.add_suffix(button)
         self._ask(False)
 
-    def show(self, state: FileState) -> None:
+    def show(self, state: FileState, attempt: Optional[Connecting]) -> None:
+        """``attempt``: the app's own to connect it, if there was one."""
         self._up = state.up
-        self.row.set_subtitle(esc(state.about))
-        self.stop.set_visible(state.waits)
+        about, trying = state.about, state.connecting
+        if attempt is not None and not attempt.over:
+            about, trying = attempt.about(time.monotonic()), True
+        elif attempt is not None and attempt.error and not state.up and not trying:
+            about = f"{attempt.error} {about}"
+        self.row.set_subtitle(esc(about))
+        self.log.set_visible(attempt is not None and (not attempt.over or bool(attempt.error)))
+        if state.waits and not trying:  # there are three more
+            self.log.set_icon_name("text-x-generic-symbolic")
+        else:
+            self.log.set_label("Show Log")
+        self.cancel.set_visible(trying)
+        self.cancel.set_sensitive(attempt is None or attempt.over or (attempt.begun and not attempt.cancelled))
+        self.stop.set_visible(state.waits and not trying)
+        self.switch.set_visible(not trying)
+        self.delete.set_visible(not trying)
         self.switch.set_label("Disconnect" if state.up else "Connect")
         describe(self.switch, f"{'Disconnect' if state.up else 'Connect'} {self.name}")
 
@@ -123,6 +151,8 @@ class VpnPage:
         )
         self.files.add(file_row)
         self.file_rows: Dict[str, FileRow] = {}
+        self._states: Mapping[str, FileState] = {}
+        self.attempts: Dict[str, Connecting] = {}  # the last to connect each, in this app
         self._wish = ""  # the VPN just added, to be used once devices are sent through one
 
     # ── showing ───────────────────────────────────────────────────────────────
@@ -151,13 +181,18 @@ class VpnPage:
         self._show_files(vpn_files(data))
 
     def _show_files(self, files: Mapping[str, FileState]) -> None:
+        self._states = files
         for gone in [name for name in self.file_rows if name not in files]:
+            self.attempts.pop(gone, None)
             self.files.remove(self.file_rows.pop(gone).row)
         for name, state in files.items():
             if name not in self.file_rows:
-                self.file_rows[name] = FileRow(name, self._switch_file, self._delete_file)
+                self.file_rows[name] = FileRow(name, self._switch_file, self._delete_file, self._show_log)
                 self.files.add(self.file_rows[name].row)
-            self.file_rows[name].show(state)
+            attempt = self.attempts.get(name)
+            if state.up and attempt is not None and attempt.over:
+                del self.attempts[name]  # what went wrong before doesn't matter now
+            self.file_rows[name].show(state, self.attempts.get(name))
 
     def _show_options(self, data: Status) -> None:
         """The VPNs there are; without one in use, what was picked for when it is turned on stays."""
@@ -245,11 +280,45 @@ class VpnPage:
         self._wish = name
 
     def _switch_file(self, name: str, on: bool) -> None:
+        attempt = self.attempts.get(name)
+        if on:
+            self._connect(name)
+        elif attempt is not None and not attempt.over:
+            self._cancel(name, attempt)
+        else:
+            row, backend = self.file_rows[name], self.window.backend
+            at = row.cancel if self._states[name].connecting else row.button(False)
+            self._run(at, lambda: backend.disconnect_vpn(name))
+
+    def _connect(self, name: str) -> None:
+        attempt = self.attempts[name] = Connecting(time.monotonic())
+        self._show_attempt(name, attempt)
+        GLib.timeout_add(500, self._show_attempt, name, attempt)
+        self.window.connect_vpn(name, attempt)
+
+    def _show_attempt(self, name: str, attempt: Connecting) -> bool:
+        """While it goes on; how it ended is shown with the next status."""
+        if self.attempts.get(name) is not attempt or name not in self.file_rows:
+            return False
+        if attempt.over:
+            return False
+        self.file_rows[name].show(self._states[name], attempt)
+        return True
+
+    def _cancel(self, name: str, attempt: Connecting) -> None:
+        attempt.cancelled = True
+        self._show_attempt(name, attempt)
+
+        def failed(result: Result) -> None:
+            attempt.cancelled = False
+            self.window.toast(result.message)
+
         backend = self.window.backend
-        self._run(
-            self.file_rows[name].button(on),
-            (lambda: backend.connect_vpn(name)) if on else (lambda: backend.disconnect_vpn(name)),
-        )
+        self.window.run_privileged(None, lambda: backend.disconnect_vpn(name), on_failure=failed, beside=True)
+
+    def _show_log(self, name: str) -> None:
+        if name in self.attempts:
+            self.window.show_log(name, self.attempts[name])
 
     def _delete_file(self, name: str) -> None:
         self._run(self.file_rows[name].delete, lambda: self.window.backend.delete_vpn(name))

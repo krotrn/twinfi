@@ -6,6 +6,7 @@ to root is one text with everything in it (OpenVpn.text), through standard input
 
 from __future__ import annotations
 
+import time
 from typing import Callable, Optional
 
 from gi.repository import Adw, Gio, GLib, Gtk
@@ -16,9 +17,11 @@ from twinfi_cli.core.errors import UsageError
 
 from .backend import Result
 from .compat import Dialog, EntryField, esc
+from .connecting import Connecting
+from .logview import LogView
 
-# Adds the VPN: its name, its text, and what to do with the result if that fails.
-Add = Callable[[str, str, Callable[[], object], Callable[[Result], object]], object]
+# Adds the VPN: its name, its text, what is told how it goes, what closes the dialog, and what to do if it fails.
+Add = Callable[[str, str, Connecting, Callable[[], object], Callable[[Result], object]], object]
 
 
 def read(file: Gio.File) -> VpnFile:
@@ -119,6 +122,10 @@ class VpnFileDialog:
             self.button.add_css_class(style)
         self.button.connect("clicked", lambda *_: self._go())
         body.append(self.button)
+        self.log = LogView()
+        self.log_shown = Gtk.Expander(label="Log", child=self.log.widget, visible=False)
+        body.append(self.log_shown)
+        self.attempt: Optional[Connecting] = None
         self.dialog = Dialog(parent, "Add a VPN", body, width=420)
         self._typed()
 
@@ -156,9 +163,20 @@ class VpnFileDialog:
     def _go(self) -> None:
         if self.button.get_sensitive():
             self.button.set_sensitive(False)
-            self.button.set_label("Connecting…")
             self._say(None)
-            self._add(self.name.get_text().strip(), self._signed().text(), self.dialog.close, self._failed)
+            self.attempt = attempt = Connecting(time.monotonic())
+            self.log.clear()
+            attempt.follow(self.log.add)
+            self.log_shown.set_visible(True)
+            self._tick(attempt)
+            GLib.timeout_add(500, self._tick, attempt)
+            self._add(self.name.get_text().strip(), self._signed().text(), attempt, self.dialog.close, self._failed)
+
+    def _tick(self, attempt: Connecting) -> bool:
+        if attempt.over or self.dialog.closed:
+            return False
+        self.button.set_label(attempt.about(time.monotonic()))
+        return True
 
     def _failed(self, result: Result) -> None:
         self.button.set_label("Add and Connect")

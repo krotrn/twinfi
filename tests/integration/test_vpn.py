@@ -162,7 +162,8 @@ class VpnTests(VpnTestCase):
         assert conforms(document, VpnStatus) and document["vpn"] is not None
         self.assertEqual(document["vpn"]["problem"], "The VPN proton0 isn't up.")
         self.assertEqual(
-            document["vpns"], [{"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False}]
+            document["vpns"],
+            [{"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False, "connecting": False}],
         )
         self.assertEqual(json.loads(self.twinfi_ok("vpn", "list", "--json")), document)
 
