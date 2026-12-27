@@ -137,7 +137,7 @@ class GroupsPage:
         button.connect(
             "clicked",
             lambda *_: self._act(
-                lambda b, name: b.remove_from_group(name, mac), undo=lambda b, name: b.add_to_group(name, mac)
+                button, lambda b, name: b.remove_from_group(name, mac), undo=lambda b, name: b.add_to_group(name, mac)
             ),
         )
         row = Adw.ActionRow()
@@ -174,12 +174,12 @@ class GroupsPage:
             self._made = name
             self.new_name.set_text("")
 
-        self.window.run_privileged(lambda: self.window.backend.create_group(name), done)
+        self.window.run_privileged(self.create, lambda: self.window.backend.create_group(name), done)
 
     def _add(self) -> None:
         mac = self.newcomers.at(self.newcomer.get_selected()).value
         if mac:
-            self._act(lambda b, name: b.add_to_group(name, mac))
+            self._act(self.add, lambda b, name: b.add_to_group(name, mac))
 
     def _disarm(self) -> None:
         self._confirm = False
@@ -191,7 +191,7 @@ class GroupsPage:
             self.delete.set_label("Confirm Delete")
             return
         self._disarm()
-        self._act(lambda b, name: b.delete_group(name))
+        self._act(self.delete, lambda b, name: b.delete_group(name))
 
     def _site_calls(self) -> SiteCalls:
         backend, name = self.window.backend, self.name
@@ -199,8 +199,10 @@ class GroupsPage:
             lambda sites: backend.block_group_sites(name, sites), lambda site: backend.unblock_group_site(name, site)
         )
 
-    def _act(self, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None) -> None:
+    def _act(
+        self, at: Gtk.Widget, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None
+    ) -> None:
         backend, name = self.window.backend, self.name
         self.window.run_privileged(
-            lambda: call(backend, name), done, undo=(lambda: undo(backend, name)) if undo is not None else None
+            at, lambda: call(backend, name), done, undo=(lambda: undo(backend, name)) if undo is not None else None
         )

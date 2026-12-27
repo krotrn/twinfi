@@ -83,7 +83,7 @@ class HotspotPage:
         self.ssid_row.add_suffix(copy_btn)
         self.share_row = Adw.ActionRow(title="Share", subtitle="Show a QR code and the password")
         share_btn = Gtk.Button(label="Share…", valign=Gtk.Align.CENTER)
-        share_btn.connect("clicked", lambda *_: self.window.share())
+        share_btn.connect("clicked", lambda *_: self.window.share(share_btn))
         self.share_row.add_suffix(share_btn)
         self.share_row.set_activatable_widget(share_btn)
         self.slow_row = Adw.ActionRow(title="Is it slow?", subtitle="Find out why, and what to do about it")
@@ -133,7 +133,7 @@ class HotspotPage:
 
     def update(self, data: Optional[Status], detect: Optional[Detect]) -> None:
         hotspot = data.get("hotspot") if data else None
-        self.show_card(data, self.window.busy)
+        self.show_card(data, self.window.doing)
         self._update_tiles(data)
         self._update_speed(bool(hotspot))
         self._update_note(data, detect)
@@ -156,10 +156,10 @@ class HotspotPage:
         has_options = self.profile_row.get_visible() or self.allow_row.get_visible()
         self.options.set_visible(bool(data) and not hotspot and has_options)
 
-    def show_card(self, data: Optional[Status], busy: bool) -> None:
-        """The card for ``data``, with the button off while an action runs (``busy``)."""
+    def show_card(self, data: Optional[Status], doing: str) -> None:
+        """The card for ``data``, with the button off while something is done to the hotspot (``doing``)."""
         on = bool(data and data["hotspot"])
-        card = status_card(data, busy)
+        card = status_card(data, doing)
         self.icon.set_from_icon_name(card.icon)
         (self.icon.add_css_class if on else self.icon.remove_css_class)("success")
         self.title.set_label(card.title)
@@ -175,7 +175,7 @@ class HotspotPage:
         else:
             self.toggle.set_label("Stop Hotspot" if on else "Start Hotspot")
             self.toggle.add_css_class("destructive-action" if on else "suggested-action")
-        self.toggle.set_sensitive(not busy)
+        self.toggle.set_sensitive(not doing)
 
     def _update_tiles(self, data: Optional[Status]) -> None:
         tiles = stat_tiles(data, datetime.now(timezone.utc))
@@ -255,10 +255,12 @@ class HotspotPage:
         if not data:
             self.window.refresh()
         elif data.get("hotspot"):
-            self.window.run_privileged(self.window.backend.stop)
+            self.window.run_privileged(self.toggle, self.window.backend.stop, doing="Stopping…")
         else:
             allow = self.allow_switch.get_active()
-            self.window.run_privileged(lambda: self.window.backend.start(allow_disconnect=allow))
+            self.window.run_privileged(
+                self.toggle, lambda: self.window.backend.start(allow_disconnect=allow), doing="Starting…"
+            )
 
     def _on_profile_selected(self, *_: object) -> None:
         if self._updating:
@@ -268,7 +270,7 @@ class HotspotPage:
             name = self._profiles[index]
             config = self.window.data.get("config") if self.window.data else None
             if not config or name != config.get("active_profile"):
-                self.window.run_privileged(lambda: self.window.backend.use_profile(name))
+                self.window.run_privileged(self.profile_row, lambda: self.window.backend.use_profile(name))
 
     def _copy_ssid(self) -> None:
         hotspot = self.window.data.get("hotspot") if self.window.data else None

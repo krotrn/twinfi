@@ -114,7 +114,7 @@ class SlowPage:
             if label:
                 button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
                 describe(button, f"{label}: {finding['title']}")
-                button.connect("clicked", lambda _button, chosen=finding: self._act(chosen))
+                button.connect("clicked", lambda button, chosen=finding: self._act(button, chosen))
                 row.add_suffix(button)
                 self.buttons[finding["cause"]] = button
 
@@ -123,9 +123,9 @@ class SlowPage:
         self.group.add(row)
         self.rows.append(row)
 
-    def _act(self, finding: Finding) -> None:
+    def _act(self, at: Gtk.Widget, finding: Finding) -> None:
         if finding["settings"]:
             settings = dict(finding["settings"])
-            self.window.run_privileged(lambda: self.window.backend.set_config(settings))
+            self.window.run_privileged(at, lambda: self.window.backend.set_config(settings))
         elif finding["device"]:
             self.window.show_device(finding["device"])

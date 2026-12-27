@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, List, NamedTuple, Optional, TypeVar
 
@@ -16,9 +17,11 @@ from twinfi_cli.core.errors import UsageError
 from twinfi_cli.schema import ClientJson, Detect, Join, PhoneJson, Status, UsageDays
 
 from . import vpnfile
+from .actions import ActionQueue, Refresher
 from .backend import Result, TwinfiBackend
 from .compat import (
     Spinner,
+    Working,
     app_layout,
     ask_what_to_open,
     ask_where_to_save,
@@ -65,6 +68,16 @@ class ToastButton(NamedTuple):
     clicked: Callable[[], object]
 
 
+@dataclass
+class Running:
+    """What the user clicked, until a status read after it ended shows what came of it."""
+
+    at: Optional[Gtk.Widget]  # the control; None: from a toast, a dialog or the tray
+    doing: str  # to the hotspot itself, such as "Starting…"
+    mark: Optional[Working]
+    ended: bool = False
+
+
 class TwinfiWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, backend: TwinfiBackend):
         super().__init__(application=app, title="Hotspot", default_width=920, default_height=760)
@@ -75,8 +88,9 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.usage: Optional[UsageDays] = None  # None until `twinfi usage` worked
         self.speeds = SpeedTracker()
         self._usage_read = float("-inf")
-        self.busy = False
-        self._refreshing = False
+        self._queue = ActionQueue()
+        self._running: List[Running] = []
+        self._status = Refresher(self._read_status)
         self._last_refresh = 0.0
         self.tray: Optional[Tray] = None  # set by the app when a system tray shows its icon
         self._told_about_tray = False
@@ -187,44 +201,80 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=runner, daemon=True).start()
 
-    def set_busy(self, busy: bool) -> None:
-        self.busy = busy
-        self.spinner.set_busy(busy)
-        self.hotspot_page.show_card(self.data, busy)
+    @property
+    def busy(self) -> bool:
+        return bool(self._running)
+
+    @property
+    def doing(self) -> str:
+        """What is being done to the hotspot itself; "" for nothing."""
+        return next((each.doing for each in self._running if each.doing), "")
+
+    def _show_running(self) -> None:
+        self.spinner.set_busy(self.busy)
+        self.hotspot_page.show_card(self.data, self.doing)
         self.update_tray()
+
+    def _act(
+        self, at: Optional[Gtk.Widget], work: Callable[[], Result], done: Callable[[Result], object], doing: str = ""
+    ) -> None:
+        """Run ``work`` after what was clicked before it, then ``done``. ``at`` shows so from now on."""
+        if at is not None and any(each.at is at for each in self._running):
+            return  # clicked twice
+        running = Running(at, doing, Working(at) if at is not None else None)
+        self._running.append(running)
+        self._show_running()
+
+        def ended(result: Result) -> None:
+            running.ended = True
+            try:
+                done(result)
+            finally:
+                self.refresh_now()
+                self._queue.next()
+
+        self._queue.add(lambda: self.run_async(work, ended, failed_result))
+
+    def _settle(self) -> None:
+        """The status is one read after these ended: their controls show what came of them."""
+        for each in [each for each in self._running if each.ended]:
+            self._running.remove(each)
+            if each.mark is not None:
+                each.mark.end()
+        self._show_running()
+
+    def _waits(self, page: Gtk.Widget) -> bool:
+        """Whether a control on ``page`` still shows what the user chose, not yet what is."""
+        return any(each.at is not None and each.at.is_ancestor(page) for each in self._running)
 
     def run_privileged(
         self,
+        at: Optional[Gtk.Widget],
         work: Callable[[], Result],
         on_success: Optional[Callable[[], object]] = None,
         undo: Optional[Callable[[], Result]] = None,
         on_failure: Optional[Callable[[Result], object]] = None,
+        doing: str = "",
     ) -> None:
-        """Run a privileged backend call, show its outcome as a toast and refresh. The toast of a
-        success offers to ``undo`` it, or to restart the hotspot if the change waits for that.
-        ``on_failure`` gets a failure instead of the toast."""
-        if self.busy:
-            self.toast("Please wait for the current action to finish.")
-            return
-        self.set_busy(True)
+        """Run a privileged backend call for the control ``at``, show its outcome as a toast and refresh.
+        The toast of a success offers to ``undo`` it, or to restart the hotspot if the change waits for
+        that. ``on_failure`` gets a failure instead of the toast."""
 
         def done(result: Result) -> None:
-            self.set_busy(False)
-            offer = ("Restart Now", self.backend.restart) if result.restart else None
+            offer = self._offer("Restart Now", self.backend.restart, "Restarting…") if result.restart else None
             if result.ok and undo is not None:
-                offer = ("Undo", undo)
+                offer = self._offer("Undo", undo)
             if not result.ok and on_failure is not None:
                 on_failure(result)
             elif result.message:
-                self.toast(result.message, self._offer(*offer) if offer else None)
+                self.toast(result.message, offer)
             if result.ok and on_success:
                 on_success()
-            self.refresh()
 
-        self.run_async(work, done, failed_result)
+        self._act(at, work, done, doing)
 
-    def _offer(self, label: str, work: Callable[[], Result]) -> ToastButton:
-        return ToastButton(label, lambda: self.run_privileged(work))
+    def _offer(self, label: str, work: Callable[[], Result], doing: str = "") -> ToastButton:
+        return ToastButton(label, lambda: self.run_privileged(None, work, doing=doing))
 
     # ── refresh ───────────────────────────────────────────────────────────────
 
@@ -247,11 +297,19 @@ class TwinfiWindow(Adw.ApplicationWindow):
 
     def refresh(self) -> None:
         self._refresh_usage()
-        if self._refreshing:
-            return
-        self._refreshing = True
+        self._status.refresh()
+
+    def refresh_now(self) -> None:
+        """After a change: read the status again, also if one is on its way."""
+        self._status.refresh_now()
+
+    def _read_status(self) -> None:
         self._last_refresh = time.monotonic()
-        self.run_async(self.backend.status, self._on_status, _no_document)
+        self.run_async(self.backend.status, self._status_arrived, _no_document)
+
+    def _status_arrived(self, data: Optional[Status]) -> None:
+        if self._status.arrived():
+            self._on_status(data)
 
     def _on_usage(self, usage: Optional[UsageDays]) -> None:
         self.usage = usage if usage is not None else self.usage
@@ -259,12 +317,12 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.usage_page.update(self.data, self.detect)
 
     def _on_status(self, data: Optional[Status]) -> None:
-        self._refreshing = False
         self.data = data
         self.speeds.add(data, time.clock_gettime(time.CLOCK_BOOTTIME))  # it also runs during suspend
+        self._settle()
         for page in self.pages:
-            page.update(self.data, self.detect)
-        self.update_tray()
+            if not self._waits(page.widget):
+                page.update(self.data, self.detect)
         self._offer_guide()
         self._give_news(data)
 
@@ -416,7 +474,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             name = f"twinfi-report-{datetime.now():%Y-%m-%d-%H%M%S}.txt"
             self.save_file(name, made[-1].stdout, private=True, saved=saved)
 
-        self.run_privileged(work, keep)
+        self.run_privileged(None, work, keep)
 
     def save_file(
         self, name: str, text: str, private: bool = False, saved: Optional[Callable[[str], object]] = None
@@ -478,12 +536,13 @@ class TwinfiWindow(Adw.ApplicationWindow):
                     self.toast(result.message)
                 failed(result)
 
-            if self.busy:
-                failed(Result(False, "Please wait for the current action to finish."))
-                return
             backend = self.backend
             self.run_privileged(
-                lambda: backend.import_vpn(name, text), done, undo=lambda: backend.delete_vpn(name), on_failure=tell
+                None,
+                lambda: backend.import_vpn(name, text),
+                done,
+                undo=lambda: backend.delete_vpn(name),
+                on_failure=tell,
             )
 
         dialog = vpnfile.VpnFileDialog(self, vpn, name_for(file.get_basename() or ""), add)
@@ -495,14 +554,10 @@ class TwinfiWindow(Adw.ApplicationWindow):
     def show_phone_page(self, phones: PhoneJson) -> None:
         PhoneDialog(self, phones).present()
 
-    def share(self) -> None:
+    def share(self, at: Optional[Gtk.Widget] = None) -> None:
         """Show the share dialog; reading the saved password needs authentication."""
-        if self.busy:
-            return
-        self.set_busy(True)
 
         def done(result: Result) -> None:
-            self.set_busy(False)
             if not result.ok:
                 self.toast(result.message)
                 return
@@ -525,7 +580,7 @@ class TwinfiWindow(Adw.ApplicationWindow):
             details: Join = {"ssid": ssid, "password": password, "hidden": hidden}
             self.show_join(details, "Share hotspot", note if join and join.get("restart_needed") else "")
 
-        self.run_async(self.backend.secrets, done, failed_result)
+        self._act(at, self.backend.secrets, done)
 
 
 def _no_document(_exc: Exception) -> None:

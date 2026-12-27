@@ -106,11 +106,11 @@ class SiteList:
             self.choice.set_selected(0)
             self.form.set_expanded(False)
 
-        self.window.run_privileged(lambda: calls.block([site]), done)
+        self.window.run_privileged(self.add, lambda: calls.block([site]), done)
 
     def _unblock(self, site: str) -> None:
         calls = self._calls()
-        self.window.run_privileged(lambda: calls.unblock(site), undo=lambda: calls.block([site]))
+        self.window.run_privileged(self.buttons[site], lambda: calls.unblock(site), undo=lambda: calls.block([site]))
 
 
 class SitesPage:
@@ -158,7 +158,7 @@ class SitesPage:
         if self._updating:
             return
         on = self.ads.get_active()
-        self.window.run_privileged(lambda: self.window.backend.block_ads(on))
+        self.window.run_privileged(self.ads, lambda: self.window.backend.block_ads(on))
 
     def _on_update(self) -> None:
-        self.window.run_privileged(self.window.backend.update_ad_list)
+        self.window.run_privileged(self.update_list, self.window.backend.update_ad_list)

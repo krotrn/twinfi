@@ -19,7 +19,7 @@ class Act(Protocol):
     """Runs an action, and ``undo`` if asked to, for the device or group shown now, whichever is by then."""
 
     def __call__(
-        self, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None
+        self, at: Gtk.Widget, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None
     ) -> None: ...
 
 
@@ -101,14 +101,14 @@ class InternetSettings:
         self.downtime_setting.show(when or "", start)
 
     def _pause(self) -> None:
-        self._act(self._calls.resume if self._shown.paused else self._calls.pause)
+        self._act(self.pause, self._calls.resume if self._shown.paused else self._calls.pause)
 
     def _set_screen_time(self) -> None:
         value, before, call = self.screen_time.chosen(), self._shown.screen_time, self._calls.screen_time
         undo: Optional[Action] = None
         if value == "off" and before is not None:
             undo = lambda b, who: call(b, who, screen_time_value(before))  # noqa: E731
-        self._act(lambda b, who: call(b, who, value), undo=undo)
+        self._act(self.screen_time.button, lambda b, who: call(b, who, value), undo=undo)
 
     def _typed_downtime(self) -> str:
         days = self.days.at(self.down_days.get_selected()).value
@@ -132,9 +132,11 @@ class InternetSettings:
             self.window.toast(str(exc))
             return
         days, call = self.days.at(self.down_days.get_selected()).value, self._calls.downtime
-        self._act(lambda b, who: call(b, who, times, days))
+        self._act(self.set_downtime, lambda b, who: call(b, who, times, days))
 
     def _remove_downtime(self) -> None:
         times, _, days = (self._shown.downtime or "").partition(" ")
         call = self._calls.downtime
-        self._act(lambda b, who: call(b, who, "off", ""), undo=lambda b, who: call(b, who, times, days))
+        self._act(
+            self.remove_downtime, lambda b, who: call(b, who, "off", ""), undo=lambda b, who: call(b, who, times, days)
+        )

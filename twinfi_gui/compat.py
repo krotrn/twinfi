@@ -288,6 +288,36 @@ class Spinner:
             self.widget.set_spinning(busy)
 
 
+class Working:
+    """Marks ``widget``, whose action runs, until :meth:`end`: a spinner in its row, and it takes no click."""
+
+    def __init__(self, widget: Gtk.Widget) -> None:
+        self.widget = widget
+        widget.add_css_class("working")
+        widget.set_can_target(False)  # not insensitive: the pages decide about that
+        self._row = _row_around(widget)
+        self._spinner = Spinner()
+        if self._row is not None:
+            self._row.add_suffix(self._spinner.widget)
+            self._spinner.set_busy(True)
+
+    def end(self) -> None:
+        self.widget.remove_css_class("working")
+        self.widget.set_can_target(True)
+        if self._row is not None:
+            self._row.remove(self._spinner.widget)
+
+
+def _row_around(widget: Gtk.Widget) -> Optional[Union[Adw.ActionRow, Adw.EntryRow]]:
+    """The row ``widget`` is, or is in, if a spinner can go at its end."""
+    each: Optional[Gtk.Widget] = widget
+    while each is not None:
+        if isinstance(each, Adw.ActionRow) or (HAS_ENTRY_ROW and isinstance(each, Adw.EntryRow)):
+            return each
+        each = each.get_parent()
+    return None
+
+
 class Dialog:
     """A titled dialog: adaptive Adw.Dialog (bottom sheet on phones) or a modal window."""
 

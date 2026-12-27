@@ -150,7 +150,9 @@ class SavedGroup:
     def _remove(self, mac: str) -> None:
         restore, value = self.restore, self._saved[mac].value
         self.window.run_privileged(
-            lambda: self.remove(mac), undo=(lambda: restore(mac, value)) if restore is not None else None
+            self.buttons[mac],
+            lambda: self.remove(mac),
+            undo=(lambda: restore(mac, value)) if restore is not None else None,
         )
 
 
@@ -385,7 +387,7 @@ class ClientsPage:
                 row = Adw.ActionRow()
                 button = Gtk.Button(label="Unblock", valign=Gtk.Align.CENTER)
                 button.connect(
-                    "clicked", lambda _b, m=mac: self.window.run_privileged(lambda: self.window.backend.unblock(m))
+                    "clicked", lambda b, m=mac: self.window.run_privileged(b, lambda: self.window.backend.unblock(m))
                 )
                 row.add_suffix(button)
                 self.blocked_rows[mac] = row

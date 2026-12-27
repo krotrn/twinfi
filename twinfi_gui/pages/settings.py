@@ -202,7 +202,7 @@ class SettingsPage:
         """The active profile's settings, on three pages."""
         self.ssid = EntryField("Network name")
         self.password = EntryField("New password", password=True)
-        self.new_password_row, _ = button_row(
+        self.new_password_row, self.new_password = button_row(
             "New Random Password", self._on_generate_password, subtitle="Replace the password with a random one"
         )
         self.band = Adw.ComboRow(title="Band")
@@ -346,7 +346,9 @@ class SettingsPage:
         """Creating and deleting profiles."""
         profiles = Adw.PreferencesGroup(title="Profiles", description="Switch profiles on the Hotspot tab.")
         self.new_profile = EntryField("New profile name")
-        create_row, _ = button_row("Create Profile", self._on_create_profile, subtitle="Copy the active profile")
+        create_row, self.create = button_row(
+            "Create Profile", self._on_create_profile, subtitle="Copy the active profile"
+        )
         profiles.add(self.new_profile.widget)
         profiles.add(create_row)
         self.delete_row = Adw.ComboRow(title="Delete a profile", subtitle="Not the active or default one")
@@ -386,7 +388,9 @@ class SettingsPage:
         self._schedule_days = schedule_day_options("daily")
         self.schedule_days_model = Gtk.StringList.new(self._schedule_days.labels)
         self.schedule_days.set_model(self.schedule_days_model)
-        set_row, _ = button_row("Set Schedule", self._on_set_schedule, subtitle="Start and stop at these times")
+        set_row, self.set_schedule = button_row(
+            "Set Schedule", self._on_set_schedule, subtitle="Start and stop at these times"
+        )
         for row in (
             self.schedule_row,
             self.schedule_on.widget,
@@ -676,7 +680,9 @@ class SettingsPage:
             if note:
                 self.window.toast(note)
 
-        self.window.run_privileged(lambda: self.window.backend.set_config(changes, password), on_success=saved)
+        self.window.run_privileged(
+            self.save_buttons[name], lambda: self.window.backend.set_config(changes, password), on_success=saved
+        )
 
     def _forget_synced(self, keys: Sequence[str]) -> None:
         """Show the saved values of ``keys`` again; what is typed elsewhere stays."""
@@ -691,15 +697,16 @@ class SettingsPage:
             return
         days = self._chosen(self.schedule_days, self._schedule_days)
         self.window.run_privileged(
+            self.set_schedule,
             lambda: self.window.backend.set_schedule(window, days),
             on_success=lambda: self._forget_synced(SCHEDULE_KEYS),
         )
 
     def _on_remove_schedule(self) -> None:
-        self.window.run_privileged(self.window.backend.remove_schedule)
+        self.window.run_privileged(self.schedule_remove, self.window.backend.remove_schedule)
 
     def _on_generate_password(self) -> None:
-        self.window.run_privileged(self.window.backend.generate_password)
+        self.window.run_privileged(self.new_password, self.window.backend.generate_password)
 
     def _disarm_delete(self) -> None:
         self._delete_armed = None
@@ -716,7 +723,7 @@ class SettingsPage:
             self.delete_btn.set_label("Confirm Delete")
             return
         self._disarm_delete()
-        self.window.run_privileged(lambda: self.window.backend.delete_profile(name))
+        self.window.run_privileged(self.delete_btn, lambda: self.window.backend.delete_profile(name))
 
     def _on_create_profile(self) -> None:
         name = self.new_profile.get_text().strip()
@@ -724,14 +731,16 @@ class SettingsPage:
             self.window.toast("Enter a name for the new profile.")
             return
         self.window.run_privileged(
-            lambda: self.window.backend.create_profile(name), on_success=lambda: self.new_profile.set_text("")
+            self.create,
+            lambda: self.window.backend.create_profile(name),
+            on_success=lambda: self.new_profile.set_text(""),
         )
 
     def _on_autostart(self, switch: Toggle, _pspec: object) -> None:
         if self._updating:
             return
         enabled = switch.get_active()
-        self.window.run_privileged(lambda: self.window.backend.set_autostart(enabled))
+        self.window.run_privileged(self.autostart, lambda: self.window.backend.set_autostart(enabled))
 
     def _on_login_start(self, switch: Toggle, _pspec: object) -> None:
         try:

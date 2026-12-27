@@ -103,7 +103,7 @@ class PhonesPage:
 
     def _add_row(self, mac: str) -> None:
         button = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
-        button.connect("clicked", lambda *_: self._change(lambda: self.window.backend.forbid_phone(mac)))
+        button.connect("clicked", lambda *_: self._change(button, lambda: self.window.backend.forbid_phone(mac)))
         row = Adw.ActionRow()
         row.add_suffix(button)
         self.rows[mac] = row, button
@@ -119,21 +119,21 @@ class PhonesPage:
     def _allow(self) -> None:
         mac = self._chosen()
         if mac:
-            self._change(lambda: self.window.backend.allow_phone(mac), show=True)
+            self._change(self.add, lambda: self.window.backend.allow_phone(mac), show=True)
 
     def _switched(self) -> None:
         if not self._updating:
             backend = self.window.backend
-            self._change(backend.turn_on_phones if self.switch.get_active() else backend.turn_off_phones)
+            self._change(self.switch, backend.turn_on_phones if self.switch.get_active() else backend.turn_off_phones)
 
     def _new_password(self) -> None:
-        self._change(self.window.backend.new_phone_password, show=True)
+        self._change(self.password, self.window.backend.new_phone_password, show=True)
 
     def _show(self) -> None:
         if self._now is not None:
             self.window.show_phone_page(self._now)
 
-    def _change(self, act: Callable[[], Result], show: bool = False) -> None:
+    def _change(self, at: Gtk.Widget, act: Callable[[], Result], show: bool = False) -> None:
         """Run ``act``; ``show``: then the address, with the password if it is new."""
         results: List[Result] = []
 
@@ -142,12 +142,12 @@ class PhonesPage:
             return results[-1]
 
         def done() -> None:
-            self.load()
             made = results[-1].phones
-            if made is not None and (show or made["password"]):
+            if made is None:
+                self.load()
+                return
+            self._now = {**made, "password": None}  # shown with the next status
+            if show or made["password"]:
                 self.window.show_phone_page(made)
 
-        waiting = self.window.busy  # then it is refused: the switch goes back
-        self.window.run_privileged(work, done)
-        if waiting:
-            self._present()
+        self.window.run_privileged(at, work, done)

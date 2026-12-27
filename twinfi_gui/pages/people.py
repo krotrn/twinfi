@@ -91,7 +91,7 @@ class PeoplePage:
             self.name.set_text("")
             self._present(name, shown[-1])
 
-        self.window.run_privileged(work, done)
+        self.window.run_privileged(self.add, work, done)
 
     def _show_code(self, name: str) -> None:
         shown: List[Result] = []
@@ -101,7 +101,7 @@ class PeoplePage:
             shown.append(result)
             return result
 
-        self.window.run_privileged(work, lambda: self._present(name, shown[-1]))
+        self.window.run_privileged(self.codes[name], work, lambda: self._present(name, shown[-1]))
 
     def _present(self, name: str, result: Result) -> None:
         join = result.join
@@ -118,4 +118,4 @@ class PeoplePage:
             return
         self._armed = None
         self.removes[name].set_label("Remove")
-        self.window.run_privileged(lambda: self.window.backend.remove_person(name))
+        self.window.run_privileged(self.removes[name], lambda: self.window.backend.remove_person(name))

@@ -129,8 +129,6 @@ class Guide:
     def _start(self) -> None:
         ssid, password = self.ssid.get_text().strip(), self.password.get_text()
         problem = guide_problem(ssid, password, self._keep)
-        if self.window.busy:
-            problem = "Please wait for the current action to finish."
         if problem:
             self._fail(problem)
             return
@@ -153,4 +151,10 @@ class Guide:
             if self.dialog.closed:
                 self.window.toast(result.message)
 
-        self.window.run_privileged(lambda: self.window.backend.start(allow, ssid, password), started, on_failure=failed)
+        self.window.run_privileged(
+            None,
+            lambda: self.window.backend.start(allow, ssid, password),
+            started,
+            on_failure=failed,
+            doing="Starting…",
+        )
