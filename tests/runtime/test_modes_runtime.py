@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Dict, Optional, cast
+from typing import Dict, Optional, Sequence, cast
 
 from tests.runtime.case import RuntimeCase, gateway, runtime, set_up, tear_down
 from tests.runtime.lab import INET, LAB_DIR, SSID, Phone, inet, json_document, run, stays_false, wait_until
@@ -220,7 +220,7 @@ class FiveGhzTest(RuntimeCase):
 class NetworkManagerCase(RuntimeCase):
     """NetworkManager runs, and has the card."""
 
-    needs = ("nmcli",)
+    needs: Sequence[str] = ("nmcli",)
 
     def manage(self) -> None:
         self.service("NetworkManager")
@@ -238,11 +238,8 @@ class NetworkManagerCase(RuntimeCase):
         return dict(row.split(":", 1) for row in rows if ":" in row)
 
 
-@runtime
-class ManagedWifiTest(NetworkManagerCase, WifiCase):
-    """The Wi-Fi is NetworkManager's, as on most computers; the card is on one channel at a time."""
-
-    def join_wifi(self) -> None:
+class ManagedWifiCase(NetworkManagerCase, WifiCase):
+    def join_by_networkmanager(self) -> None:
         self.manage()
         self.addCleanup(self.nmcli, "connection", "delete", "id", HOME)
         security = ("wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", HOME_PASSWORD)
@@ -251,6 +248,14 @@ class ManagedWifiTest(NetworkManagerCase, WifiCase):
         # Only in memory: Ubuntu saves it with netplan, which then has NetworkManager take over the wired card too.
         self.assertIsNotNone(self.nmcli("connection", "add", "save", "no", *of_its_own, *security, *address))
         wait_until(self.on_wifi, 90, "NetworkManager to join the Wi-Fi")
+
+
+@runtime
+class ManagedWifiTest(ManagedWifiCase):
+    """The Wi-Fi is NetworkManager's, as on most computers; the card is on one channel at a time."""
+
+    def join_wifi(self) -> None:
+        self.join_by_networkmanager()
 
     def test_the_hotspot_makes_room_once_the_wifi_is_back(self) -> None:
         hotspot = self.start_as_it_likes()
@@ -281,6 +286,54 @@ class ManagedWifiTest(NetworkManagerCase, WifiCase):
         self.stop_wifi()
         wait_until(lambda: not self.on_wifi(), 30, "the Wi-Fi to be lost")
         self.assertTrue(stays_false(lambda: not nm.joins_by_itself(card), 30), "it gave the lost Wi-Fi up")
+
+
+@runtime
+class IwdTest(ManagedWifiCase):
+    """The Wi-Fi is iwd's instead of wpa_supplicant's: by itself, and as NetworkManager's."""
+
+    needs = ("nmcli", "iwctl")
+
+    def setUp(self) -> None:
+        self.password = Path("/var/lib/iwd", f"{HOME}.psk")
+        self.password.parent.mkdir(exist_ok=True)
+        self.addCleanup(self.password.unlink, missing_ok=True)
+        super().setUp()
+
+    def join_wifi(self) -> None:
+        """Nothing yet: each test has its own way."""
+
+    def share(self) -> None:
+        """The hotspot starts next to the Wi-Fi, a phone gets online by both, and the stop leaves the Wi-Fi."""
+        hotspot = self.start_as_it_likes()
+        self.assertEqual((hotspot["method"], hotspot["channel"]), ("hostapd", 6))
+        self.assertTrue(self.on_wifi(), "the start dropped the Wi-Fi")
+        self.phone.join()
+        self.phone_online_by_wifi(hotspot)
+        self.assertTrue(stays_false(lambda: not self.status()["active"], 20), "iwd ended the hotspot")
+        self.twinfi("stop")
+        self.assertTrue(stays_false(lambda: not self.on_wifi(), 5), "the stop dropped the Wi-Fi")
+        self.assert_nothing_left()
+
+    def test_iwd_by_itself(self) -> None:
+        self.password.write_text(f"[Security]\nPassphrase={HOME_PASSWORD}\n", encoding="utf-8")
+        self.service("iwd")
+        wait_until(self.on_wifi, 60, "iwd to join the Wi-Fi")
+        run(["ip", "addr", "replace", self.own_address, "dev", self.lab.ap_if])
+        self.internet_by_wifi()
+        self.share()
+
+    def test_iwd_for_networkmanager(self) -> None:
+        setting = Path("/etc/NetworkManager/conf.d/91-twinfi-runtime.conf")
+        # It reads that only when it starts: off before the file comes, and after it is gone as it was before.
+        self.service("NetworkManager", on=False)
+        self.addCleanup(run, ["systemctl", "stop", "NetworkManager"], check=False)
+        self.addCleanup(setting.unlink)
+        setting.write_text("[device]\nwifi.backend=iwd\n", encoding="utf-8")
+        self.service("iwd")
+        self.join_by_networkmanager()
+        self.internet_by_wifi()
+        self.share()
 
 
 @runtime

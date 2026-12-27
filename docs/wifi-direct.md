@@ -107,7 +107,8 @@ Only Arch is tested on real hardware. The other rows come from the packaged
 service files and binaries.
 
 **It can't work** when NetworkManager uses **iwd** instead of wpa_supplicant
-(`wifi.backend=iwd`): there is no wpa_supplicant to ask. Gentoo needs
+(`wifi.backend=iwd`): there is no wpa_supplicant to ask. (A hostapd hotspot
+works next to iwd.) Gentoo needs
 wpa_supplicant built with `USE=p2p`. NixOS hasn't been checked.
 
 jeepney 0.7 or newer works (tested with 0.7.1 and 0.9.0). Every
