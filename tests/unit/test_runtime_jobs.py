@@ -6,7 +6,10 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "runtime.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "runtime.yml"
+# In a job of another workflow: Packages has the package to test, Weekly the time.
+ELSEWHERE = {"package.PackageTest": "packages.yml", "soak.SoakTest": "weekly.yml"}
 
 
 @unittest.skipUnless(WORKFLOW.exists(), "packages are built without .github")
@@ -24,6 +27,10 @@ class RuntimeJobsTest(unittest.TestCase):
         run["init.InitServiceTest"] += workflow.count(
             "run.sh ${{ matrix.distribution }} tests.runtime.test_init_runtime"
         )
+        for name, other in ELSEWHERE.items():
+            module, _, _ = name.partition(".")
+            self.assertIn(f"tests.runtime.test_{module}_runtime", (WORKFLOWS / other).read_text(encoding="utf-8"))
+            run[name] += 1
         self.assertGreater(len(written), 20)
         self.assertEqual(run, Counter(written))
 
@@ -32,6 +39,18 @@ class RuntimeJobsTest(unittest.TestCase):
         self.assertNotIn("sudo -E", workflow, "Ubuntu 26.04's sudo ignores it")
         told = {name for names in re.findall(r"--preserve-env=(\S+)", workflow) for name in names.split(",")}
         self.assertLessEqual(set(re.findall(r"\b(TWINFI_(?:RT|LAB)_\w+)(?:: |=)", workflow)), told)
+
+    def test_every_distribution_with_a_container_is_tested(self) -> None:
+        containers = {file.name.partition(".")[0] for file in (ROOT / "tests/runtime/init").glob("*.Dockerfile")}
+        workflows = "".join((WORKFLOWS / name).read_text(encoding="utf-8") for name in ("runtime.yml", "packages.yml"))
+        self.assertEqual(containers, set(re.findall(r"^ +(?:- )?distribution: (\w+)$", workflows, re.MULTILINE)))
+
+    def test_once_a_week_everything_runs(self) -> None:
+        weekly = (WORKFLOWS / "weekly.yml").read_text(encoding="utf-8")
+        self.assertRegex(weekly, r'(?m)^  schedule:\n    - cron: "')
+        for name in ("ci.yml", "packages.yml", "runtime.yml"):
+            self.assertIn(f"uses: ./.github/workflows/{name}", weekly)
+            self.assertRegex((WORKFLOWS / name).read_text(encoding="utf-8"), r"(?m)^  workflow_call:")
 
 
 if __name__ == "__main__":

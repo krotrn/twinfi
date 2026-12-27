@@ -1,0 +1,119 @@
+name: Weekly
+
+# What changes without a commit (new versions in the distributions, in GitHub's runners and in the
+# Python tools), and what takes too long for every pull request: all other checks once more, the hotspot
+# on ARM and for hours, and mutation tests. When one fails, GitHub mails whoever last changed the schedule.
+
+on:
+  schedule:
+    - cron: "17 2 * * 0"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/weekly.yml
+      - tests/runtime/test_soak_runtime.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A pull request has run these three already.
+  ci:
+    name: CI
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  packages:
+    name: Packages
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/packages.yml
+
+  runtime:
+    name: Runtime
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/runtime.yml
+
+  # As on a Raspberry Pi: another processor, and its builds of the kernel, hostapd and dnsmasq.
+  runtime-arm:
+    name: ARM
+    uses: ./.github/workflows/runtime.yml
+    with:
+      runner: ubuntu-24.04-arm
+
+  soak:
+    name: A hotspot for hours
+    runs-on: ubuntu-latest
+    timeout-minutes: 350  # GitHub ends a job after 6 hours
+    env:
+      TWINFI_RT_BIN: /usr/local/bin/twinfi
+      TWINFI_RT_SOAK: ${{ github.event_name == 'pull_request' && '10' || '300' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install twinfi and what the lab needs
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils wireless-regdb
+          sudo ./install.sh
+          sudo tests/runtime/setup.sh
+
+      - name: Phones come and go, and nothing grows
+        run: |
+          sudo --preserve-env=TWINFI_RT_BIN,TWINFI_RT_SOAK TWINFI_RUNTIME=1 "$(command -v python)" \
+            -m unittest -v tests.runtime.test_soak_runtime
+
+      - name: Logs
+        if: failure()
+        run: |
+          sudo tail -n 200 /var/log/twinfi.log || true
+          sudo journalctl -b --no-pager -u 'twinfi*' | tail -n 300 || true
+          free -m
+
+  # A few modules each week, others the next. Survivors are for a person to look at: they don't fail it.
+  mutation:
+    name: Mutation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install
+        run: python -m pip install -e . --group dev
+
+      - name: Change the code, and see whether the tests notice
+        run: |
+          week=$(($(date +%s) / 604800))
+          modules=()
+          for module in twinfi_cli/{core,net,services}/*.py; do
+            # Some only pass on other modules' names: nothing to change there.
+            if [ -e "tests/unit/test_$(basename "$module")" ] && grep -q "^ *return " "$module"; then modules+=("$module"); fi
+          done
+          for turn in 0 1 2 3 4; do
+            module=${modules[(week * 5 + turn) % ${#modules[@]}]}
+            name=$(basename "$module" .py)
+            status=0
+            python scripts/mutate.py "$module" "tests.unit.test_$name" --limit "$LIMIT" --seed "$week" --jobs 4 \
+              >mutants.txt 2>&1 || status=$?
+            cat mutants.txt
+            { echo "### $module"; echo '```'; tail -n 60 mutants.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+            if [ "$status" -gt 1 ]; then exit "$status"; fi  # 1: survivors
+          done
+        env:
+          LIMIT: ${{ github.event_name == 'pull_request' && '8' || '60' }}
