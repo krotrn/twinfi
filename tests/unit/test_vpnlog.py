@@ -17,8 +17,8 @@ from twinfi_cli.schema import VPN_STEP
 UUID = "c6b73ab6-2d0b-5fd5-b58a-89fbe869640c"
 
 
-def entry(who: str, message: object) -> str:
-    return json.dumps({"SYSLOG_IDENTIFIER": who, "MESSAGE": message}) + "\n"
+def entry(who: str, message: object, cursor: str = "s=1;i=1") -> str:
+    return json.dumps({"SYSLOG_IDENTIFIER": who, "MESSAGE": message, "__CURSOR": cursor}) + "\n"
 
 
 class LineTests(unittest.TestCase):
@@ -124,6 +124,32 @@ class FollowTests(unittest.TestCase):
         argv = self.started.call_args[0][0]
         self.assertIn("--no-tail", argv)
         self.assertTrue(any(word.startswith("--since=@") for word in argv), "it would show what was said before")
+
+    def rest(self) -> List[str]:
+        """The command that read what the follower hadn't by the end."""
+        self.assertTrue(self.sh.called("journalctl", "--sync"), "some of it may be on its way to the journal")
+        return self.sh.matching("journalctl")[-1]
+
+    def test_one_that_connects_before_the_journal_is_open(self) -> None:
+        self.journal.stdout = io.StringIO("")
+        self.sh.on("journalctl", stdout=entry("nm-openvpn", "Hello") + entry("nm-openvpn", "Bye"))
+        self.follow()
+        said = [line.partition(" ")[2] for line in self.told if not line.startswith(VPN_STEP)]
+        self.assertEqual(said, ["Hello", "Bye"])
+        since = next(word for word in self.started.call_args[0][0] if word.startswith("--since=@"))
+        self.assertIn(since, self.rest())
+
+    def test_what_was_shown_already_isnt_again(self) -> None:
+        self.journal.stdout = io.StringIO(entry("nm-openvpn", "Hello") + entry("NetworkManager", "other", "s=1;i=7"))
+        self.follow()
+        self.assertIn("--after-cursor=s=1;i=7", self.rest())
+        self.assertFalse(any(word.startswith("--since") for word in self.rest()), "journalctl takes only one of them")
+
+    def test_an_entry_cut_off_at_the_end_is_read_again(self) -> None:
+        cut = '{"__CURSOR":"s=1;i=9","SYSLOG_IDENTIFIER":"nm-openvpn","MESS'
+        self.journal.stdout = io.StringIO(entry("nm-openvpn", "Hello", "s=1;i=8") + cut)
+        self.follow()
+        self.assertIn("--after-cursor=s=1;i=8", self.rest())
 
     def test_a_system_without_a_journal(self) -> None:
         self.sh.tools.discard("journalctl")

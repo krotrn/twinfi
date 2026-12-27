@@ -9,7 +9,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Callable, Dict, Iterator, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from ..core import shell
 from ..schema import VPN_STEP
@@ -32,14 +32,18 @@ _TRIES = ("link remote:", "Attempting to establish TCP connection")
 _ANSWERS = ("TLS: Initial packet", "VERIFY OK", "Peer Connection Initiated")
 
 
-def message(line: str, name: str, uuid: str) -> Optional[str]:
-    """What an entry of the journal (``-o json``) says about the VPN; None if it is about something else."""
+def _entry(line: str) -> Dict[str, object]:
+    """An entry of the journal (``-o json``); empty if it isn't one, or not all of it."""
     try:
         entry: object = json.loads(line)
     except ValueError:
-        return None
-    if not isinstance(entry, dict):
-        return None
+        return {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def message(line: str, name: str, uuid: str) -> Optional[str]:
+    """What an entry of the journal says about the VPN; None if it is about something else."""
+    entry = _entry(line)
     said: object = entry.get("MESSAGE")
     if not isinstance(said, str):  # not text, or nothing
         return None
@@ -78,6 +82,53 @@ class Steps:
                 self._tell(VPN_STEP + ANSWERED)
 
 
+class _Journal:
+    """What the journal says about the VPN, from now on: as it comes, and at the end all the rest."""
+
+    def __init__(self, name: str, uuid: str, steps: Steps, tell: Tell) -> None:
+        self._name, self._uuid, self._steps, self._tell = name, uuid, steps, tell
+        self._from = f"--since=@{int(time.time())}"
+        self._follower = self._follow()
+        self._thread = threading.Thread(target=self._listen, daemon=True)
+        self._thread.start()
+
+    def _follow(self) -> Optional[subprocess.Popen[str]]:
+        try:
+            return shell.follow(self._argv("--follow", "--no-tail"))
+        except OSError as exc:
+            self._tell(f"The journal can't be read: {exc.strerror or exc}")
+            return None
+
+    def _argv(self, *options: str) -> List[str]:
+        who = [f"--identifier={each}" for each in (OPENVPN, MANAGER)]
+        return ["journalctl", *options, self._from, "--output=json", *who]
+
+    def _listen(self) -> None:
+        for line in (self._follower.stdout if self._follower is not None else None) or ():
+            self._hear(line)
+
+    def _hear(self, line: str) -> None:
+        said = message(line, self._name, self._uuid)
+        if said is not None:
+            self._steps.heard(said)
+            self._tell(f"{datetime.now():%H:%M:%S} {said}")
+        cursor = _entry(line).get("__CURSOR")
+        if isinstance(cursor, str):
+            self._from = f"--after-cursor={cursor}"
+
+    def end(self) -> None:
+        if self._follower is None:
+            return
+        self._thread.join(LAST_WORDS)
+        self._follower.terminate()
+        self._follower.wait()
+        self._thread.join()
+        # A quick connection is up before the follower has opened the journal, on a busy computer.
+        shell.run(["journalctl", "--sync"])
+        for line in shell.out(self._argv()).splitlines():
+            self._hear(line)
+
+
 @contextmanager
 def following(name: str, uuid: str, tell: Optional[Tell]) -> Iterator[None]:
     """While in this block, ``tell`` what NetworkManager does for the VPN; None: don't."""
@@ -86,44 +137,18 @@ def following(name: str, uuid: str, tell: Optional[Tell]) -> Iterator[None]:
         return
     steps, over = Steps(tell), threading.Event()
     steps.state("1")  # from now on it can be stopped
-    journal = _journal(tell)
-    threads = [threading.Thread(target=_look, args=(uuid, steps, over), daemon=True)]
-    if journal is not None:
-        threads.append(threading.Thread(target=_listen, args=(journal, name, uuid, steps, tell), daemon=True))
-    for thread in threads:
-        thread.start()
+    journal = _Journal(name, uuid, steps, tell) if shell.have("journalctl") else None
+    if journal is None:
+        tell("This system has no journal, so only the steps are shown.")
+    looking = threading.Thread(target=_look, args=(uuid, steps, over), daemon=True)
+    looking.start()
     try:
         yield
     finally:
         over.set()
         if journal is not None:
-            threads[-1].join(LAST_WORDS)
-            journal.terminate()
-            journal.wait()
-        for thread in threads:
-            thread.join()
-
-
-def _journal(tell: Tell) -> Optional[subprocess.Popen[str]]:
-    if not shell.have("journalctl"):
-        tell("This system has no journal, so only the steps are shown.")
-        return None
-    who = [f"--identifier={each}" for each in (OPENVPN, MANAGER)]
-    try:
-        return shell.follow(
-            ["journalctl", "--follow", "--no-tail", f"--since=@{int(time.time())}", "--output=json", *who]
-        )
-    except OSError as exc:
-        tell(f"The journal can't be read: {exc.strerror or exc}")
-        return None
-
-
-def _listen(journal: subprocess.Popen[str], name: str, uuid: str, steps: Steps, tell: Tell) -> None:
-    for line in journal.stdout or ():
-        said = message(line, name, uuid)
-        if said is not None:
-            steps.heard(said)
-            tell(f"{datetime.now():%H:%M:%S} {said}")
+            journal.end()
+        looking.join()
 
 
 def _state(shown: str) -> str:
