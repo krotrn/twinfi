@@ -54,10 +54,16 @@ def _write(record: PhonePortRecord) -> None:
 def close_port() -> None:
     """Remove what :func:`open_port` added, also in a run that was killed; never fails."""
     record = _remembered()
-    if record is not None and record["zone"] is not None:
-        _firewalld(record["zone"], "remove", record["port"])
-    elif record is not None:
-        shell.run(["iptables", "-w", "-t", "filter", "-D", "INPUT", *_rule(record)])
+    if record is not None:
+        if record["zone"] is not None:
+            removed = _firewalld(record["zone"], "remove", record["port"])
+        else:
+            removed = shell.run(["iptables", "-w", "-t", "filter", "-D", "INPUT", *_rule(record)])
+        # Killed (systemd ends the page and what it runs at once), timed out, or the firewall was busy: still
+        # there, for `twinfi stop` or the next start to remove. Any other failure: it wasn't there.
+        if removed.returncode < 0 or removed.returncode in (4, 124):
+            logger.warning("Could not close the port for phones yet: %s", removed.message())
+            return
     try:
         fsutil.remove(paths.PHONE_PORT_SHARED)
     except OSError as exc:

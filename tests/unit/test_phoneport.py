@@ -1,4 +1,4 @@
-"""The way through the firewall to the page for phones, where firewalld runs."""
+"""The way through the firewall to the page for phones."""
 
 from __future__ import annotations
 
@@ -46,6 +46,22 @@ class FirewalldTests(unittest.TestCase):
                 phoneport.open_port("wlo1_ap", 8443)
                 phoneport.close_port()
         self.assertEqual([argv for argv in self.ran if "port=8443/tcp" in argv[-1] and "query" not in argv[-1]], [])
+
+    def test_a_removal_that_was_killed_is_not_forgotten(self) -> None:
+        """systemd ends the page together with the iptables that removes its rule: `twinfi stop` does it then."""
+        for backend, tool in ((firewall.IptablesBackend(), "iptables"), (firewall.FirewalldBackend(), "firewall-cmd")):
+            for ended, forgotten in ((-15, False), (124, False), (1, True), (0, True)):  # 1: it wasn't there
+                with self.subTest(tool=tool, ended=ended), mock.patch.object(firewall, "detect", return_value=backend):
+                    phoneport.open_port("wlo1_ap", 8443)
+                    result = shell.Result([tool], ended, "", "")
+                    with mock.patch.object(shell, "run", return_value=result) as run:
+                        phoneport.close_port()
+                    self.assertEqual(run.call_args.args[0][0], tool)
+                    self.assertEqual(not paths.PHONE_PORT_SHARED.exists(), forgotten)
+                    phoneport.close_port()
+                    self.assertFalse(paths.PHONE_PORT_SHARED.exists())
+                    if not forgotten:
+                        self.assertEqual(self.ran[-1][0], tool, "the rule stayed")
 
 
 if __name__ == "__main__":
