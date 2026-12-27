@@ -6,7 +6,7 @@ import json
 from typing import Dict, Tuple, cast
 
 from tests.runtime.case import RuntimeCase, runtime, set_up, tear_down
-from tests.runtime.lab import LAB_DIR, Phone, inet, json_document, run, wait_until
+from tests.runtime.lab import LAB_DIR, PASSWORD, SSID, Phone, inet, json_document, run, wait_until
 from twinfi_cli.schema import PersonJson, PhoneJson, conforms
 
 setUpModule = set_up
@@ -77,6 +77,9 @@ class PhonePageTest(RuntimeCase):
         code, status = self.ask(mine, "status")
         self.assertEqual(code, 200, status)
         self.assertIn(other.mac, json.dumps(status))
+        self.assertEqual(self.ask(mine, "join")[0], 403)  # the hotspot's password only with the page's again
+        code, own = self.ask(mine, "join", password=page["password"])
+        self.assertEqual((code, own["ssid"], own["password"]), (200, SSID, PASSWORD))
 
         # What it does.
         url = self.lab.url(self.lab.server_v4)

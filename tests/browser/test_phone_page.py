@@ -103,7 +103,13 @@ class PhonePageTests(unittest.TestCase):
         phone.set_password(PASSWORD)
         phone.ensure_certificate("127.0.0.1")
         join = {"ssid": GUESTS, "password": "come on in", "hidden": False}
-        for name, does in (("status", self.hotspot.status), ("current", lambda: None), ("guest_join", lambda _: join)):
+        own = {"ssid": "Home hotspot", "password": "hotspot pass", "hidden": False, "restart_needed": False}
+        for name, does in (
+            ("status", self.hotspot.status),
+            ("current", lambda: None),
+            ("guest_join", lambda _: join),
+            ("join_details", lambda _: own),
+        ):
             patcher = mock.patch(f"twinfi_cli.services.hotspot.{name}", side_effect=does)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -236,6 +242,39 @@ class PhonePageTests(unittest.TestCase):
         self.press("Hide")
         self.gone("come on in")
         self.assertNotIn("come on in", self.page.content())
+
+    def test_sharing_the_wifi(self) -> None:
+        self.log_in()
+        self.press("Share the Wi-Fi")
+        again = self.page.get_by_label("The password of this page", exact=True)
+        again.fill("wrong")
+        self.press("Show")
+        self.sees("Wrong password.")
+        self.assertEqual(again.input_value(), "")
+        self.sees("This phone")  # still logged in
+        again.fill(PASSWORD)
+        self.press("Show")
+        self.sees("hotspot pass")
+        self.page.get_by_role("img", name="QR code to join the hotspot").wait_for()
+        self.assertFalse(again.is_visible())
+        self.assert_fits()
+        self.picture("share")
+        self.press("Hide")
+        self.gone("hotspot pass")
+        self.assertNotIn("hotspot pass", self.page.content())
+
+    def test_the_wifi_password_goes_when_the_page_does(self) -> None:
+        self.log_in()
+        self.press("Share the Wi-Fi")
+        self.page.get_by_label("The password of this page", exact=True).fill(PASSWORD)
+        self.press("Show")
+        self.sees("hotspot pass")
+        self.page.evaluate("""() => {
+            Object.defineProperty(document, "hidden", { value: true, configurable: true });
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""")
+        self.gone("hotspot pass")
+        self.assertNotIn("hotspot pass", self.page.content())
 
     def test_what_goes_wrong_is_said(self) -> None:
         self.log_in()

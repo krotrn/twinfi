@@ -23,9 +23,18 @@
 <div id="control" hidden>
 <section aria-labelledby="devices-title"><h2 id="devices-title">Devices</h2><ul id="devices" class="card"></ul></section>
 <section aria-labelledby="blocked-title" id="blocked-part" hidden><h2 id="blocked-title">Blocked</h2><ul id="blocked" class="card"></ul></section>
+<section aria-labelledby="share-title" id="share-part"><h2 id="share-title">Wi-Fi</h2>
+<div class="card"><p id="share-text"></p><button id="share" class="main" type="button">Share the Wi-Fi</button>
+<form id="share-ask" hidden>
+<label for="share-again">The password of this page</label>
+<input id="share-again" type="password" autocomplete="current-password" maxlength="64" required>
+<button type="submit">Show</button>
+</form>
+<div id="share-join" class="join" hidden><div id="share-code" class="code"></div><dl><dt>Network</dt><dd id="share-ssid"></dd><dt>Password</dt><dd id="share-password"></dd></dl></div></div>
+</section>
 <section aria-labelledby="guest-title"><h2 id="guest-title">Guests</h2>
-<div class="card"><p id="guest-text"></p><button id="guest" type="button"></button>
-<div id="guest-join" hidden><div id="code"></div><dl><dt>Network</dt><dd id="guest-ssid"></dd><dt>Password</dt><dd id="guest-password"></dd></dl></div></div>
+<div class="card"><p id="guest-text"></p><button id="guest" class="main" type="button"></button>
+<div id="guest-join" class="join" hidden><div id="guest-code" class="code"></div><dl><dt>Network</dt><dd id="guest-ssid"></dd><dt>Password</dt><dd id="guest-password"></dd></dl></div></div>
 </section>
 </div>
 <noscript><p class="card">This page needs JavaScript.</p></noscript>

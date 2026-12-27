@@ -665,8 +665,9 @@ sudo twinfi phone off
 ```
 
 The phone opens a page on this computer: who is connected and what they used, with
-buttons to pause or block a device, and the code a guest scans to join the guest
-network. In the app: *Settings*, *Control from a phone*.
+buttons to pause or block a device, and the codes to scan: a guest's for the guest
+network, and the hotspot's own for a new device of yours (asks for the page's password
+again). In the app: *Settings*, *Control from a phone*.
 
 The page is for the phones you allow, with the password, and only over the hotspot:
 not from the network this computer is on, the guest network or the internet. The first

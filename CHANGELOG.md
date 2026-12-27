@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The page for phones shares the Wi-Fi: the hotspot's name, password and QR code, after the page's
+  password is given again.
+
 ## [0.17.1] - 2026-12-27
 
 ### Added
