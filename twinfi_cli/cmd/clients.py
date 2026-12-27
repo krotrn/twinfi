@@ -13,7 +13,7 @@ from ..core import output
 from ..core.errors import SetupError, UsageError
 from ..net import clients, ports, subnet, usage
 from ..schema import ClientJson, Settings
-from ..services import hotspot, watch
+from ..services import hotspot
 from ..state import HotspotState
 from . import config as config_cmd
 from .args import Args, required
@@ -440,6 +440,8 @@ def _unlimit(st: HotspotState, mac: str, args: Args) -> None:
 def _say_capped(st: HotspotState, mac: str, speed: Optional[int]) -> None:
     """``speed``: what ``mac`` runs at instead of its own limit, because of the data_cap."""
     if speed is not None:
+        from ..services import watch  # slow to load, and seldom needed
+
         until = usage.slowed_until(watch.data_cap_period(st))
         output.info(f"{mac} is past the data cap, so it stays at {speed} Kbps {until}.")
 

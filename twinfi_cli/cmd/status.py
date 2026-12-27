@@ -115,18 +115,19 @@ def _show_interfaces(ifaces: Sequence[InterfaceJson]) -> None:
 
 def _forward_deprecated(args: Args) -> Optional[int]:
     """Old ``status --disconnect/--limit-client/--use-profile`` flags still work, with a warning."""
-    from .clients import cmd_clients
-    from .profile import cmd_profile
-
     if args.use_profile:
+        from .profile import cmd_profile
+
         output.warn("'status --use-profile' is deprecated; use 'twinfi profile use NAME'.")
         return cmd_profile(Args(command="profile", action="use", name=args.use_profile))
+    if not args.disconnect and not args.limit_client and args.limit_kbps is None:
+        return None
+    from .clients import cmd_clients  # not for every `twinfi status`: the app runs it all the time
+
     if args.disconnect:
         output.warn("'status --disconnect' is deprecated; use 'twinfi clients disconnect CLIENT'.")
         return cmd_clients(Args(command="clients", action="disconnect", client=args.disconnect))
-    if args.limit_client or args.limit_kbps is not None:
-        output.warn("'status --limit-client' is deprecated; use 'twinfi clients limit CLIENT KBPS'.")
-        if not args.limit_client or args.limit_kbps is None:
-            raise UsageError("--limit-client and --limit-kbps must be used together.")
-        return cmd_clients(Args(command="clients", action="limit", client=args.limit_client, kbps=args.limit_kbps))
-    return None
+    output.warn("'status --limit-client' is deprecated; use 'twinfi clients limit CLIENT KBPS'.")
+    if not args.limit_client or args.limit_kbps is None:
+        raise UsageError("--limit-client and --limit-kbps must be used together.")
+    return cmd_clients(Args(command="clients", action="limit", client=args.limit_client, kbps=args.limit_kbps))

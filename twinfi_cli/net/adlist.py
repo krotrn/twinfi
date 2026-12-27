@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import http.client
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from typing import BinaryIO, List, Optional
 
@@ -37,6 +34,10 @@ def _read(response: BinaryIO) -> bytes:
 
 
 def _download() -> bytes:
+    import http.client  # slow to load, and `twinfi status` needs only what is saved
+    import urllib.error
+    import urllib.request
+
     try:
         with urllib.request.urlopen(URL, timeout=TIMEOUT) as response:
             expected: Optional[str] = response.headers.get("Content-Length")

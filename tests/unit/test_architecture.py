@@ -5,9 +5,12 @@ move the code to the layer it belongs in rather than widening the rules."""
 from __future__ import annotations
 
 import ast
+import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
-from typing import Dict, Iterator, Optional, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = "twinfi_cli"
@@ -141,3 +144,21 @@ class PackageTests(unittest.TestCase):
             imports = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
             with self.subTest(str(init.relative_to(ROOT))):
                 self.assertEqual(imports, [])
+
+
+class StartUpTests(unittest.TestCase):
+    """What a command loads takes longer than what it does, and the app runs one for every click."""
+
+    # For downloads, the page for phones and the watcher; each takes milliseconds to load.
+    HEAVY = {"http.client", "urllib.request", "ssl", "email.parser", "tempfile", "twinfi_cli.services.watch"}
+
+    def loaded(self, module: str) -> Set[str]:
+        code = f"import sys, json, twinfi_cli.cli, {module}; print(json.dumps(sorted(sys.modules)))"
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=True)
+        names: List[str] = json.loads(done.stdout)
+        return set(names)
+
+    def test_the_apps_commands_load_nothing_heavy(self) -> None:
+        for command in ("status", "usage", "config", "clients", "sites", "groups", "vpn"):
+            with self.subTest(command):
+                self.assertEqual(self.loaded(f"twinfi_cli.cmd.{command}") & self.HEAVY, set())

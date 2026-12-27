@@ -9,6 +9,7 @@ from twinfi_cli.core import fsutil, paths, shell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import firewall
 from twinfi_cli.schema import FirewallRecord
+from twinfi_cli.services import lifecycle
 
 AP, NET = "wlo1_ap", "192.168.42.0/24"
 
@@ -381,6 +382,38 @@ class FenceTests(unittest.TestCase):
         self.assertEqual(self.fences(sh), [])  # it added none
         self.assertEqual(len(sh.matching("iptables")), len(firewall.IptablesBackend.rules(AP, NET)))
         self.assertEqual(paths.IP_FORWARD.read_text().strip(), "0")
+
+
+class OneLookTests(unittest.TestCase):
+    """`firewall-cmd --state` takes a third of a second: a change asks once, whatever it does to the firewall."""
+
+    def setUp(self) -> None:
+        isolate_paths(self)
+        self.sh = FakeShell(["firewall-cmd", "iptables"]).install(self)
+
+    def asked(self) -> int:
+        return len(self.sh.matching("firewall-cmd", "--state"))
+
+    def test_a_change_asks_once(self) -> None:
+        with firewall.one_look(), firewall.one_look():
+            for _ in range(3):
+                self.assertEqual(firewall.detect().name, "firewalld")
+        self.assertEqual(self.asked(), 1)
+
+    def test_the_answer_isnt_kept_for_the_next_change(self) -> None:
+        with firewall.one_look():
+            firewall.detect()
+        self.sh.on("firewall-cmd", "--state", rc=252)
+        with firewall.one_look():
+            self.assertEqual(firewall.detect().name, "iptables")
+        self.assertEqual(firewall.detect().name, "iptables")
+        self.assertEqual(self.asked(), 3)
+
+    def test_changing_the_hotspot_looks_once(self) -> None:
+        with mock.patch.object(lifecycle, "require_settings"), lifecycle.changing("vpn"):
+            firewall.detect()
+            firewall.detect()
+        self.assertEqual(self.asked(), 1)
 
 
 class FirewalldTests(unittest.TestCase):
