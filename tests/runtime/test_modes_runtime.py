@@ -296,7 +296,6 @@ class IwdTest(ManagedWifiCase):
 
     def setUp(self) -> None:
         self.password = Path("/var/lib/iwd", f"{HOME}.psk")
-        self.password.parent.mkdir(exist_ok=True)
         self.addCleanup(self.password.unlink, missing_ok=True)
         super().setUp()
 
@@ -315,10 +314,17 @@ class IwdTest(ManagedWifiCase):
         self.assertTrue(stays_false(lambda: not self.on_wifi(), 5), "the stop dropped the Wi-Fi")
         self.assert_nothing_left()
 
+    def iwctl_joins(self) -> bool:
+        """As a person does. It fails until iwd has the card and has seen the network."""
+        station = ("station", self.lab.ap_if)
+        run(["iwctl", *station, "scan"], check=False)
+        joined = run(["iwctl", "--passphrase", HOME_PASSWORD, *station, "connect", HOME], check=False)
+        return joined.returncode == 0
+
     def test_iwd_by_itself(self) -> None:
-        self.password.write_text(f"[Security]\nPassphrase={HOME_PASSWORD}\n", encoding="utf-8")
         self.service("iwd")
-        wait_until(self.on_wifi, 60, "iwd to join the Wi-Fi")
+        wait_until(self.iwctl_joins, 60, "iwd to join the Wi-Fi", poll=2)
+        wait_until(self.on_wifi, 10, "the card to be on the Wi-Fi")
         run(["ip", "addr", "replace", self.own_address, "dev", self.lab.ap_if])
         self.internet_by_wifi()
         self.share()
@@ -332,6 +338,8 @@ class IwdTest(ManagedWifiCase):
         setting.write_text("[device]\nwifi.backend=iwd\n", encoding="utf-8")
         self.service("iwd")
         self.join_by_networkmanager()
+        shown = ["ip", "-o", "addr", "show", "dev", self.lab.ap_if]
+        wait_until(lambda: self.own_address in run(shown).stdout, 30, "NetworkManager to give the card its address")
         self.internet_by_wifi()
         self.share()
 
