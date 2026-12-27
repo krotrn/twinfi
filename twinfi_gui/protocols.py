@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Protocol, TypeVar
 from twinfi_cli.schema import Join, PhoneJson, Status, UsageDays
 
 from .backend import Result, TwinfiBackend
+from .connecting import Connecting
 from .helpers import SpeedTracker
 
 if TYPE_CHECKING:
@@ -71,10 +72,18 @@ class Window(Protocol):
         undo: Optional[Callable[[], Result]] = None,
         on_failure: Optional[Callable[[Result], object]] = None,
         doing: str = "",
+        beside: bool = False,
     ) -> None:
         """Run a pkexec ``work`` once those before it ended; report its outcome, offering to ``undo`` it, and
         refresh. The control ``at`` is marked until then, and its page keeps what the user chose. ``doing``: to the
-        hotspot itself. ``on_failure`` tells a failure in place of the usual message."""
+        hotspot itself. ``on_failure`` tells a failure in place of the usual message. ``beside``: don't wait for
+        the others, nor let them wait."""
+
+    def connect_vpn(self, name: str, attempt: Connecting) -> None:
+        """Connect the VPN ``name``, telling ``attempt`` how it goes."""
+
+    def show_log(self, name: str, attempt: Connecting) -> None:
+        """A dialog with what happens while the VPN ``name`` is connected."""
 
     def refresh(self) -> None:
         """Read the status again now."""

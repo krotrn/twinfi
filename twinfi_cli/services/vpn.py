@@ -266,10 +266,21 @@ def available_vpns() -> List[TunnelJson]:
                 "up": tunnel.up,
                 "imported": made is not None,
                 "wanted": wanted,
+                "connecting": made is not None and not tunnel.up and vpnfiles.is_connecting(made),
             }
         )
     for vpn in ours.values():
-        found.append({"name": vpn.name, "kind": vpn.kind, "up": False, "imported": True, "wanted": vpn.wanted})
+        connecting = vpnfiles.is_connecting(vpn)
+        found.append(
+            {
+                "name": vpn.name,
+                "kind": vpn.kind,
+                "up": False,
+                "imported": True,
+                "wanted": vpn.wanted,
+                "connecting": connecting,
+            }
+        )
     return found
 
 

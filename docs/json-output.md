@@ -259,7 +259,7 @@ The same for the guest network: what guests join with, and why they can't now.
     "problem": null,
     "hint": null
   },
-  "vpns": [{"name": "wg0", "kind": "wireguard", "up": true, "imported": false, "wanted": false}]
+  "vpns": [{"name": "wg0", "kind": "wireguard", "up": true, "imported": false, "wanted": false, "connecting": false}]
 }
 ```
 
@@ -275,6 +275,7 @@ keys then say how it runs, and only the VPN it used counts). `hint` is what to l
 program's firewall rules may drop their questions. `vpns` are this computer's, and those
 added from a file (`imported`), which twinfi can connect and delete; `kind` is `openvpn` or `wireguard`
 for one of these that isn't up. `wanted`: it is connected while a hotspot runs.
+`connecting`: a command connects it now.
 
 ## `twinfi backup -`
 

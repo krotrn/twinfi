@@ -509,13 +509,16 @@ Most VPNs give you a file for OpenVPN (`.ovpn`) or WireGuard (`.conf`):
 sudo twinfi vpn import home.ovpn     # asks for the name and password if there are any, and connects
 sudo twinfi vpn on home              # send the hotspot's devices through it
 sudo twinfi vpn disconnect home      # until: sudo twinfi vpn connect home
+sudo twinfi vpn connect home --log   # shows what happens meanwhile, and the VPN's log
 sudo twinfi vpn delete home
 ```
 
 It gets the file's name, up to 15 letters, or the one you give with `--name`. Certificates
 in files of their own are read from the same folder. One such VPN is connected at a time, for
 this computer too. While the hotspot runs, twinfi connects it (also after a boot) and
-connects it again when it drops; without a hotspot, `connect` does.
+connects it again when it drops; without a hotspot, `connect` does. In the app, its row says
+how far it is, *Show Log* shows what NetworkManager and OpenVPN say meanwhile, and *Cancel*
+stops it. Nothing of that is saved, but it can name your VPN's server: look before you post it.
 
 NetworkManager makes the connection. OpenVPN needs its plugin: `network-manager-openvpn` on
 Debian and Ubuntu, `NetworkManager-openvpn` on Fedora and openSUSE, `networkmanager-openvpn`

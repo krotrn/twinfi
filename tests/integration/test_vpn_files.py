@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from tests.integration import fakeworld
 from tests.integration.fakeworld import SavedVpn
@@ -20,8 +21,8 @@ from tests.unit.test_vpnfile import LOCKED, OVPN, WG, A, B
 from twinfi_cli.config import store, vpnfile
 from twinfi_cli.core import lock, paths, shell
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.net import nmvpn
-from twinfi_cli.schema import TunnelJson
+from twinfi_cli.net import nmvpn, vpnlog
+from twinfi_cli.schema import VPN_STEP, TunnelJson
 from twinfi_cli.services import hotspot, report, vpnfiles, watch
 
 LOGIN = OVPN + "auth-user-pass\n"
@@ -73,7 +74,8 @@ class ImportTests(VpnFileTestCase):
             self.assertIn(f"\n{line}\n", keyfile)
         self.assertIn(f"\nca={paths.VPN_DIR}/home/ca.pem\n", keyfile)
         self.assertEqual(
-            self.listed(), [{"name": "home", "kind": "wireguard", "up": True, "imported": True, "wanted": True}]
+            self.listed(),
+            [{"name": "home", "kind": "wireguard", "up": True, "imported": True, "wanted": True, "connecting": False}],
         )
         self.assertIn("VPNs of this computer: home", self.twinfi_ok("vpn"))
 
@@ -455,6 +457,67 @@ class ConnectTests(VpnFileTestCase):
         with vpnfiles._at_work("home"):
             self.assertIn("Another command is connecting the VPN home", self.refused("vpn", "connect", "home"))
         self.assertNotIn("home", " ".join(path.name for path in paths.RUN_DIR.iterdir()))
+
+    def test_a_status_says_which_one_is_being_connected(self) -> None:
+        self.add()
+        seen: List[bool] = []
+
+        def up(_name: str, _still: object) -> None:
+            seen.append(self.listed()[0]["connecting"])
+
+        self.twinfi_ok("vpn", "disconnect", "home")
+        with mock.patch.object(nmvpn, "up", side_effect=up):
+            vpnfiles.connect("home")
+        self.assertEqual((seen, self.listed()[0]["connecting"]), ([True], False))
+
+    def test_a_command_that_was_killed_connects_nothing(self) -> None:
+        self.add()
+        self.twinfi_ok("vpn", "disconnect", "home")
+        vpnfiles._write(dataclasses.replace(vpnfiles.named("home"), connecting=True))
+        self.assertFalse(self.listed()[0]["connecting"])
+        with vpnfiles._at_work("home"):
+            self.assertTrue(self.listed()[0]["connecting"])
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError):
+                self.assertFalse(lock.is_held(paths.RUN_DIR / "any"))
+
+    def test_what_happens_is_shown_on_request(self) -> None:
+        self.add()
+
+        def up(name: str, _still: object) -> None:
+            raise SetupError(f"The server of {name} didn't answer.")
+
+        @contextlib.contextmanager
+        def following(name: str, _uuid: str, tell: Optional[Callable[[str], object]]) -> Iterator[None]:
+            if tell is not None:
+                tell(f"{VPN_STEP}Reaching the server")
+                tell(f"12:00:00 {name} says hello")
+            yield
+
+        with mock.patch.object(vpnlog, "following", following):
+            shown = self.twinfi_ok("vpn", "connect", "home", "--log")
+            self.assertLess(shown.index("Reaching the server"), shown.index("home says hello"))
+            self.assertLess(shown.index("home says hello"), shown.index("Connected the VPN"))
+            self.assertNotIn("says hello", self.twinfi_ok("vpn", "connect", "home"))
+            with mock.patch.object(nmvpn, "up", side_effect=up):
+                code, out, err = self.twinfi("vpn", "connect", "home", "--log")
+        self.assertEqual(code, 1)
+        self.assertIn("says hello", out)
+        self.assertIn("didn't answer", err)
+
+    def test_whoever_reads_the_log_may_go(self) -> None:
+        self.add()
+        self.twinfi_ok("vpn", "disconnect", "home")
+
+        @contextlib.contextmanager
+        def following(_name: str, _uuid: str, tell: Optional[Callable[[str], object]]) -> Iterator[None]:
+            assert tell is not None
+            with mock.patch("builtins.print", side_effect=BrokenPipeError):
+                tell("hello")
+            yield
+
+        with mock.patch.object(vpnlog, "following", following):
+            self.twinfi_ok("vpn", "connect", "home", "--log")
+        self.assertTrue(self.listed()[0]["up"])
 
     def test_one_stopped_on_its_way_is_not_started_again(self) -> None:
         self.add()

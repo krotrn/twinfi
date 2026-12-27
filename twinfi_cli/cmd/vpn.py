@@ -27,7 +27,7 @@ def cmd_vpn(args: Args) -> int:
     if args.action == "import":
         return vpnfile.import_file(args)
     if args.action == "connect":
-        return vpnfile.connect(args.vpn)
+        return vpnfile.connect(args.vpn, args.log)
     if args.action == "disconnect":
         return vpnfile.disconnect(args.vpn)
     if args.action == "delete":

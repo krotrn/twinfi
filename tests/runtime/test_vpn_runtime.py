@@ -15,7 +15,7 @@ from typing import List, Sequence
 from urllib.parse import urlsplit
 
 from tests.runtime.case import RuntimeCase, runtime, set_up, tear_down
-from tests.runtime.lab import INET, LAB_DIR, Phone, inet, json_document, run, stays_false, wait_until
+from tests.runtime.lab import INET, LAB_DIR, Phone, inet, json_document, run, stays_false, twinfi_binary, wait_until
 from twinfi_cli.schema import VpnJson, VpnStatus, conforms
 
 WG_SERVER, WG_CLIENT, WG_PORT = "10.66.0.1", "10.66.0.2", 51820
@@ -260,6 +260,44 @@ class VpnFileTest(VpnCase):
     def test_a_wireguard_file(self) -> None:
         self.used(self.file("home.conf", *self.wireguard_server()), WG_CLIENT)
 
+    def test_a_server_that_does_not_answer(self) -> None:
+        """What is tried shows at once, and disconnecting it ends that without waiting."""
+        folder = Path(self.keys.name)
+        run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=server"]
+            + ["-keyout", str(folder / "key"), "-out", str(folder / "cert")]
+        )
+        inet("nft", "add table inet twinfi_rt_silent")  # nor does it refuse
+        self.addCleanup(inet, "nft", "delete table inet twinfi_rt_silent", check=False)
+        inet("nft", "add chain inet twinfi_rt_silent in { type filter hook input priority -5; }")
+        inet("nft", "add rule inet twinfi_rt_silent in udp dport 1194 drop")
+        given = ["client", "dev tun", "proto udp", f"remote {FAR} 1194", "nobind", "auth-user-pass"]
+        given += ["<ca>", (folder / "cert").read_text(encoding="utf-8").strip(), "</ca>"]
+        file = self.file("home.ovpn", *given)
+        login = ["--username", "mia", "--password-stdin", "--no-connect"]
+        self.twinfi("vpn", "import", file, *login, input="open sesame\n")
+        shown = LAB_DIR / "vpn-connect.log"
+        with shown.open("w") as out:
+            connecting = subprocess.Popen(
+                [twinfi_binary(), "vpn", "connect", "home", "--log"], stdout=out, stderr=out, env=self.twinfi_env
+            )
+        self.addCleanup(connecting.wait)
+        self.addCleanup(connecting.kill)
+        wait_until(lambda: "link remote: [AF_INET]" in shown.read_text(), 30, "OpenVPN's log")
+        self.assertIn("▸ Reaching the server", shown.read_text())
+        state = run(["nmcli", "-t", "connection", "show", "home"]).stdout
+        self.assertRegex(state, r"(?m)^VPN.VPN-STATE:3 - ", "NetworkManager tells its state in another way")
+        self.assertEqual([vpn["connecting"] for vpn in self.vpn()["vpns"] if vpn["name"] == "home"], [True])
+        asked = time.monotonic()
+        self.twinfi("vpn", "disconnect", "home")
+        self.assertNotEqual(connecting.wait(20), 0)
+        print(f"\n{self.id()}: gave up {time.monotonic() - asked:.1f} s after it was asked to")
+        self.assertIn("disconnected meanwhile", shown.read_text())
+        self.assertNotIn("open sesame", shown.read_text())
+        self.assertEqual(
+            run(["pgrep", "-f", "journalctl --follow"], check=False).stdout, "", "it still follows the log"
+        )
+
     def test_an_openvpn_file_with_a_password(self) -> None:
         """One file with the certificate in it, and a name and password that are asked for."""
         folder = Path(self.keys.name)
@@ -310,7 +348,11 @@ class VpnFileTest(VpnCase):
         self.twinfi("vpn", "disconnect", "home")
         self.assert_cut_off(phone)
         self.assertTrue(stays_false(lambda: self.goes_by_vpn(phone, address), 20), "it was connected again")
-        self.twinfi("vpn", "connect", "home")
+        shown = self.twinfi("vpn", "connect", "home", "--log").stdout
+        self.assertRegex(shown, r"\d\d:\d\d:\d\d .*home", "NetworkManager's log isn't shown")
+        if file.endswith(".ovpn"):
+            self.assertIn("▸ Reaching the server", shown)
+            self.assertIn("Initialization Sequence Completed", shown)
         self.assertTrue(self.goes_by_vpn(phone, address))
 
         # It drops by itself: twinfi connects it again.

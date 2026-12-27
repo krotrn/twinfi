@@ -13,8 +13,9 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
-from typing import List, Mapping, Optional, Sequence
+from typing import IO, Callable, List, Mapping, Optional, Sequence
 
 from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, PhoneJson, SlowJson, Status, UsageDays, conforms
 
@@ -85,6 +86,51 @@ def _run(argv: List[str], stdin: Optional[str] = None, timeout: float = 120) -> 
     )
 
 
+Heard = Callable[[str], object]  # gets each line a command prints, as it comes, in another thread
+
+
+def _run_heard(argv: List[str], stdin: Optional[str], timeout: float, heard: Heard) -> subprocess.CompletedProcess[str]:
+    """As ``_run``, and ``heard`` gets each line of its output at once."""
+    out: List[str] = []
+    err: List[str] = []
+
+    def read(stream: IO[str], lines: List[str], tell: Optional[Heard] = None) -> None:
+        for line in stream:
+            lines.append(line)
+            if tell is not None:
+                tell(strip_ansi(line).rstrip("\n"))
+
+    with subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env={**os.environ, "NO_COLOR": "1"},
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None  # they are pipes
+        readers = [
+            threading.Thread(target=read, args=(proc.stdout, out, heard), daemon=True),
+            threading.Thread(target=read, args=(proc.stderr, err), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
+        try:
+            proc.stdin.write(stdin or "")
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass  # it ended without reading it: its error says why
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+        for reader in readers:
+            reader.join()
+    return subprocess.CompletedProcess(argv, proc.returncode, "".join(out), "".join(err))
+
+
 SITES_BLOCKED = "Blocked. Devices may remember a site's address for some minutes."
 
 
@@ -152,10 +198,16 @@ class TwinfiBackend:
     # ── privileged ────────────────────────────────────────────────────────────
 
     def privileged(
-        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+        self,
+        *args: str,
+        stdin: Optional[str] = None,
+        success: str = "Done.",
+        timeout: float = 120,
+        heard: Optional[Heard] = None,
     ) -> Result:
+        argv = ["pkexec", self.twinfi, *args]
         try:
-            proc = _run(["pkexec", self.twinfi, *args], stdin=stdin, timeout=timeout)
+            proc = _run(argv, stdin, timeout) if heard is None else _run_heard(argv, stdin, timeout, heard)
         except FileNotFoundError:
             return Result(False, "pkexec not found; install polkit.")
         except subprocess.TimeoutExpired:
@@ -331,17 +383,23 @@ class TwinfiBackend:
     def remove_from_vpn(self, client: str) -> Result:
         return self._by_vpn("remove", client, success="The device goes past the VPN now.")
 
-    def import_vpn(self, name: str, text: str) -> Result:
+    def import_vpn(self, name: str, text: str, heard: Heard) -> Result:
         """Add the VPN in ``text``, with its login, as ``name``, and connect it."""
         result = self.privileged(
-            "vpn", "import", "-", "--name", name, stdin=text, success=f"{name} is added.", timeout=300
+            *("vpn", "import", "-", "--log", "--name", name),
+            stdin=text,
+            success=f"{name} is added.",
+            timeout=300,
+            heard=heard,
         )
         if result.ok and "and connected it" in result.stdout:
             result.message = f"{name} is added and connected."
         return self._warned(result)
 
-    def connect_vpn(self, name: str) -> Result:
-        return self._by_vpn("connect", name, success=f"{name} is connected.", timeout=300)
+    def connect_vpn(self, name: str, heard: Heard) -> Result:
+        """``heard`` gets the steps and the log's lines."""
+        success = f"{name} is connected."
+        return self._warned(self.privileged("vpn", "connect", "--log", name, success=success, timeout=300, heard=heard))
 
     def disconnect_vpn(self, name: str) -> Result:
         return self._by_vpn("disconnect", name, success=f"{name} is disconnected, until you connect it.")

@@ -26,7 +26,8 @@ from ..config import store
 from ..config.vpnfile import OpenVpn, VpnFile, WireGuard, valid_name
 from ..core import fsutil, lock, paths
 from ..core.errors import SetupError, TwinfiError, UsageError
-from ..net import nmvpn, vpnlink
+from ..net import nmvpn, vpnlink, vpnlog
+from ..schema import VPN_STEP
 
 ANSWER_SECONDS = 6.0  # how long a WireGuard server may take to answer
 # How long to wait after each try that failed: a wrong password tried too often locks some accounts.
@@ -254,10 +255,10 @@ def delete_all() -> List[str]:
 # ── connecting ────────────────────────────────────────────────────────────────
 
 
-def connect(name: Optional[str]) -> Optional[str]:
+def connect(name: Optional[str], tell: Optional[vpnlog.Tell] = None) -> Optional[str]:
     """Connect the VPN instead of the others made from a file, and keep it so. What may be wrong though it is
     connected. LoginRefused, and it isn't tried again, but the one
-    from before is; another SetupError, and it is, while a hotspot runs."""
+    from before is; another SetupError, and it is, while a hotspot runs. ``tell`` gets what happens meanwhile."""
     nmvpn.require_networkmanager()
     vpn = named(name)
     with _at_work(vpn.name):
@@ -266,12 +267,22 @@ def connect(name: Optional[str]) -> Optional[str]:
             _begin(vpn)
         try:
             # without the lock: it may take a minute, and someone may change their mind
-            nmvpn.up(vpn.name, lambda: _read(vpn.name).connecting)
+            with vpnlog.following(vpn.name, nmvpn.uuid_of(vpn.name), tell):
+                nmvpn.up(vpn.name, lambda: _read(vpn.name).connecting)
         except BaseException as exc:  # also Ctrl-C
             _settle(vpn.name, exc)
             raise
         _settle(vpn.name, None)
-    return _silence(vpn) if vpn.probe is not None else None
+    if vpn.probe is None:
+        return None
+    if tell is not None:
+        tell(VPN_STEP + "Waiting for the server's answer")
+    return _silence(vpn)
+
+
+def is_connecting(vpn: Imported) -> bool:
+    """Whether a command connects it now, not one that was killed. Anyone may ask."""
+    return vpn.connecting and lock.is_held(_working(vpn.name))
 
 
 def _working(name: str) -> Path:

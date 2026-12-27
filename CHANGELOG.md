@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- While a VPN from a file is being connected, the app says how far it is and for how long, shows
+  NetworkManager's and OpenVPN's log as it comes, and can cancel it. In a terminal:
+  `sudo twinfi vpn connect NAME --log`, also for `twinfi vpn import`.
+
 ### Changed
 
 - The app answers a click at once: what you clicked shows a spinner until its result does, a switch

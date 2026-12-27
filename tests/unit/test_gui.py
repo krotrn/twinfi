@@ -31,10 +31,11 @@ from twinfi_cli.config import window as time_window
 from twinfi_cli.core import shell
 from twinfi_cli.core.errors import UsageError
 from twinfi_cli.net import adlist
-from twinfi_cli.schema import ClientJson, DeviceGroup, Finding, HotspotJson, Status, TunnelJson, VpnJson
+from twinfi_cli.schema import VPN_STEP, ClientJson, DeviceGroup, Finding, HotspotJson, Status, TunnelJson, VpnJson
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
 from twinfi_gui.actions import ActionQueue, Refresher
+from twinfi_gui.connecting import Connecting
 
 if TYPE_CHECKING:
     from twinfi_gui.tray.item import TrayIcon
@@ -906,21 +907,33 @@ class BackendTests(unittest.TestCase):
 
     def test_vpns_from_a_file(self) -> None:
         def vpn(name: str, up: bool, imported: bool, wanted: bool) -> TunnelJson:
-            return {"name": name, "kind": "tun", "up": up, "imported": imported, "wanted": wanted}
+            return {"name": name, "kind": "tun", "up": up, "imported": imported, "wanted": wanted, "connecting": False}
 
         vpns = [vpn("a", True, True, True), vpn("b", False, True, True), vpn("c", False, True, False)]
         data = documents.status(vpns=[*vpns, vpn("tun0", True, False, False)])
         shown = helpers.vpn_files(data)
         self.assertEqual(list(shown), ["a", "b", "c"])
-        self.assertEqual(shown["a"], (True, False, "Connected"))
-        self.assertEqual(shown["b"], (False, True, "Connects when the hotspot runs"))
-        self.assertEqual(shown["c"], (False, False, "Not connected"))
+        self.assertEqual(shown["a"], (True, False, False, "Connected"))
+        self.assertEqual(shown["b"], (False, False, True, "Connects when the hotspot runs"))
+        self.assertEqual(shown["c"], (False, False, False, "Not connected"))
         data["hotspot"] = documents.hotspot()
         self.assertIn("keeps trying", helpers.vpn_files(data)["b"].about)
+        data["vpns"][1]["connecting"] = True  # by a command in the terminal
+        state = helpers.vpn_files(data)["b"]
+        self.assertEqual((state.connecting, state.waits, state.about), (True, False, "Connecting…"))
 
     def test_vpn(self) -> None:
         off = documents.status(
-            vpns=[{"name": "wg0", "kind": "wireguard", "up": True, "imported": False, "wanted": False}]
+            vpns=[
+                {
+                    "name": "wg0",
+                    "kind": "wireguard",
+                    "up": True,
+                    "imported": False,
+                    "wanted": False,
+                    "connecting": False,
+                }
+            ]
         )
         self.assertEqual((helpers.vpn_state(off), helpers.vpn_problem(off)), ("Off", None))
         self.assertEqual(helpers.vpn_options(off).labels, ["The one that is connected", "wg0"])
@@ -1667,7 +1680,6 @@ class BackendTests(unittest.TestCase):
             (self.b.send_all_through_vpn, ["on", "--all"]),
             (lambda: self.b.add_to_vpn("aa"), ["add", "aa"]),
             (lambda: self.b.remove_from_vpn("aa"), ["remove", "aa"]),
-            (lambda: self.b.connect_vpn("home"), ["connect", "home"]),
             (lambda: self.b.disconnect_vpn("home"), ["disconnect", "home"]),
             (lambda: self.b.delete_vpn("home"), ["delete", "home"]),
         )
@@ -1683,15 +1695,23 @@ class BackendTests(unittest.TestCase):
             ("", "home is added."),
         ):
             answer = completed(out=out, err="  ⚠  It isn't connected yet.\n")
-            with self.subTest(said), mock.patch.object(subprocess, "run", return_value=answer) as run:
-                self.assertEqual(self.b.import_vpn("home", "client\nsecret").message, f"{said} It isn't connected yet.")
-                self.assertEqual(run.call_args[0][0][2:], ["vpn", "import", "-", "--name", "home"])
-                self.assertEqual(run.call_args[1]["input"], "client\nsecret")
+            with self.subTest(said), mock.patch.object(backend, "_run_heard", return_value=answer) as run:
+                result = self.b.import_vpn("home", "client\nsecret", print)
+                self.assertEqual(result.message, f"{said} It isn't connected yet.")
+                self.assertEqual(run.call_args[0][0][2:], ["vpn", "import", "-", "--log", "--name", "home"])
+                self.assertEqual(run.call_args[0][1], "client\nsecret")
+
+    def test_connecting_a_vpn(self) -> None:
+        answer = completed(err="  ⚠  The server didn't answer yet.\n")
+        with mock.patch.object(backend, "_run_heard", return_value=answer) as run:
+            result = self.b.connect_vpn("home", print)
+        self.assertEqual(result.message, "home is connected. The server didn't answer yet.")
+        self.assertEqual(run.call_args[0][0], ["pkexec", self.b.twinfi, "vpn", "connect", "--log", "home"])
 
     def test_what_a_vpn_lacks_is_said(self) -> None:
         said = "  ⚠  Left out: x\n  ✘  It can't.\n     Install the plugin: network-manager-openvpn\n     Then: sudo twinfi vpn on\n"
-        with mock.patch.object(subprocess, "run", return_value=completed(1, err=said)):
-            for result in (self.b.import_vpn("a", ""), self.b.connect_vpn("a")):
+        with mock.patch.object(backend, "_run_heard", return_value=completed(1, err=said)):
+            for result in (self.b.import_vpn("a", "", print), self.b.connect_vpn("a", print)):
                 self.assertEqual(result.message, "It can't. Install the plugin: network-manager-openvpn")
 
     def test_guest_network_commands(self) -> None:
@@ -2208,6 +2228,77 @@ class RefresherTests(unittest.TestCase):
         self.refresher.refresh_now()
         self.assertEqual(self.read, 1)
         self.assertTrue(self.refresher.arrived())
+
+
+class HeardTests(unittest.TestCase):
+    """A command whose lines are shown while it runs."""
+
+    def run_script(
+        self, script: str, stdin: Optional[str] = None, timeout: float = 20
+    ) -> Tuple[List[str], int, str, str]:
+        heard: List[str] = []
+        done = backend._run_heard([sys.executable, "-c", script], stdin, timeout, heard.append)
+        return heard, done.returncode, done.stdout, done.stderr
+
+    def test_each_line_while_it_runs(self) -> None:
+        """The command ends only once its first line was heard."""
+        with tempfile.TemporaryDirectory() as folder:
+            sign = Path(folder) / "heard"
+            script = (
+                "import pathlib, time; print('first', flush=True)\n"
+                f"while not pathlib.Path({str(sign)!r}).exists(): time.sleep(0.01)\n"
+            )
+            done = backend._run_heard([sys.executable, "-c", script], None, 20, lambda line: sign.write_text(line))
+            self.assertEqual((done.returncode, sign.read_text()), (0, "first"))
+
+    def test_all_it_said_and_was_given(self) -> None:
+        script = "import sys; print(input()); print('\\033[91mred\\033[0m'); print('oh', file=sys.stderr); sys.exit(3)"
+        self.assertEqual(
+            self.run_script(script, "secret\n"), (["secret", "red"], 3, "secret\n\x1b[91mred\x1b[0m\n", "oh\n")
+        )
+
+    def test_one_that_ends_before_it_reads(self) -> None:
+        self.assertEqual(self.run_script("import sys; sys.exit(126)", "x" * 1_000_000)[1], 126)
+
+    def test_one_that_takes_too_long(self) -> None:
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_script("import time; time.sleep(60)", timeout=0.2)
+
+
+class ConnectingTests(unittest.TestCase):
+    def test_the_step_and_the_seconds(self) -> None:
+        attempt = Connecting(100.0)
+        self.assertEqual((attempt.about(100.4), attempt.begun), ("Connecting… 0 s", False))
+        attempt.heard("Connecting the VPN home…")
+        self.assertFalse(attempt.begun, "nothing to cancel yet")
+        attempt.heard(f"{VPN_STEP}Reaching the server")
+        attempt.heard("12:00:00 TLS: hello")
+        attempt.heard("  ")
+        self.assertEqual((attempt.about(107.9), attempt.begun), ("Reaching the server… 7 s", True))
+        self.assertEqual(len(attempt.lines), 3)
+
+    def test_the_log_from_its_start(self) -> None:
+        attempt = Connecting(0)
+        seen: List[str] = []
+        attempt.heard("one")
+        attempt.follow(seen.append)
+        attempt.heard("two")
+        attempt.ended("The server didn't answer.")
+        self.assertEqual(seen, ["one", "two", "The server didn't answer."])
+        self.assertEqual((attempt.over, attempt.error), (True, "The server didn't answer."))
+
+    def test_how_it_ends(self) -> None:
+        for cancelled, error, last, shown in ((False, "", "Connected", ""), (True, "It was stopped.", "Cancelled", "")):
+            attempt = Connecting(0)
+            attempt.cancelled = cancelled
+            attempt.ended(error)
+            self.assertEqual((attempt.lines[-1], attempt.error), (last, shown))
+
+    def test_a_log_without_end(self) -> None:
+        attempt = Connecting(0)
+        for number in range(5000):
+            attempt.heard(str(number))
+        self.assertEqual((len(attempt.lines), attempt.lines[-1]), (1000, "4999"))
 
 
 if __name__ == "__main__":

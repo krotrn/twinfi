@@ -204,11 +204,14 @@ def _vpn_arguments(p: argparse.ArgumentParser) -> None:
         help="read the password from standard input; that of a locked key in the next line",
     )
     add.add_argument("--no-connect", action="store_true", help="only add it")
-    for name, text in (
-        ("connect", "Connect a VPN added from a file, and keep it connected while the hotspot runs"),
-        ("disconnect", "Disconnect it, until you connect it again"),
-    ):
-        actions.add_parser(name, help=text).add_argument("vpn", nargs="?", help="its name (default: the only one)")
+    connect = actions.add_parser(
+        "connect", help="Connect a VPN added from a file, and keep it connected while the hotspot runs"
+    )
+    disconnect = actions.add_parser("disconnect", help="Disconnect it, until you connect it again")
+    for each in (connect, disconnect):
+        each.add_argument("vpn", nargs="?", help="its name (default: the only one)")
+    for each in (connect, add):
+        each.add_argument("--log", action="store_true", help="show what happens while it connects, and the VPN's log")
     actions.add_parser("delete", help="Delete a VPN added from a file").add_argument("vpn", help="its name")
 
 

@@ -101,6 +101,23 @@ def spawn(argv: Sequence[str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen([str(a) for a in argv], stdin=subprocess.PIPE)
 
 
+def follow(argv: Sequence[str]) -> subprocess.Popen[str]:
+    """Start ``argv``, whose output is read line by line as it comes. The caller ends it."""
+    argv = [str(a) for a in argv]
+    exe = argv[0] if os.path.isabs(argv[0]) else which(argv[0])
+    if exe is None:
+        raise FileNotFoundError(0, f"{argv[0]}: command not found")
+    return subprocess.Popen(
+        [exe, *argv[1:]],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+        env={**os.environ, "LC_ALL": "C"},
+    )
+
+
 def run_visible(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None) -> Result:
     """Run ``argv`` on the terminal, without a timeout: package managers show their own progress."""
     argv = [str(a) for a in argv]
