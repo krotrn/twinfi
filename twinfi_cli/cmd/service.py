@@ -69,8 +69,8 @@ def render(name: str, binary: str) -> str:
     return data_file(name).replace(PACKAGED_BINARY, binary)
 
 
-def _run(argv: List[str], what: str) -> None:
-    shell.run(argv).check(what)
+def _run(argv: List[str], what: str, timeout: float = shell.DEFAULT_TIMEOUT) -> None:
+    shell.run(argv, timeout=timeout).check(what)
     output.ok(what)
 
 
@@ -131,7 +131,7 @@ def _disable_systemd() -> None:
     # Turning off the boot service shouldn't take down the hotspot it started:
     # hand it to the watcher `twinfi start` uses instead.
     with keeping_hotspot() as running:
-        shell.run(["systemctl", "disable", "--now", "twinfi.service"])
+        shell.run(["systemctl", "disable", "--now", "twinfi.service"], timeout=guard.STOP_SECONDS)
     output.ok("Disabled twinfi.service")
     _kept(running, running and (guard.active() or guard.launch(twinfi_binary(), hotspot.StartOptions())))
     if SYSTEMD_LOCAL_UNIT.exists():
@@ -227,7 +227,7 @@ def boot_service_present() -> bool:
 
 def disable_boot_service() -> None:
     if paths.NIXOS.exists():  # its configuration has the service; here it can only be stopped
-        _run(["systemctl", "stop", "twinfi.service"], "Stopped twinfi.service")
+        _run(["systemctl", "stop", "twinfi.service"], "Stopped twinfi.service", timeout=guard.STOP_SECONDS)
         return
     init = detect_init()
     if init in DISABLE:

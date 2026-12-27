@@ -2,6 +2,7 @@
 
 import unittest
 import unittest.mock as mock
+from pathlib import Path
 
 from tests.support import FakeShell
 from twinfi_cli.net import supervisor
@@ -64,3 +65,11 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(self.sh.called("systemctl", "stop", "twinfi-watch.service"))
         self.sh.on("systemctl", "is-active", rc=3)
         self.assertFalse(guard.stop())
+
+    def test_a_stop_reaches_the_watcher_alone(self) -> None:
+        """By default systemd ends all that runs in the service, also the commands that take the hotspot down."""
+        self.sh.on("systemctl", "is-active", rc=3)
+        guard.launch("/usr/bin/twinfi", hotspot.StartOptions())
+        self.assertIn("KillMode=mixed", next(c for c in self.sh.calls if c[0] == "systemd-run"))
+        service = Path(guard.__file__).parents[1] / "data" / "twinfi.service"
+        self.assertIn("KillMode=mixed", service.read_text(encoding="utf-8").splitlines())

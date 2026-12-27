@@ -16,7 +16,9 @@ ExecStart=/usr/bin/twinfi run --wait-sta 30
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=10
-TimeoutStopSec=30
+# A stop reaches twinfi alone, not the commands it takes the hotspot down with.
+KillMode=mixed
+TimeoutStopSec=90
 
 # Hardening that leaves what twinfi needs: network admin, /etc/twinfi (password
 # generation), /run, and starting transient units over D-Bus.
