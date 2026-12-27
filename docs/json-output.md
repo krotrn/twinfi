@@ -15,6 +15,10 @@ privileges.
 
 Current hotspot, connected devices and configuration. Works without root.
 
+A program that reads it often can keep one `twinfi status --serve` running instead: it answers
+each line on its standard input with this document in one line (`null` if it can't be read), and
+ends when its input does.
+
 ```json
 {
   "active": true,

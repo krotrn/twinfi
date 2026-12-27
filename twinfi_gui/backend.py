@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import threading
 from dataclasses import dataclass
-from typing import IO, Callable, List, Mapping, Optional, Sequence
+from typing import IO, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, PhoneJson, SlowJson, Status, UsageDays, conforms
 
@@ -134,9 +134,69 @@ def _run_heard(argv: List[str], stdin: Optional[str], timeout: float, heard: Hea
 SITES_BLOCKED = "Blocked. Devices may remember a site's address for some minutes."
 
 
+class StatusReader:
+    """Asks one ``twinfi status --serve`` each time: that takes milliseconds, starting one a fifth of a second.
+    It ends with this process, whose end closes its input."""
+
+    ANSWER_SECONDS = 30.0
+
+    def __init__(self, twinfi: str) -> None:
+        self._twinfi = twinfi
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen[str]] = None
+        self._version: Optional[Tuple[int, int]] = None
+
+    def read(self) -> object:
+        """The status document; None if it can't be read this way."""
+        with self._lock:
+            try:
+                return self._ask()
+            except (OSError, ValueError):
+                self._end()
+                return None
+
+    def _ask(self) -> object:
+        found = os.stat(self._twinfi)
+        version = (found.st_ino, found.st_mtime_ns)
+        if self._proc is None or version != self._version:  # none yet, or twinfi was updated
+            self._end()
+            self._version = version
+            self._proc = subprocess.Popen(
+                [self._twinfi, "status", "--serve"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env={**os.environ, "NO_COLOR": "1"},
+            )
+        proc = self._proc
+        assert proc.stdin is not None and proc.stdout is not None  # they are pipes
+        too_long = threading.Timer(self.ANSWER_SECONDS, proc.kill)
+        too_long.daemon = True
+        too_long.start()
+        try:
+            proc.stdin.write("\n")
+            proc.stdin.flush()
+            answer: object = json.loads(proc.stdout.readline())  # "" if it ended: a ValueError
+        finally:
+            too_long.cancel()
+        return answer
+
+    def _end(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        proc.kill()
+        try:
+            proc.communicate()  # closes the pipes
+        except (OSError, ValueError):
+            pass  # what was still to be written to it
+
+
 class TwinfiBackend:
     def __init__(self, twinfi: str = TWINFI):
         self.twinfi = twinfi
+        self._reader = StatusReader(twinfi)
 
     def available(self) -> bool:
         return os.path.isfile(self.twinfi) and os.access(self.twinfi, os.X_OK)
@@ -159,7 +219,10 @@ class TwinfiBackend:
     # Keys a newer CLI adds are allowed.
 
     def status(self) -> Optional[Status]:
-        data = self._json("status", "--json")
+        """From the ``twinfi`` that stays running for this; from one for each if that fails."""
+        data = self._reader.read()
+        if data is None:
+            data = self._json("status", "--json")
         return data if conforms(data, Status) else None
 
     def detect(self) -> Optional[Detect]:

@@ -274,6 +274,11 @@ def _status_arguments(p: argparse.ArgumentParser) -> None:
     _json_option(p)
     p.add_argument("--clients", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--check", action="store_true", help="Exit 0 if the hotspot is running, 3 if not")
+    p.add_argument(
+        "--serve",
+        action="store_true",
+        help="For programs: answer each line of input with the status, as a line of JSON",
+    )
     # Deprecated aliases kept for scripts written against apsta <= 0.6.
     p.add_argument("--disconnect", metavar="CLIENT", help=argparse.SUPPRESS)
     p.add_argument("--limit-client", metavar="CLIENT", help=argparse.SUPPRESS)

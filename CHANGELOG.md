@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
 - Commands start faster, `twinfi status` by a sixth, and with firewalld a change asks it once whether
   it runs instead of up to three times.
 
+- The app reads the status from one `twinfi status --serve` that stays running while it is open,
+  instead of starting a `twinfi` each time. It looks every two seconds instead of five.
+
 ### Fixed
 
 - The app could show the old state for five more seconds after an action, if its regular refresh was

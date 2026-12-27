@@ -561,6 +561,9 @@ class SlowTests(unittest.TestCase):
 class BackendTests(unittest.TestCase):
     def setUp(self) -> None:
         self.b = backend.TwinfiBackend("/usr/bin/twinfi")
+        nothing = mock.patch.object(backend.StatusReader, "read", return_value=None)  # not this computer's own
+        nothing.start()
+        self.addCleanup(nothing.stop)
 
     def test_privileged_runs_twinfi_directly(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
@@ -2263,6 +2266,66 @@ class HeardTests(unittest.TestCase):
     def test_one_that_takes_too_long(self) -> None:
         with self.assertRaises(subprocess.TimeoutExpired):
             self.run_script("import time; time.sleep(60)", timeout=0.2)
+
+
+class StatusReaderTests(unittest.TestCase):
+    """One twinfi is asked again and again."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.twinfi = Path(folder.name) / "twinfi"
+        self.log = Path(folder.name) / "started"
+
+    def reader(self, answer: str) -> backend.StatusReader:
+        self.twinfi.write_text(
+            f"#!{sys.executable}\nimport sys, time\nassert sys.argv[1:] == ['status', '--serve']\n"
+            f"open({str(self.log)!r}, 'a').write('x')\nn = 0\nfor line in iter(sys.stdin.readline, ''):\n"
+            f"    n += 1\n    {answer}\n",
+            encoding="utf-8",
+        )
+        self.twinfi.chmod(0o755)
+        reader = backend.StatusReader(str(self.twinfi))
+        self.addCleanup(reader._end)
+        return reader
+
+    def started(self) -> int:
+        return len(self.log.read_text(encoding="utf-8"))
+
+    def test_the_same_one_answers_each_time(self) -> None:
+        reader = self.reader("print(n, flush=True)")
+        self.assertEqual([reader.read() for _ in range(3)], [1, 2, 3])
+        self.assertEqual(self.started(), 1)
+
+    def test_one_that_ends_is_started_again(self) -> None:
+        reader = self.reader("print(n, flush=True); sys.exit()")
+        self.assertEqual(reader.read(), 1)
+        self.assertIsNone(reader.read())
+        self.assertEqual((reader.read(), self.started()), (1, 2))
+
+    def test_after_an_update_the_new_one_answers(self) -> None:
+        reader = self.reader("print('1', flush=True)")
+        self.assertEqual(reader.read(), 1)
+        new = self.twinfi.with_name("new")
+        new.write_text(self.twinfi.read_text(encoding="utf-8").replace("'1'", "'2'"), encoding="utf-8")
+        new.chmod(0o755)
+        new.replace(self.twinfi)
+        self.assertEqual(reader.read(), 2)
+
+    def test_one_that_does_not_answer(self) -> None:
+        reader = self.reader("time.sleep(60)")
+        with mock.patch.object(backend.StatusReader, "ANSWER_SECONDS", 0.3):
+            self.assertIsNone(reader.read())
+
+    def test_none_or_nonsense(self) -> None:
+        self.assertIsNone(backend.StatusReader("/nonexistent/twinfi").read())
+        self.assertIsNone(self.reader("print('what', flush=True)").read())
+
+    def test_the_app_falls_back_to_one_for_each(self) -> None:
+        status = documents.status()
+        with mock.patch.object(subprocess, "run", return_value=completed(out=json.dumps(status))) as run:
+            self.assertEqual(backend.TwinfiBackend("/nonexistent/twinfi").status(), status)
+        self.assertEqual(run.call_args[0][0][1:], ["status", "--json"])
 
 
 class ConnectingTests(unittest.TestCase):
