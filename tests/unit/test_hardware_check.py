@@ -9,6 +9,8 @@ from pathlib import Path
 from twinfi_cli.core import paths
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "hardware_check.sh"
+if not SCRIPT.exists():
+    raise unittest.SkipTest("needs the repository (scripts/)")  # package builds run the tests without it
 SNAPSHOT = """set -uo pipefail; eval "$(sed -n '/^snapshot() {$/,/^}$/p' "$1")"; snapshot"""
 
 
