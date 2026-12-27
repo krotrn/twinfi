@@ -15,7 +15,6 @@ import logging
 import os
 import shutil
 import socket
-import ssl
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -204,6 +203,8 @@ def _check_key(vpn: OpenVpn, where: Dict[str, str]) -> None:
     NetworkManager say that the reason is unknown."""
     if not {"cert", "key"} <= set(where):
         return
+    import ssl  # slow to load, and only adding a VPN needs it
+
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     try:
         context.set_ciphers("ALL:@SECLEVEL=0")  # an old, short key is the VPN's business

@@ -96,7 +96,7 @@ def require_settings() -> None:
 def changing(action: str) -> Iterator[None]:
     """The command lock, for a command that changes settings or the hotspot that runs. SettingsLost as
     require_settings, which has to be asked again now: they may be lost since the command began to wait."""
-    with lock.command_lock(action):
+    with lock.command_lock(action), firewall.one_look():
         require_settings()
         yield
 

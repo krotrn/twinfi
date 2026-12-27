@@ -16,7 +16,7 @@ from ..config import model, store, validate
 from ..core import fsutil, lock, log, output, paths
 from ..core.errors import HardwareError, PermissionDenied, SetupError, TwinfiError, UsageError
 from ..hw import capability, interfaces
-from ..net import channels, clients, nm, strategies, vpnwall
+from ..net import channels, clients, firewall, nm, strategies, vpnwall
 from ..net.strategies import StartContext, Strategy
 from ..net.strategies.base import DeviceRules, VpnChoice
 from ..net.transaction import Transaction
@@ -246,7 +246,7 @@ def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -
         # take half a minute, and every other twinfi action would fail meanwhile.
         _wait_for_wifi(opts)
         opts = replace(opts, wait_sta=0.0)
-    with lock.command_lock("start"):
+    with lock.command_lock("start"), firewall.one_look():
         by_someone = not (opts.automatic or opts.unattended)
         stop = lifecycle.last_stop()
         if stop is not None and (opts.automatic or (waited and stop != stop_before)):

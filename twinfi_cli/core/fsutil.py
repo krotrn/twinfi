@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 from pathlib import Path
 
 from . import paths
@@ -23,6 +22,8 @@ def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
     rename is atomic) with a random name and ``O_EXCL`` semantics, which also
     makes this safe in directories other users can write to.
     """
+    import tempfile  # slow to load, and only what changes something needs it
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))

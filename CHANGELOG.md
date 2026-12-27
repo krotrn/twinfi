@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - The app answers a click at once: what you clicked shows a spinner until its result does, a switch
   stays where you put it meanwhile, and what you click next waits its turn instead of being refused.
+- Commands start faster, `twinfi status` by a sixth, and with firewalld a change asks it once whether
+  it runs instead of up to three times.
 
 ### Fixed
 

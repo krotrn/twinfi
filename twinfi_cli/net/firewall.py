@@ -26,7 +26,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
+from contextlib import contextmanager
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
 from .. import state as state_store
 from ..core import fsutil, paths, shell
@@ -361,8 +362,33 @@ BACKENDS = {b.name: b for b in (FirewalldBackend, IptablesBackend, NftablesBacke
 Backend = Union[FirewalldBackend, IptablesBackend, NftablesBackend]
 
 
+_firewalld: List[Optional[bool]] = []  # inside one_look(): whether it runs, once that was asked
+
+
+@contextmanager
+def one_look() -> Iterator[None]:
+    """Ask only once whether firewalld runs: firewall-cmd takes a third of a second to say so."""
+    if _firewalld:
+        yield
+        return
+    _firewalld.append(None)
+    try:
+        yield
+    finally:
+        _firewalld.clear()
+
+
+def _firewalld_runs() -> bool:
+    known = _firewalld[0] if _firewalld else None
+    if known is None:
+        known = shell.have("firewall-cmd") and shell.run(["firewall-cmd", "--state"]).ok
+        if _firewalld:
+            _firewalld[0] = known
+    return known
+
+
 def detect() -> Backend:
-    if shell.have("firewall-cmd") and shell.run(["firewall-cmd", "--state"]).ok:
+    if _firewalld_runs():
         return FirewalldBackend()
     if shell.have("iptables"):
         return IptablesBackend()

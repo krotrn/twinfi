@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from typing import Mapping, Optional, Sequence
 
@@ -116,6 +115,8 @@ def run_visible(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None)
 
 
 def _run_daemonizing(cmd: Sequence[str], argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> Result:
+    import tempfile  # slow to load, and only starting a hotspot needs it
+
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
         try:
             proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=timeout, env=env)
