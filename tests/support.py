@@ -107,6 +107,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "NM_KEYFILE_DIR": root / "nm-saved",
         "NM_RUNTIME_KEYFILE_DIR": run / "NetworkManager",
         "NM_RUNTIME_CONF_DIR": run / "NetworkManager-conf.d",
+        "NETWORKD_RUNTIME_DIR": run / "systemd-network",
         "LOG_PATH": root / "twinfi.log",
         "LEGACY_CONFIG_DIR": root / "etc-apsta",
         "LEGACY_RUN_DIR": root / "run-apsta",

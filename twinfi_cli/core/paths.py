@@ -99,6 +99,7 @@ NM_RUNTIME_KEYFILE_DIR = _env("TWINFI_NM_KEYFILE_DIR", f"{nm_run_dir(NIXOS.exist
 # The connections that stay across reboots, which NetworkManager keeps here everywhere.
 NM_KEYFILE_DIR = _env("TWINFI_NM_SAVED_DIR", "/etc/NetworkManager/system-connections")
 NM_RUNTIME_CONF_DIR = _env("TWINFI_NM_CONF_DIR", "/run/NetworkManager/conf.d")
+NETWORKD_RUNTIME_DIR = _env("TWINFI_NETWORKD_DIR", "/run/systemd/network")
 
 LOG_PATH = _env("TWINFI_LOG_PATH", "/var/log/twinfi.log")
 

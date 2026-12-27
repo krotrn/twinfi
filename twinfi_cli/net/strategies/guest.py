@@ -16,7 +16,7 @@ from ...core import fsutil, paths
 from ...core.errors import SetupError
 from ...schema import GuestJson
 from ...state import HotspotState
-from .. import clients, dnsmasq, guestwall, hostapd, iface, nm, subnet, supervisor, vpnwall
+from .. import clients, dnsmasq, guestwall, hostapd, iface, networkd, nm, subnet, supervisor, vpnwall
 from ..channels import Channel
 
 READY_SECONDS = 8.0  # for hostapd to be on the air
@@ -88,6 +88,7 @@ def _start(state: HotspotState, wanted: GuestNetwork) -> None:
     net = subnet.pick(subnet.networks_in_use())
     gateway = subnet.addresses(net)[0]
     nm.keep_away(state.ap_interface, name)
+    networkd.keep_away(state.ap_interface, name)
     # The wall stands before there is anything to keep in.
     guestwall.apply(name, str(net), gateway, plain_dns=bool(wanted.blocked))
     iface.create_ap(state.base_interface, name)

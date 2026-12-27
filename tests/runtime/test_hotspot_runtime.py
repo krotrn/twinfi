@@ -26,6 +26,7 @@ from tests.runtime.lab import (
     Lease,
     Phone,
     Snapshot,
+    ap_interface,
     json_document,
     run,
     stays_false,
@@ -99,6 +100,34 @@ class HotspotTest(RuntimeCase):
         self.hide_iptables()
         hotspot = self.journey()
         self.assertEqual(hotspot["firewall"].get("backend"), "nftables")
+
+    def test_systemd_networkd_leaves_the_hotspot_alone(self) -> None:
+        """Set to configure every interface, it took the hotspot's address away: devices joined, and got none."""
+        unit = "systemd-networkd.service"
+        if run(["systemctl", "cat", unit], check=False).returncode != 0:
+            self.skipTest("this computer has no systemd-networkd")
+        if run(["systemctl", "is-enabled", unit], check=False).stdout.strip() == "masked":
+            self.skipTest("systemd-networkd is turned off here")
+        ap = ap_interface(self.lab)
+        everything = Path("/run/systemd/network/10-twinfi-runtime.network")
+        everything.parent.mkdir(parents=True, exist_ok=True)
+        everything.write_text(f"[Match]\nName={ap}\n\n[Network]\nDHCP=yes\n", encoding="utf-8")
+        self.addCleanup(run, ["networkctl", "reload"], check=False)
+        self.addCleanup(everything.unlink)
+        if run(["systemctl", "is-active", unit], check=False).returncode != 0:
+            self.addCleanup(run, ["systemctl", "stop", "systemd-networkd.socket", unit], check=False)
+            run(["systemctl", "start", unit])
+        run(["networkctl", "reload"])
+
+        hotspot = self.start()
+        run(["networkctl", "reconfigure", ap], check=False)  # what it does by itself, but at a time of its own
+        self.assertTrue(stays_false(lambda: gateway(hotspot) not in self.addresses(ap), 3), "the address is gone")
+        self.online(self.phone, hotspot)
+        self.stop_and_check()
+        self.assertFalse(Path("/run/systemd/network/00-twinfi.network").exists())
+
+    def addresses(self, name: str) -> str:
+        return run(["ip", "-4", "-o", "addr", "show", "dev", name]).stdout
 
     def journey(self) -> HotspotJson:
         hotspot = self.start()
