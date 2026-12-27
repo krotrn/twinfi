@@ -637,7 +637,7 @@ polkit decides by program, not by its arguments (0.105, on Ubuntu 22.04, can't e
 one), so these have a program of their own, `twinfi-everyday`, with an action of its own,
 `com.github.twinfi.everyday`. As root it runs only what `config/everyday.py` lists, word by word;
 the app reads the same list to choose the program. `services/nopassword.py` writes the rule that says yes
-to that action for one user in a local, active session, and `no_password` in the status tells the app.
+to that action for one user in a local, active session, and `without_asking` in the status tells the app.
 What shows a password, reads a file, opens a port or changes settings must not be added to the list.
 
 **System tray.** `libayatana-appindicator` is built on GTK 3 and can't load

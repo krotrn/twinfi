@@ -140,7 +140,7 @@ def status() -> Status:
         "vpns": vpn.available_vpns(),
         "interfaces": [interfaces.to_json(i) for i in interfaces.list_wifi_interfaces()],
         "autostart": autostart.info(),
-        "no_password": nopassword.is_on(),
+        "without_asking": nopassword.is_on(),
         "schedule": schedule.info(),
         "config": {
             **model.settings_of(config),

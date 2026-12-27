@@ -229,7 +229,7 @@ class TwinfiBackend:
             data = self._json("status", "--json")
         if not conforms(data, Status):
             return None
-        self._no_password = data["no_password"] and os.access(self._everyday, os.X_OK)
+        self._no_password = data["without_asking"] and os.access(self._everyday, os.X_OK)
         return data
 
     def detect(self) -> Optional[Detect]:

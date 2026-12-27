@@ -213,7 +213,7 @@ class HotspotTests(unittest.TestCase):
             ran[0].done(0, NO_PASSWORD, '');
             hotspot.toggle();
             out(commands().at(-1));
-        """.replace("NO_PASSWORD", repr(json.dumps(documents.status(no_password=True))))
+        """.replace("NO_PASSWORD", repr(json.dumps(documents.status(without_asking=True))))
         )
         self.assertEqual(got, "pkexec /usr/bin/twinfi-everyday start")
 

@@ -14,10 +14,10 @@ const FAILED = {start: "Couldn't start the hotspot", stop: "Couldn't stop the ho
 // What `twinfi status --json` said: {on, name, devices, asks}, or null if it can't be read.
 export function readStatus(code, stdout) {
     try {
-        const {active, hotspot, clients, no_password} = JSON.parse(stdout);
+        const {active, hotspot, clients, without_asking} = JSON.parse(stdout);
         if (code !== 0 || typeof active !== 'boolean')
             return null;
-        const asks = no_password !== true;
+        const asks = without_asking !== true;
         return active ? {on: true, name: hotspot.ssid, devices: clients.length, asks} : {on: false, asks};
     } catch (e) {
         return null;
