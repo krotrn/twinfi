@@ -159,10 +159,13 @@ def unmanaged_conf_path() -> Path:
 
 
 def render_unmanaged_conf(*ifaces: str) -> str:
-    # "+=" appends to the user's own unmanaged-devices instead of replacing it.
+    # "+=" appends to the user's own unmanaged-devices instead of replacing it. An exception in that list, such as
+    # Ubuntu Server's "except:type:wifi", overrules what is appended, but not what the device's own section says.
+    names = [f"interface-name:{name}" for name in ifaces]
     return (
         "# Written by twinfi while a hotspot runs; removed on stop.\n"
-        f"[keyfile]\nunmanaged-devices+={';'.join(f'interface-name:{name}' for name in ifaces)}\n"
+        f"[keyfile]\nunmanaged-devices+={';'.join(names)}\n"
+        f"[device-twinfi]\nmatch-device={','.join(names)}\nmanaged=0\n"
     )
 
 

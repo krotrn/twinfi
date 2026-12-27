@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Where NetworkManager is set to manage every Wi-Fi interface, as on Ubuntu Server, it took the
+  hotspot's for a moment at each start. Now and then its wpa_supplicant then reset the interface under
+  the running hotspot, which devices saw but couldn't join until it was started again.
 - The app could show the old state for five more seconds after an action, if its regular refresh was
   under way when the action ended.
 - `--password-stdin` asks for the password it sets: the guest network's, a person's or the page for

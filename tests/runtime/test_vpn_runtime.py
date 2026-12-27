@@ -252,6 +252,21 @@ class VpnFileTest(VpnCase):
     def networkmanager_runs() -> bool:
         return run(["nmcli", "-t", "general"], check=False).returncode == 0
 
+    def test_networkmanager_leaves_the_hotspot_alone(self) -> None:
+        """Ubuntu Server's settings except every Wi-Fi device from the ones it leaves alone. Its wpa_supplicant
+        let go of the hotspot's interface after hostapd had begun, so that it was deaf."""
+        everything = Path("/etc/NetworkManager/conf.d/00-twinfi-runtime-wifi.conf")
+        everything.write_text("[keyfile]\nunmanaged-devices=*,except:type:wifi\n", encoding="utf-8")
+        self.addCleanup(run, ["nmcli", "general", "reload", "conf"], check=False)
+        self.addCleanup(everything.unlink)
+        run(["nmcli", "general", "reload", "conf"])
+        run(["nm-online", "--wait-for-startup", "--timeout", "30"], check=False)  # it takes none before
+        since = int(time.time())
+        ap = self.start()["ap_interface"]
+        said = run(["journalctl", "--unit=NetworkManager", f"--since=@{since}", "--output=cat"]).stdout
+        self.assertIn(f"({ap}): new 802.11 Wi-Fi device", said)
+        self.assertNotIn(f"device ({ap}): state change", said)
+
     def file(self, name: str, *lines: str) -> str:
         path = Path(self.keys.name, name)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
