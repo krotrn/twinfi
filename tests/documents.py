@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Sequence
 
+from twinfi_cli import __version__
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.schema import (
     AdListJson,
@@ -274,9 +275,11 @@ def status(
     config: Optional[StatusConfig] = None,
     stale: bool = False,
     settings_lost: bool = False,
+    version: str = __version__,
 ) -> Status:
     """``twinfi status --json``: on with ``hotspot``, else off."""
     return {
+        "version": version,
         "active": hotspot is not None,
         "stale": stale,
         "settings_lost": settings_lost,

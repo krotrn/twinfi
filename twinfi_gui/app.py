@@ -1,5 +1,6 @@
 """twinfi-gtk: application bootstrap."""
 
+import os
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -22,6 +23,7 @@ from .helpers import (  # noqa: E402
     band_change,
     band_label,
     load_gui_prefs,
+    restart_command,
     tray_icons_installed,
     tray_state,
     tray_status,
@@ -113,6 +115,7 @@ class TwinfiApp(Adw.Application):
         self.page = page  # the tab the window opens on; "": the first
         self.background = background  # start hidden in the tray (e.g. at login)
         self.tray: Optional[AppTray] = None
+        self.again: Optional[List[str]] = None  # the command to run once it has quit: itself, updated
         self.connect("activate", self._on_activate)
         actions: List[Tuple[str, Callable[[Gio.SimpleAction, Optional[GLib.Variant]], None]]] = [
             ("quit", lambda _action, _parameter: self.quit()),
@@ -132,6 +135,14 @@ class TwinfiApp(Adw.Application):
         for shortcut in SHORTCUTS:
             if shortcut.action:
                 self.set_accels_for_action(shortcut.action, list(shortcut.accels))
+
+    def restart(self, hidden: bool) -> bool:
+        """Quit and start the version an update installed; False if it isn't found."""
+        self.again = restart_command(sys.argv[0], hidden)
+        if self.again is None:
+            return False
+        self.quit()
+        return True
 
     def _on_show_device(self, _action: Gio.SimpleAction, mac: Optional[GLib.Variant]) -> None:
         if mac is not None:
@@ -164,7 +175,7 @@ class TwinfiApp(Adw.Application):
         elif not self.backend.available():
             MissingTwinfiWindow(app, self.backend.twinfi).present()
         else:
-            window = TwinfiWindow(app, self.backend)
+            window = TwinfiWindow(app, self.backend, self.restart)
             tray = self.tray = AppTray(self, window)
             if self.background:
                 # Show the window after all if no tray turns up to hold the icon.
@@ -191,4 +202,7 @@ def main() -> None:
     app = TwinfiApp(TwinfiBackend(), background="--background" in options, page="settings" if settings else "")
     if settings and app.register(None) and app.get_is_remote():
         app.activate_action("show-settings", None)  # in the one that runs; run() brings its window up
-    raise SystemExit(app.run(sys.argv[:1]))
+    code = app.run(sys.argv[:1])
+    if app.again is not None:
+        os.execv(app.again[0], app.again)
+    raise SystemExit(code)

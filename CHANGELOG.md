@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- After an update, the app offers to restart itself; hidden in the tray, it does so at once. Until now
+  it stayed the old version until it was quit from its menu or the tray. The hotspot stays on.
+
 ## [0.17.0] - 2026-12-27
 
 ### Added

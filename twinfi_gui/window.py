@@ -59,6 +59,7 @@ from .pages.settings import SettingsPage
 from .pages.usage import UsagePage
 from .protocols import Tray
 from .share import PhoneDialog, ShareDialog
+from .updated import UpdateNotice
 
 T = TypeVar("T")
 TOAST_SECONDS = 4
@@ -81,10 +82,12 @@ class Running:
 
 
 class TwinfiWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, backend: TwinfiBackend):
+    def __init__(self, app: Adw.Application, backend: TwinfiBackend, restart: Optional[Callable[[bool], bool]] = None):
         super().__init__(application=app, title="Hotspot", default_width=920, default_height=760)
         self.set_size_request(360, 480)
         self.backend = backend
+        self._restart = restart  # start the app again, hidden or not; None: it can't
+        self._restart_wanted = False
         self.data: Optional[Status] = None  # None until `twinfi status` worked
         self.detect: Optional[Detect] = None
         self.usage: Optional[UsageDays] = None  # None until `twinfi usage` worked
@@ -125,7 +128,11 @@ class TwinfiWindow(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay()
         self.last_toast: Optional[Adw.Toast] = None
         self._toast_buttons: List[Callable[[], object]] = []  # each toast's says which one is its own
-        self.toasts.set_child(self.stack)
+        self.update_notice = UpdateNotice(self._on_restart)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self.update_notice.widget)
+        content.append(self.stack)
+        self.toasts.set_child(content)
         device = self.clients_page.device
         tiles = [
             each.widget for each in (self.hotspot_page.tiles, device.tiles, device.used_tiles, self.usage_page.tiles)
@@ -338,6 +345,23 @@ class TwinfiWindow(Adw.ApplicationWindow):
                 page.update(self.data, self.detect)
         self._offer_guide()
         self._give_news(data)
+        self._after_update()
+
+    def _after_update(self) -> None:
+        """This app is the old version until it is started again: at once where no one sees it, else when asked."""
+        version = self.backend.updated_to
+        if not version or self._restart is None:
+            return
+        hidden = not self.get_visible()
+        if (hidden or self._restart_wanted) and not self.busy:
+            restart, self._restart = self._restart, None  # once
+            if restart(hidden):
+                return
+        self.update_notice.show(version, self._restart is not None, self._restart_wanted)
+
+    def _on_restart(self) -> None:
+        self._restart_wanted = True
+        self._after_update()
 
     def _give_news(self, data: Optional[Status]) -> None:
         """Say what happened to the hotspot's devices since the last status."""

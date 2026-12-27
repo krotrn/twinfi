@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional, Sequ
 from xml.etree import ElementTree
 
 from tests import documents
-from twinfi_cli import units
+from twinfi_cli import __version__, units
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.config import groups, model, validate
 from twinfi_cli.config import window as time_window
@@ -1905,8 +1905,6 @@ class PortabilityTests(unittest.TestCase):
     def test_metainfo_matches_app_id_and_version(self) -> None:
         import xml.etree.ElementTree as ET
 
-        from twinfi_cli import __version__
-
         root = ET.parse(GUI_DIR / "data" / f"{helpers.APP_ID}.metainfo.xml").getroot()
         self.assertEqual(root.findtext("id"), helpers.APP_ID)
         self.assertEqual(root.findtext("launchable"), f"{helpers.APP_ID}.desktop")
@@ -2336,6 +2334,55 @@ class StatusReaderTests(unittest.TestCase):
         new.chmod(0o755)
         new.replace(self.twinfi)
         self.assertEqual(reader.read(), 2)
+
+    def test_one_started_in_the_middle_of_an_update_is_started_again(self) -> None:
+        """It may have read files that were still the old ones."""
+        reader = self.reader("print('1', flush=True)")
+        reader.read()
+        reader.read()
+        self.assertEqual((reader.settled, self.started()), (False, 1))
+        with mock.patch.object(backend.StatusReader, "UPDATE_SECONDS", 0.0):
+            reader.read()
+            reader.read()
+        self.assertEqual((reader.settled, self.started()), (True, 2))
+
+    def test_an_update_while_the_app_runs(self) -> None:
+        b = backend.TwinfiBackend("/nonexistent/twinfi")
+
+        def updated_to(version: object, settled: bool = True) -> str:
+            b._reader.settled = settled
+            with mock.patch.object(b._reader, "read", return_value={**documents.status(), "version": version}):
+                b.status()
+            return b.updated_to
+
+        self.assertEqual(updated_to(__version__), "")
+        self.assertEqual(updated_to("99.0", settled=False), "")  # its other files may be on their way
+        self.assertEqual(updated_to("99.0"), "99.0")
+        with mock.patch.object(b._reader, "read", return_value={"version": "99.1", "new": "document"}):
+            self.assertIsNone(b.status())
+        self.assertEqual(b.updated_to, "99.1")  # said also when this app can't read the rest
+        self.assertEqual(updated_to(5), "99.1")
+        self.assertEqual(updated_to(__version__), "")  # put back
+
+    def test_another_installation_is_not_an_update(self) -> None:
+        """Restarting would change nothing, and the app would do it again and again."""
+        b = backend.TwinfiBackend("/nonexistent/twinfi")
+        b._reader.settled = True
+        with mock.patch.object(b._reader, "read", return_value=documents.status(version="99.0")):
+            for _ in range(2):
+                b.status()
+        self.assertEqual(b.updated_to, "")
+
+    def test_what_starts_the_app_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "twinfi-gtk"
+            app.touch(0o755)
+            with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+                self.assertEqual(helpers.restart_command(str(app), False), [str(app)])
+                self.assertEqual(helpers.restart_command(str(app), True), [str(app), "--background"])
+                self.assertIsNone(helpers.restart_command("/x/twinfi_gui/__main__.py", False))
+            with mock.patch.dict(os.environ, {"PATH": tmp}):
+                self.assertEqual(helpers.restart_command("/x/twinfi_gui/__main__.py", False), [str(app)])
 
     def test_one_that_does_not_answer(self) -> None:
         reader = self.reader("time.sleep(60)")

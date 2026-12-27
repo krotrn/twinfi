@@ -453,6 +453,7 @@ class VpnStatus(TypedDict):
 
 
 class Status(TypedDict):
+    version: str  # twinfi's: the app notices an update by it
     active: bool
     stale: bool
     settings_lost: bool  # damaged, or gone after a VPN: no hotspot starts by itself until they are back

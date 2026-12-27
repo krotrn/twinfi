@@ -15,9 +15,11 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from typing import IO, Callable, List, Mapping, Optional, Sequence, Tuple
 
+from twinfi_cli import __version__
 from twinfi_cli.config.everyday import is_everyday
 from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, PhoneJson, SlowJson, Status, UsageDays, conforms
 
@@ -141,12 +143,14 @@ class StatusReader:
     It ends with this process, whose end closes its input."""
 
     ANSWER_SECONDS = 30.0
+    UPDATE_SECONDS = 10.0  # by then, an update that replaced twinfi has replaced its other files too
 
     def __init__(self, twinfi: str) -> None:
         self._twinfi = twinfi
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen[str]] = None
-        self._version: Optional[Tuple[int, int]] = None
+        self._version: Optional[Tuple[int, int, bool]] = None
+        self.settled = False  # no update is under way
 
     def read(self) -> object:
         """The status document; None if it can't be read this way."""
@@ -159,7 +163,9 @@ class StatusReader:
 
     def _ask(self) -> object:
         found = os.stat(self._twinfi)
-        version = (found.st_ino, found.st_mtime_ns)
+        self.settled = time.time() - found.st_ctime >= self.UPDATE_SECONDS
+        # Started in the middle of an update, it may have read the old files: again once that is over.
+        version = (found.st_ino, found.st_mtime_ns, self.settled)
         if self._proc is None or version != self._version:  # none yet, or twinfi was updated
             self._end()
             self._version = version
@@ -201,6 +207,8 @@ class TwinfiBackend:
         self._everyday = f"{twinfi}-everyday"
         self._no_password = False  # from the last status
         self._reader = StatusReader(twinfi)
+        self._first_version = ""
+        self.updated_to = ""  # the version that replaced this app's while it ran
 
     def available(self) -> bool:
         return os.path.isfile(self.twinfi) and os.access(self.twinfi, os.X_OK)
@@ -227,10 +235,20 @@ class TwinfiBackend:
         data = self._reader.read()
         if data is None:
             data = self._json("status", "--json")
+        self._notice_update(data)
         if not conforms(data, Status):
             return None
         self._no_password = data["without_asking"] and os.access(self._everyday, os.X_OK)
         return data
+
+    def _notice_update(self, data: object) -> None:
+        """Also if a new version's document isn't one this app can read. Another version from the start on is
+        another installation's, which a restart wouldn't change."""
+        version = data.get("version") if isinstance(data, dict) else None
+        if not isinstance(version, str) or not self._reader.settled:
+            return
+        self._first_version = self._first_version or version
+        self.updated_to = "" if version in (__version__, self._first_version) else version
 
     def detect(self) -> Optional[Detect]:
         data = self._json("detect", "--json")
