@@ -38,11 +38,9 @@ case "$action" in
         # Don't block resume. Wait for WiFi to reassociate (--wait-sta) so the
         # hotspot shares its channel. systemd-run puts the start outside the
         # sleep unit, which would otherwise kill it once this hook returns.
-        if command -v systemd-run >/dev/null 2>&1; then
-            systemd-run --no-block --collect --unit=twinfi-resume "$TWINFI" start --resume --wait-sta 30 >/dev/null 2>&1
-        else
+        # It fails where systemd is installed, but another init system runs.
+        systemd-run --no-block --collect --unit=twinfi-resume "$TWINFI" start --resume --wait-sta 30 >/dev/null 2>&1 ||
             ("$TWINFI" start --resume --wait-sta 30 >/dev/null 2>&1 &)
-        fi
         ;;
 esac
 exit 0

@@ -8,10 +8,28 @@ fi
 # Loading the config as root moves plaintext passwords out of the
 # world-readable config.json into the root-only secrets.json.
 # It also moves an apsta install's /etc/apsta and boot service (apsta is twinfi's old name).
+from_apsta=
+if [ -d /etc/apsta ]; then from_apsta=yes; fi
 if [ "$1" = "configure" ] && { [ -f /etc/twinfi/config.json ] || [ -d /etc/apsta ]; } && command -v twinfi >/dev/null 2>&1; then
     twinfi config >/dev/null 2>&1 || true
 fi
 
 #DEBHELPER#
+
+# Start again what debian/twinfi.prerm stopped for the update.
+BEFORE=/run/twinfi-before-upgrade
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ]; then
+    before=$(cat "$BEFORE" 2>/dev/null || true)
+    if [ -z "$before" ] && [ -n "$2$from_apsta" ] && systemctl is-enabled --quiet twinfi.service 2>/dev/null; then
+        before=service # 0.15.0, older ones and apsta didn't write it, and the service started after every update
+    fi
+    rm -f "$BEFORE"
+    if [ "$before" = service ]; then
+        rm -f /run/twinfi/resume-pending
+        systemctl restart --no-block twinfi.service >/dev/null 2>&1 || true
+    elif [ -e /run/twinfi/resume-pending ]; then
+        /usr/lib/systemd/system-sleep/twinfi-sleep post || true
+    fi
+fi
 
 exit 0

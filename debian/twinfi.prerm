@@ -1,16 +1,28 @@
 #!/bin/sh
 set -e
 
-# Its schedule's timers would run a binary that is gone
-if [ "$1" = "remove" ] && command -v twinfi >/dev/null 2>&1; then
-    twinfi schedule off >/dev/null 2>&1 || true
-fi
+# What ran before an update, for postinst to start again.
+BEFORE=/run/twinfi-before-upgrade
 
-# Cleanly stop the hotspot before the binary is deleted during uninstall/upgrade
-if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
-    if command -v twinfi >/dev/null 2>&1; then
-        twinfi stop >/dev/null 2>&1 || true
-    fi
+if command -v twinfi >/dev/null 2>&1; then
+    case "$1" in
+        remove)
+            # Their units would run a binary that is gone
+            twinfi schedule off >/dev/null 2>&1 || true
+            twinfi disable >/dev/null 2>&1 || true
+            twinfi stop >/dev/null 2>&1 || true
+            ;;
+        upgrade)
+            # Stop the hotspot while the code that started it is still installed
+            # stop-requested: a user stopped the hotspot, and the service is about to end.
+            if systemctl is-active --quiet twinfi.service 2>/dev/null && [ ! -e /run/twinfi/stop-requested ]; then
+                echo service >"$BEFORE" 2>/dev/null || true
+            else
+                echo other >"$BEFORE" 2>/dev/null || true
+            fi
+            twinfi stop --for-resume >/dev/null 2>&1 || true
+            ;;
+    esac
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
