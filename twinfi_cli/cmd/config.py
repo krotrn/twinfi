@@ -31,10 +31,10 @@ LIVE_KEYS = {"blocked_macs", "client_limits", "guest_passes"} | PAUSE_KEYS | RUL
 WATCHED_KEYS = {"idle_stop", "data_cap", "data_cap_period", "total_cap", "total_cap_action", "client_caps"}
 
 
-def read_password_stdin() -> str:
+def read_password_stdin(prompt: str = "New hotspot password: ") -> str:
     """Read a password without it touching argv, shell history or sudo logs."""
     if sys.stdin.isatty():
-        first = getpass.getpass("New hotspot password: ")
+        first = getpass.getpass(prompt)
         if getpass.getpass("Repeat password: ") != first:
             raise UsageError("Passwords do not match.")
         return first

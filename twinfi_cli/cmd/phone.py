@@ -40,7 +40,10 @@ def _name(mac: str) -> str:
 
 
 def _new_password(from_stdin: bool) -> str:
-    password = validate.password(read_password_stdin()) if from_stdin else validate.generate_password()
+    if from_stdin:
+        password = validate.password(read_password_stdin("New password for the page for phones: "))
+    else:
+        password = validate.generate_password()
     phone.set_password(password)
     return password
 

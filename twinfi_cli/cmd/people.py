@@ -47,7 +47,7 @@ def _list() -> int:
 def _add(name: str, password_stdin: bool, as_json: bool) -> int:
     hotspot.require_root("Adding a password")
     name = validate.person(name)
-    given = validate.password(read_password_stdin()) if password_stdin else None
+    given = validate.password(read_password_stdin(f"New password for {name}: ")) if password_stdin else None
     with hotspot.changing("people"):
         running = hotspot.current()
         profile = running.profile if running else None

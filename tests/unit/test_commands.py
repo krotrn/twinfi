@@ -1,5 +1,6 @@
 """Command-layer paths not reached by the integration tests."""
 
+import contextlib
 import copy
 import getpass
 import io
@@ -16,6 +17,7 @@ from typing import List
 from tests import documents
 from tests.support import FakeShell, as_root, isolate_paths
 from tests.unit.service_helpers import make_state
+from twinfi_cli import cli
 from twinfi_cli.cmd import clients as clients_cmd
 from twinfi_cli.cmd import config as config_cmd
 from twinfi_cli.cmd import hotspot as hotspot_cmd
@@ -160,6 +162,25 @@ class PasswordPromptTests(unittest.TestCase):
     def test_piped_input(self) -> None:
         with mock.patch("sys.stdin", io.StringIO("from-a-pipe\r\n")):
             self.assertEqual(config_cmd.read_password_stdin(), "from-a-pipe")
+
+    def test_the_prompt_names_the_password_it_is_for(self) -> None:
+        isolate_paths(self)
+        for command, prompt in (
+            (["config", "--password-stdin"], "New hotspot password: "),
+            (["guest", "on", "--password-stdin"], "New guest network password: "),
+            (["people", "add", "Mia", "--password-stdin"], "New password for Mia: "),
+            (["phone", "password", "--password-stdin"], "New password for the page for phones: "),
+        ):
+            with (
+                self.subTest(prompt=prompt),
+                mock.patch("os.geteuid", return_value=0),
+                mock.patch("sys.stdin", mock.Mock(isatty=lambda: True)),
+                mock.patch.object(getpass, "getpass", side_effect=KeyboardInterrupt) as ask,
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                cli.main(command)
+                ask.assert_called_once_with(prompt)
 
 
 class ApplySettingsTests(unittest.TestCase):

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `--password-stdin` asks for the password it sets: the guest network's, a person's or the page for
+  phones' was called the hotspot's.
+
 ## [0.16.0] - 2026-12-27
 
 ### Added

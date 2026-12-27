@@ -50,7 +50,7 @@ def _list() -> int:
 def _on(ssid: Optional[str], password_stdin: bool, as_json: bool) -> int:
     hotspot.require_root("Turning on the guest network")
     ssid = validate.ssid(ssid) if ssid is not None else None
-    given = validate.password(read_password_stdin()) if password_stdin else None
+    given = validate.password(read_password_stdin("New guest network password: ")) if password_stdin else None
     with hotspot.changing("guest"):
         problem = hotspot.turn_on_guest(ssid, given, _running_profile())
     return _present(problem, as_json, "The guest network is on" if hotspot.current() else "Guest network saved")
