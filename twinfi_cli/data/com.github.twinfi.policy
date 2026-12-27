@@ -21,4 +21,19 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/twinfi</annotate>
   </action>
+  <!--
+    What is done every day, such as pausing a device: twinfi-everyday does nothing else. It asks too, until
+    `twinfi no-password on` (the switch in the app's settings) makes a rule for that user.
+  -->
+  <action id="com.github.twinfi.everyday">
+    <description>Start and stop the twinfi WiFi hotspot, and limit its devices</description>
+    <message>Authentication is required to control the WiFi hotspot</message>
+    <icon_name>network-wireless-hotspot-symbolic</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/twinfi-everyday</annotate>
+  </action>
 </policyconfig>

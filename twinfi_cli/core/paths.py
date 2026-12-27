@@ -33,6 +33,10 @@ GUESTS_PATH = CONFIG_DIR / "guests.json"  # the guest networks' names and passwo
 PHONE_PATH = CONFIG_DIR / "phone.json"  # which phones may open the page that controls the hotspot
 PHONE_PASSWORD = CONFIG_DIR / "phone-password.json"  # what its password is checked with, root only
 PHONE_CERTIFICATE = CONFIG_DIR / "phone.pem"  # its certificate and key, root only
+POLKIT_POLICY = Path("/usr/share/polkit-1/actions/com.github.twinfi.policy")
+POLKIT_RULES = Path("/etc/polkit-1/rules.d")
+POLKIT_OLD_RULES = Path("/etc/polkit-1/localauthority")  # 0.105's (Ubuntu 22.04), which reads no .rules
+NO_PASSWORD = CONFIG_DIR / "no-password.json"  # who does everyday actions without a password
 VPN_DIR = CONFIG_DIR / "vpn"  # the VPNs made from a file: NAME.json, and NAME/ for root only
 BEFORE_RESTORE = CONFIG_DIR / "before-restore.json"  # a backup of the settings `twinfi restore` replaced, root only
 # The last hotspot kept devices to a VPN: none starts by itself without its settings, also after a reboot.

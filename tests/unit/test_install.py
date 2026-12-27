@@ -364,6 +364,15 @@ class UninstallTests(unittest.TestCase):
         self.assertFalse(paths.LOG_PATH.exists())
         self.assertIn("removed completely", out)
 
+    def test_no_rule_lets_anyone_in_after_a_later_install(self) -> None:
+        self.installed("deb")
+        rule = paths.POLKIT_RULES / "49-twinfi.rules"
+        rule.parent.mkdir(parents=True)
+        for made in (rule, paths.NO_PASSWORD):
+            made.write_text("{}")
+        self.assertEqual(run_cli("uninstall", "-y", "--keep-config")[0], 0)
+        self.assertFalse(rule.exists() or paths.NO_PASSWORD.exists())
+
     def test_holds_off_the_service_watcher_before_stopping(self) -> None:
         self.installed("deb")
         order = mock.Mock()

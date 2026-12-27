@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from .cmd.args import from_namespace
 from .cmd.registry import BY_NAME, Command, build_parser, load_handler
+from .config.everyday import is_everyday
 from .core import output, shell
 from .core.errors import TwinfiError
 
@@ -58,6 +59,18 @@ def main(argv: Optional[List[str]] = None) -> int:
 def run() -> None:
     """Console-script entry point."""
     sys.exit(main())
+
+
+def everyday(argv: List[str]) -> int:
+    """The twinfi-everyday command: what polkit may let a user run as root without a password."""
+    if not is_everyday(argv):
+        print(f"twinfi {' '.join(argv)}: this needs the password; use twinfi.", file=sys.stderr)
+        return 1
+    return main(argv)
+
+
+def run_everyday() -> None:
+    sys.exit(everyday(sys.argv[1:]))
 
 
 def run_legacy() -> None:

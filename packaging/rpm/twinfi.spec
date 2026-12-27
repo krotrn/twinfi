@@ -70,7 +70,8 @@ Wi-Fi network. It has a command line (twinfi) and a GTK 4 desktop app
 install -d %{buildroot}%{appdir} %{buildroot}%{_bindir}
 cp -R twinfi_cli twinfi_gui %{buildroot}%{appdir}/
 find %{buildroot}%{appdir} -name __pycache__ -prune -exec rm -rf {} +
-for tool in twinfi:twinfi_cli.cli twinfi-gtk:twinfi_gui.app; do
+for tool in twinfi:twinfi_cli.cli:main twinfi-everyday:twinfi_cli.cli:run_everyday twinfi-gtk:twinfi_gui.app:main; do
+    code=${tool#*:}
     # Not "python3 -m", which would load modules from the current directory, as root too.
     cat > %{buildroot}%{_bindir}/${tool%%%%:*} <<PY
 #!/usr/bin/python3
@@ -78,9 +79,9 @@ import sys
 
 sys.path.insert(0, "%{appdir}")
 
-from ${tool#*:} import main
+from ${code%%%%:*} import ${code#*:}
 
-sys.exit(main())
+sys.exit(${code#*:}())
 PY
     chmod 755 %{buildroot}%{_bindir}/${tool%%%%:*}
 done
@@ -147,6 +148,7 @@ fi
 %license LICENSE
 %doc README.md CHANGELOG.md
 %{_bindir}/twinfi
+%{_bindir}/twinfi-everyday
 %{_bindir}/twinfi-gtk
 %{appdir}/
 %{_unitdir}/twinfi.service

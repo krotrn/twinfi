@@ -72,6 +72,7 @@ Changelog = "https://github.com/krotrn/twinfi/blob/main/CHANGELOG.md"
 
 [project.scripts]
 twinfi = "twinfi_cli.cli:run"
+twinfi-everyday = "twinfi_cli.cli:run_everyday"  # what the app may do without a password
 apsta = "twinfi_cli.cli:run_legacy"  # the name until 0.13; prints a reminder
 
 [project.gui-scripts]

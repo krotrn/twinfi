@@ -11,7 +11,7 @@ from typing import Sequence
 from tests.integration.base import PHONE, FakeWorldTestCase
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError
-from twinfi_cli.services import report
+from twinfi_cli.services import nopassword, report
 
 
 class ReportTests(FakeWorldTestCase):
@@ -125,11 +125,11 @@ class ReportTests(FakeWorldTestCase):
 
     def test_who_asked(self) -> None:
         with mock.patch.dict(os.environ, {"SUDO_USER": "karan"}):
-            self.assertEqual(report._user(), "karan")
+            self.assertEqual(nopassword.who_ran_it(), "karan")
         with mock.patch.dict(os.environ, {"SUDO_USER": "", "PKEXEC_UID": "0"}):
-            self.assertEqual(report._user(), "root")
+            self.assertEqual(nopassword.who_ran_it(), "root")
         with mock.patch.dict(os.environ, {"SUDO_USER": "", "PKEXEC_UID": "987654"}):
-            self.assertEqual(report._user(), "")
+            self.assertEqual(nopassword.who_ran_it(), "")
 
     def test_the_log_is_easy_to_read(self) -> None:
         self.write_log('{"ts": "T", "level": "WARN", "event": "warn", "message": "a\\nb"}\nnot json\n')

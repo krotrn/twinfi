@@ -25,6 +25,11 @@ Only the latest release receives security fixes.
   `changeme123` default of twinfi ≤ 0.6 is treated as unset.
 - The GUI escalates with `pkexec /usr/bin/twinfi …` under the polkit action
   `com.github.twinfi.manage`, never with a root shell.
+- With `twinfi no-password on` (off by default), polkit lets that user run
+  `twinfi-everyday` as root without a password while they are logged in at the
+  computer, and so any program they run. It refuses all but the actions
+  listed in `twinfi_cli/config/everyday.py`: none shows or sets a password, reads or
+  writes a file the user names, forwards a port, installs or removes anything.
 - In hostapd mode the network is WPA2/WPA3 transition mode with protected
   management frames (`ieee80211w=1`), so WPA3 devices use SAE; `security=wpa2`
   turns WPA3 off for devices that can't join a mixed network.

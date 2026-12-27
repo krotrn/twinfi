@@ -1486,6 +1486,32 @@ def check_schedule(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_no_password(app: Adw.Application, out: Path) -> None:
+    """The switch for everyday actions without a password: it says so to the CLI, and shows what is so."""
+    status = smoke_status(None)
+    backend = FakeBackend(status, DETECT_OK)
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("settings")
+    page = win.settings_page
+    page.open("startup")
+    page.no_password.set_active(True)
+    pump(0.5)
+    assert backend.ran("no-password") == ("no-password", "on"), backend.commands
+    status["no_password"] = True
+    count = len(backend.commands)
+    win.refresh()
+    pump(0.5)
+    assert page.no_password.get_active() and len(backend.commands) == count, backend.commands
+    screenshot(win, out / "settings-no-password.png")
+    page.no_password.set_active(False)
+    pump(0.5)
+    assert backend.ran("no-password") == ("no-password", "off"), backend.commands
+    win.close()
+    pump(0.2)
+
+
 def check_save_offered(page: SettingsPage) -> None:
     """Save lights up with a change on its own page only, and goes out when it's undone."""
     network, radio = page.save_buttons["network"], page.save_buttons["radio"]
@@ -2373,6 +2399,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
+        ("no-password", lambda: check_no_password(app, out)),
         ("setup guide", lambda: check_guide(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("keyboard shortcuts", lambda: check_shortcuts(app, out)),

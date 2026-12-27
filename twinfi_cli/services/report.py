@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import platform
-import pwd
 import re
 import sys
 import time
@@ -23,7 +22,7 @@ from ..config import store
 from ..core import paths, shell
 from ..core.errors import TwinfiError
 from ..schema import Settings
-from . import detect, installation, overview, vpnfiles
+from . import detect, installation, nopassword, overview, vpnfiles
 from .autostart import detect_init
 from .redact import Redactor
 
@@ -220,7 +219,7 @@ def _names() -> List[Tuple[str, List[str]]]:
     networks += _saved_networks()
     vpns = vpnfiles.imported()
     computer = platform.node()
-    names += [computer, computer.split(".")[0], _user()]
+    names += [computer, computer.split(".")[0], nopassword.who_ran_it()]
     return [
         ("network", networks),
         ("name", names),
@@ -241,14 +240,6 @@ def _saved_networks() -> List[str]:
     names = [name for name, _, _ in saved if name not in interfaces]
     wifi = [uuid for _, uuid, kind in saved if kind == "802-11-wireless"]
     return [*names, *(ask("802-11-wireless.ssid", "show", *wifi) if wifi else [])]
-
-
-def _user() -> str:
-    """Who ran it: sudo gives the name, pkexec (the app) the number."""
-    try:
-        return os.environ.get("SUDO_USER") or pwd.getpwuid(int(os.environ.get("PKEXEC_UID", ""))).pw_name
-    except (KeyError, ValueError):
-        return ""
 
 
 def _sites(settings: Settings) -> List[str]:

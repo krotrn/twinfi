@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Everyday actions without a password: a switch in the app's settings, or
+  `sudo twinfi no-password on`. Start, stop, pause, block, limits and the VPN's switch then work at once
+  for you, in the app, its tray icon and the desktop's panel. It is off until you turn it on; settings, passwords
+  and files still ask.
 - While a VPN from a file is being connected, the app says how far it is and for how long, shows
   NetworkManager's and OpenVPN's log as it comes, and can cancel it. In a terminal:
   `sudo twinfi vpn connect NAME --log`, also for `twinfi vpn import`.
