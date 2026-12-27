@@ -62,7 +62,12 @@ class WebTests(unittest.TestCase):
         return [asked for asked in self.asked if asked["op"] == op]
 
     def test_the_page(self) -> None:
-        for path, kind in (("/", "text/html"), ("/phone.js", "text/javascript"), ("/phone.css", "text/css")):
+        for path, kind in (
+            ("/", "text/html"),
+            ("/phone.js", "text/javascript"),
+            ("/phone-more.js", "text/javascript"),
+            ("/phone.css", "text/css"),
+        ):
             with self.subTest(path):
                 response, body = self.request("GET", path)
                 self.assertEqual(response.status, 200)

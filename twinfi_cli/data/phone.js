@@ -5,6 +5,8 @@ const EVERY_MS = 5000;
 let busy = false;
 let timer = 0;
 let messageTimer = 0;
+let state = null; // what the computer said last
+let quietUntil = 0; // while the hotspot goes down, nothing is asked
 
 function say(text) {
   $("message").textContent = text;
@@ -28,7 +30,7 @@ async function ask(what, body = {}) {
 }
 
 function showLogin() {
-  $("control").hidden = $("logout").hidden = true;
+  $("control").hidden = $("logout").hidden = $("back").hidden = $("ended").hidden = true;
   $("login").hidden = false;
   $("ssid").textContent = "twinfi";
   $("summary").textContent = "Your hotspot";
@@ -70,7 +72,15 @@ function row(device) {
     device.paused && !device.resumable ? "No internet now: its downtime, screen time or group" : "",
     device.guest ? "On the guest network" : "", size(device.used_bytes) && `${size(device.used_bytes)} used`,
   ].filter(Boolean).join(" · ");
-  about.append(element("div", device.name, "name"), element("div", details, "detail"));
+  const name = device.blocked ? element("div", "", "") : element("button", "", "open");
+  name.append(element("span", device.name, "name"), element("span", details, "detail"));
+  if (!device.blocked) {
+    name.type = "button";
+    name.setAttribute("aria-label", `Settings of ${device.name}`);
+    name.dataset.key = `open ${device.mac}`;
+    name.addEventListener("click", () => openView("device", device.mac));
+  }
+  about.append(name);
   item.append(about);
   const buttons = element("div", "", "buttons");
   if (device.blocked) buttons.append(button("Unblock", device, "unblock"));
@@ -82,8 +92,9 @@ function row(device) {
   return item;
 }
 
-function show(state) {
-  $("login").hidden = true;
+function show(now) {
+  state = now;
+  $("login").hidden = $("ended").hidden = true;
   $("control").hidden = $("logout").hidden = false;
   const here = state.devices.filter((device) => !device.blocked);
   const blocked = state.devices.filter((device) => device.blocked);
@@ -105,8 +116,10 @@ function show(state) {
     ? `Guests join “${state.guest}”: they reach the internet, not your devices.`
     : "Guests can have a network of their own, apart from your devices.";
   $("guest").dataset.on = state.guest ? "yes" : "";
+  $("guest-off").hidden = !state.guest;
   if (!state.guest) hideJoin("guest");
   nameGuestButton();
+  showMore();
 }
 
 function nameGuestButton() {
@@ -138,6 +151,7 @@ function hideSecrets() {
   hideShare();
   hideJoin("guest");
   nameGuestButton();
+  $("power-again").value = "";
 }
 
 function draw(rows, label) {
@@ -177,12 +191,12 @@ async function act(pressed, work) {
 
 async function refresh() {
   clearTimeout(timer);
-  if (!busy && !document.hidden) {
+  if (!busy && !document.hidden && Date.now() > quietUntil) {
     try {
-      const state = await ask("status");
-      if (!busy) show(state);
+      const now = await ask("status");
+      if (!busy) show(now);
     } catch (error) {
-      if ($("login").hidden) say(error.message);
+      if ($("login").hidden && $("ended").hidden) say(error.message);
     }
   }
   if ($("login").hidden) timer = setTimeout(refresh, EVERY_MS);
@@ -222,5 +236,8 @@ $("share-ask").addEventListener("submit", (event) => {
   });
 });
 $("guest").addEventListener("click", () => act($("guest"), guest));
+$("guest-off").addEventListener("click", () => {
+  if (confirm("Turn the guest network off? Guests go offline.")) act($("guest-off"), () => ask("act", { action: "guest_off" }));
+});
 document.addEventListener("visibilitychange", () => { if (document.hidden) hideSecrets(); else refresh(); });
-refresh();
+window.addEventListener("DOMContentLoaded", refresh); // both scripts are there then

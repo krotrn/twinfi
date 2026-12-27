@@ -300,6 +300,19 @@ def status(
     }
 
 
+def vpn(devices: Optional[List[str]] = None, up: bool = True) -> VpnJson:
+    """``status.vpn``."""
+    return {
+        "setting": "auto",
+        "devices": devices,
+        "state": "on" if up else "down",
+        "interface": "wg0" if up else None,
+        "dns": ["10.0.0.1"] if up else [],
+        "problem": None if up else "No VPN is up.",
+        "hint": None,
+    }
+
+
 def _unknown_autostart() -> AutostartJson:
     return autostart()
 

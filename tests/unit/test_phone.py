@@ -10,19 +10,23 @@ import signal
 import socket
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 from contextlib import redirect_stderr
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, cast
 
 from tests import documents
 from tests.support import as_root, isolate_paths
+from twinfi_cli.cmd.registry import build_parser
 from twinfi_cli.config import model, store
+from twinfi_cli.config.everyday import is_everyday
 from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError, TwinfiError, UsageError
 from twinfi_cli.net import phoneweb
-from twinfi_cli.services import phone
+from twinfi_cli.services import phone, phoneacts
 from twinfi_cli.services.phone import Desk
 from twinfi_cli.state import HotspotState
 
@@ -45,7 +49,8 @@ class DeskTests(unittest.TestCase):
         patcher = mock.patch("twinfi_cli.services.hotspot.status", return_value=status)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.desk = Desk(self.run_twinfi, clock=lambda: self.now)
+        self.launched: List[List[str]] = []
+        self.desk = Desk(self.run_twinfi, lambda argv: self.launched.append(list(argv)), clock=lambda: self.now)
 
     def run_twinfi(self, argv: Sequence[str]) -> shell.Result:
         self.ran.append(list(argv))
@@ -148,6 +153,111 @@ class DeskTests(unittest.TestCase):
         self.refused(self.ask("shutdown", token=token), 400)
         self.refused(self.desk.answer({"op": ["status"], "mac": 5}), 403)
         self.assertEqual(self.ran, [])
+
+    def test_every_setting_reaches_a_command_that_knows_it(self) -> None:
+        """And nothing as the phone wrote it."""
+        token = self.log_in()
+        for device, action, value, argv in (
+            (TV, "name", " -x; reboot ", ["clients", "name", "--", TV, "-x; reboot"]),
+            (TV, "name", "", ["clients", "name", "--", TV]),
+            (TV, "limit", "8000", ["clients", "limit", TV, "8000"]),
+            (TV, "limit", "", ["clients", "unlimit", TV]),
+            (TV, "cap", "1500", ["clients", "cap", TV, "1500MB"]),
+            (TV, "cap", "0", ["clients", "cap", TV, "off"]),
+            (TV, "cap", "", ["clients", "uncap", TV]),
+            (TV, "screentime", "90", ["clients", "screentime", TV, "90m"]),
+            (TV, "screentime", "", ["clients", "screentime", TV, "off"]),
+            (TV, "block_site", "TikTok", ["sites", "block", "--device", TV, "--", "tiktok"]),
+            (TV, "unblock_site", "tiktok", ["sites", "unblock", "--device", TV, "--", "tiktok"]),
+            (None, "block_site", "https://www.Example.com/x", ["sites", "block", "--", "example.com"]),
+            (None, "unblock_site", "example.com", ["sites", "unblock", "--", "example.com"]),
+            (None, "block_ads", None, ["sites", "ads", "on"]),
+            (None, "allow_ads", None, ["sites", "ads", "off"]),
+            (None, "guest_off", None, ["guest", "off"]),
+            (None, "vpn_off", None, ["vpn", "off"]),
+            (None, "vpn_all", None, ["vpn", "on", "--all"]),
+            (None, "vpn_only", f"{TV},{PHONE},{TV}", ["vpn", "on", "--only", TV, PHONE]),
+        ):
+            with self.subTest(action=action, value=value):
+                answer = self.ask("act", token=token, action=action, device=device, value=value)
+                self.assertEqual(answer, {"message": "Done"})
+                self.assertEqual(self.ran[-1], argv)
+                build_parser().parse_args(argv)
+                self.assertTrue(is_everyday(argv), "more than the app may do without a password")
+
+    def test_values_that_are_none(self) -> None:
+        token = self.log_in()
+        for device, action, value, code in (
+            (TV, "limit", "fast", 500),
+            (TV, "limit", "--help", 500),
+            (TV, "cap", "-5", 500),
+            (TV, "screentime", "9999", 500),
+            (TV, "name", "x" * 200, 500),
+            (TV, "name", "a\nb", 500),
+            (None, "block_site", "--device", 500),
+            (None, "block_site", "all", 500),
+            (None, "vpn_only", "", 400),
+            (None, "vpn_only", f"{TV},--all", 400),
+            (None, "vpn_only", OTHER, 400),
+            (None, "pause", "", 400),
+            (None, ["guest_off"], "", 400),
+            (TV, "vpn_off", "", 400),
+        ):
+            with self.subTest(action=action, value=value):
+                self.refused(self.ask("act", token=token, action=action, device=device, value=value), code)
+        self.assertEqual(self.ran, [])
+
+    def test_a_device_chosen_for_the_vpn_may_be_away(self) -> None:
+        """Else the page couldn't change the others without losing it."""
+        status = documents.status(hotspot=documents.hotspot(), vpn=documents.vpn(devices=[OTHER]))
+        with mock.patch("twinfi_cli.services.hotspot.status", return_value=status):
+            token = self.log_in()
+            shown = cast(Dict[str, object], self.ask("status", token=token)["vpn"])
+            self.assertEqual(shown["devices"], [{"mac": OTHER, "name": OTHER}])
+            self.ask("act", token=token, action="vpn_only", value=OTHER)
+        self.assertEqual(self.ran, [["vpn", "on", "--only", OTHER]])
+
+    def test_stopping_needs_the_password_again(self) -> None:
+        token = self.log_in()
+        for action in ("stop", "restart"):
+            self.refused(self.ask("power", token=token, action=action), 403)
+            self.refused(self.ask("power", token=token, action=action, password="wrong"), 403)
+        self.refused(self.ask("power", token=token, action="uninstall", password=PASSWORD), 400)
+        self.refused(self.ask("power", action="stop", password=PASSWORD), 401)
+        self.assertEqual(self.launched, [])
+        self.assertIn("restarts", str(self.ask("power", token=token, action="restart", password=PASSWORD)["message"]))
+        self.assertIn("stops", str(self.ask("power", token=token, action="stop", password=PASSWORD)["message"]))
+        self.assertEqual((self.launched, self.ran), ([["restart"], ["stop"]], []))
+
+    def test_usage(self) -> None:
+        today = date.today()
+        old, now = (today - timedelta(days=phoneacts.USAGE_DAYS)).isoformat(), today.isoformat()
+        history = {old: {TV: 99}, now: {TV: 5, OTHER: 7}, (today - timedelta(days=1)).isoformat(): {TV: 3}}
+        self.result = shell.Result([], 0, json.dumps(history), "")
+        answer = self.ask("usage", token=self.log_in())
+        days = cast(List[str], answer["days"])
+        self.assertEqual((len(days), days[-1]), (phoneacts.USAGE_DAYS, now))
+        devices = cast(List[Dict[str, object]], answer["devices"])
+        self.assertEqual(
+            [(d["name"], cast(List[int], d["bytes"])[-2:]) for d in devices], [("TV", [3, 5]), (OTHER, [0, 7])]
+        )
+        self.assertEqual(sum(cast(List[int], devices[0]["bytes"])), 8)  # not what is older
+        self.result = shell.Result([], 0, "junk", "")
+        self.refused(self.ask("usage", token=self.log_in()), 500)
+
+    def test_why_it_is_slow(self) -> None:
+        finding = {"cause": "band", "title": "On 2.4 GHz", "detail": "It is slower.", "fix": "Use 5 GHz."}
+        document = {"active": True, "findings": [{**finding, "device": None, "settings": {"band": "a"}}], "speed": None}
+        self.result = shell.Result([], 0, json.dumps(document), "")
+        token = self.log_in()
+        answer = self.ask("slow", token=token)
+        self.assertEqual(answer["findings"], [{key: finding[key] for key in ("title", "detail", "fix")}])
+        document["speed"] = {"internet_mbps": 41.5, "devices": {}, "problem": None}
+        self.result = shell.Result([], 0, json.dumps(document), "")
+        self.assertEqual(self.ask("slow", token=token, action="speed")["internet_mbps"], 41.5)
+        self.assertEqual(self.ran, [["why-slow", "--json"], ["why-slow", "--json", "--speed"]])
+        self.result = shell.Result([], 0, "{}", "")
+        self.refused(self.ask("slow", token=token), 500)
 
     def test_a_failed_action_says_why(self) -> None:
         self.result = shell.Result([], 1, "", "  ✘  Another command is running.\n  hint\n")
@@ -553,6 +663,35 @@ class ChildTests(unittest.TestCase):
         self.assertEqual(child.poll(), -signal.SIGTERM)
 
 
+class LaunchTests(unittest.TestCase):
+    """The page is part of what a stop takes down: what it starts must not be."""
+
+    def test_with_systemd(self) -> None:
+        done = shell.Result([], 0, "", "")
+        with (
+            mock.patch("twinfi_cli.services.guard.available", return_value=True),
+            mock.patch.object(shell, "run", return_value=done) as run,
+        ):
+            phone._launch(["/usr/bin/twinfi", "restart"])
+            self.assertEqual(run.call_args.args[0][0], "systemd-run")
+            self.assertEqual(run.call_args.args[0][-2:], ["/usr/bin/twinfi", "restart"])
+            run.return_value = shell.Result([], 1, "", "Unit twinfi-asked.service already exists")
+            with self.assertRaisesRegex(TwinfiError, "already"):
+                phone._launch(["/usr/bin/twinfi", "restart"])
+
+    def test_without_systemd_it_has_a_session_of_its_own(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            told = Path(folder, "session")
+            with mock.patch("twinfi_cli.services.guard.available", return_value=False):
+                phone._launch(["sh", "-c", f"ps -o sid= -p $$ > {told}.new; mv {told}.new {told}"])
+            self.assertFalse(told.exists(), "it began before the phone had its answer")
+            for _ in range(100):
+                if told.exists():
+                    break
+                time.sleep(0.05)
+            self.assertNotEqual(int(told.read_text()), os.getsid(0))
+
+
 class OverviewTests(unittest.TestCase):
     def test_blocked_devices_are_listed_once(self) -> None:
         """Those of the settings and of the hotspot, and not one that is connected still."""
@@ -566,7 +705,7 @@ class OverviewTests(unittest.TestCase):
         )
         status["config"]["device_names"] = {OTHER: "Console"}
         with mock.patch("twinfi_cli.services.hotspot.status", return_value=status):
-            found = phone._devices(PHONE)
+            found = cast(List[Dict[str, object]], phoneacts.overview(PHONE)["devices"])
         listed = [(device["name"], device["you"], device["blocked"]) for device in found]
         blocked = [("Console", False, True), (TV, False, True), ("aa:bb:cc:dd:ee:03", False, True)]
         self.assertEqual(listed, [(PHONE, True, False), *blocked])

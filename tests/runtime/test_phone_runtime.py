@@ -106,6 +106,36 @@ class PhonePageTest(RuntimeCase):
         self.stop_and_check()
         self.assertEqual(run(["pgrep", "-f", "twinfi.* phone serve"], check=False).stdout, "", "its server still runs")
 
+    def test_restarting_and_stopping_from_it(self) -> None:
+        """What the page asks for ends the page too, and goes on without it."""
+        hotspot = self.start()
+        mine, _ = self.phones
+        self.online(mine, hotspot)
+        (LAB_DIR / f"{mine.name}.cookies").unlink(missing_ok=True)
+        page = json_document(self.twinfi("phone", "on", mine.mac, "--json").stdout)
+        assert conforms(page, PhoneJson) and page["address"] is not None and page["password"] is not None, page
+        self.address = page["address"].rstrip("/")
+        wait_until(lambda: self.opens(mine), 30, "the page")
+        self.wait_and_log_in(mine, page["password"])
+        self.assertEqual(self.ask(mine, "act", action="limit", device=mine.mac, value="8000")[0], 200)
+        self.assertEqual(self.ask(mine, "power", action="restart")[0], 403)
+        self.assertEqual(self.ask(mine, "power", action="restart", password=page["password"])[0], 200)
+
+        def restarted() -> bool:
+            now = self.status()["hotspot"]
+            return now is not None and now["started_at"] != hotspot["started_at"]
+
+        wait_until(restarted, 60, "the hotspot to be started again")
+        mine.leave()
+        self.online(mine, self.status()["hotspot"] or hotspot)
+        wait_until(lambda: self.opens(mine), 45, "the page after the restart")
+        self.assertEqual(self.ask(mine, "status")[0], 401)  # it is another page: log in again
+        self.wait_and_log_in(mine, page["password"])
+        self.assertIn('"limit_kbps": 8000', json.dumps(self.ask(mine, "status")[1]))
+        self.assertEqual(self.ask(mine, "power", action="stop", password=page["password"])[0], 200)
+        wait_until(lambda: not self.status()["active"], 45, "the hotspot to be off")
+        self.stop_and_check()
+
     def wait_and_log_in(self, phone: Phone, password: str) -> None:
         """After a wrong password it makes everyone wait a little."""
         wait_until(lambda: self.ask(phone, "login", password=password)[0] == 200, 30, "to be let in", poll=2)

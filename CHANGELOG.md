@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - The page for phones shares the Wi-Fi: the hotspot's name, password and QR code, after the page's
   password is given again.
+- More to do from the page for phones: tap a device to name it, limit its speed, data or hours a day,
+  or block sites for it; switch the VPN and choose who goes through it; block sites and ads; see the
+  usage day by day; find out why it is slow; turn the guest network off; and restart or stop the
+  hotspot, after the page's password is given again.
 
 ## [0.17.1] - 2026-12-27
 
