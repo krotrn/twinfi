@@ -88,7 +88,10 @@ snapshot() {
     echo "-- nftables table twinfi: $(nft list tables 2>/dev/null | grep -c twinfi)"
     echo "-- NM connection twinfi-hotspot: $(nmcli -t -f NAME connection show 2>/dev/null | grep -c '^twinfi-hotspot$')"
     echo "-- transient units:"; systemctl list-units --no-legend 'twinfi-*' 2>/dev/null || true
-    echo "-- /run/twinfi:";  ls /run/twinfi 2>/dev/null || echo "(none)"
+    # Without what twinfi keeps there until a reboot: its locks, that it was stopped, and the usage history's notes.
+    echo "-- /run/twinfi:"
+    find "${TWINFI_RUN_DIR:-/run/twinfi}" -mindepth 1 -maxdepth 1 2>/dev/null | sed 's|.*/||' | sort |
+        grep -vxE 'lock|stop-requested|history\.lock|history-pending\.json|vpn-.*\.lock' || echo "(none)"
     if [[ -e /run/NetworkManager/conf.d/90-twinfi-unmanaged.conf ]]; then
         echo "-- NM runtime conf: present"
     else
