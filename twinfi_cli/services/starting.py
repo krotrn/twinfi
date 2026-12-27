@@ -239,18 +239,19 @@ def _end_passes(profile: str) -> None:
 
 def start(opts: StartOptions, candidates: Optional[Sequence[Strategy]] = None) -> StartResult:
     lifecycle.require_root("Starting the hotspot")
-    if opts.wait_sta:
+    stop_before = lifecycle.last_stop()
+    waited = bool(opts.wait_sta)
+    if waited:
         # Wait for the WiFi before taking the lock: after resume or at boot this can
         # take half a minute, and every other twinfi action would fail meanwhile.
         _wait_for_wifi(opts)
         opts = replace(opts, wait_sta=0.0)
     with lock.command_lock("start"):
         by_someone = not (opts.automatic or opts.unattended)
-        if opts.automatic:
-            if paths.STOP_REQUEST.exists():
-                raise StopRequested("The hotspot was stopped with twinfi stop; not restarting it.")
-        else:
-            fsutil.remove(paths.STOP_REQUEST)
+        stop = lifecycle.last_stop()
+        if stop is not None and (opts.automatic or (waited and stop != stop_before)):
+            raise StopRequested("The hotspot was stopped with twinfi stop; not restarting it.")
+        fsutil.remove(paths.STOP_REQUEST)
         lifecycle.reap_stale()
         if opts.restart:
             lifecycle.require_settings()

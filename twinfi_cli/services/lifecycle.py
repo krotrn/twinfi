@@ -10,7 +10,7 @@ import copy
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, Optional
+from typing import Callable, Dict, Iterator, Optional, Tuple
 
 from .. import state as state_store
 from ..config import model, store
@@ -65,6 +65,16 @@ def request_stop() -> None:
     """
     paths.ensure_run_dir()
     fsutil.atomic_write(paths.STOP_REQUEST, "", mode=0o644)
+
+
+def last_stop() -> Optional[Tuple[int, int]]:
+    """Which :func:`request_stop` holds, None if none does: a start that waits compares it, since another
+    one meanwhile is meant for it."""
+    try:
+        found = paths.STOP_REQUEST.stat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns
 
 
 def settings_lost(st: Optional[HotspotState]) -> bool:

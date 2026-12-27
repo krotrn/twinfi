@@ -425,6 +425,24 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(obs.sta_channel, Channel(11, "bg"))
         self.assertIsInstance(threading.Event(), type(watch.Watcher(hotspot.StartOptions()).stop_event))
 
+    def test_a_stop_while_the_first_start_waits_for_the_wifi_holds(self) -> None:
+        for stopped in (True, False):
+            with self.subTest(stopped=stopped):
+                isolate_paths(self)
+                hotspot.request_stop()  # an earlier one doesn't hold the service's start back
+                watcher = watch.Watcher(hotspot.StartOptions(wait_sta=30))
+
+                def wait(_seconds: float, stopped: bool = stopped) -> None:
+                    if stopped:
+                        hotspot.request_stop()
+
+                with (
+                    mock.patch.object(watcher, "_wait_for_wifi", side_effect=wait),
+                    mock.patch.object(hotspot, "start", side_effect=hotspot.StopRequested("stopped")) as start,
+                ):
+                    self.assertFalse(watcher._start())
+                self.assertEqual(start.call_args[0][0].automatic, stopped)
+
 
 class IdleStopTests(unittest.TestCase):
     def setUp(self) -> None:

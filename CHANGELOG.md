@@ -144,6 +144,8 @@ All notable changes to this project are documented here. The format follows
   stopped, and removing these packages turns off the start at boot too.
 - The hotspot comes back after sleep on computers where systemd is installed but another init
   system runs, such as Debian with sysvinit.
+- `twinfi stop` holds while the hotspot waits for the WiFi before it starts: at boot, after sleep
+  and after an update. It said that no hotspot was running, and up to 30 seconds later one started.
 - `twinfi enable` works on Alpine: its service asked for one named `NetworkManager`, which is
   `networkmanager` there, so OpenRC refused to start it.
 - Running `install.sh` again to update works on Ubuntu 26.04. It stopped at the panel toggles,

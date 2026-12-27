@@ -254,6 +254,23 @@ class StartTests(ServiceTestCase):
         with mock.patch("twinfi_cli.hw.interfaces.wait_for_sta", side_effect=wait):
             hotspot.start(hotspot.StartOptions(wait_sta=5), [FakeStrategy("a")])
 
+    def test_a_stop_during_the_wait_holds(self) -> None:
+        """After sleep or an update: `twinfi stop` found no hotspot yet, and must not be followed by one."""
+        hotspot.request_stop()  # by the `stop --for-resume` before: it doesn't hold the start back
+
+        def wait(*_: object) -> None:
+            hotspot.request_stop()
+
+        strategy = FakeStrategy("a")
+        opts = hotspot.StartOptions(wait_sta=5, unattended=True)
+        with mock.patch("twinfi_cli.hw.interfaces.wait_for_sta", side_effect=wait):
+            with self.assertRaises(hotspot.StopRequested):
+                hotspot.start(opts, [strategy])
+        self.assertTrue(paths.STOP_REQUEST.exists())
+        with mock.patch("twinfi_cli.hw.interfaces.wait_for_sta", return_value=None):
+            hotspot.start(opts, [strategy])  # nobody stopped it meanwhile
+        self.assertFalse(paths.STOP_REQUEST.exists())
+
 
 class LiveChangeTests(ServiceTestCase):
     """Blocks and speed limits on a running hotspot, and saved in the profile."""
