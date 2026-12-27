@@ -1,5 +1,5 @@
 Name:           twinfi
-Version:        0.16.0
+Version:        0.17.0
 Release:        1
 Summary:        Run a Wi-Fi hotspot while staying connected to Wi-Fi (AP+STA)
 License:        MIT

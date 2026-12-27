@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
 ### Added
 
 - Everyday actions without a password: a switch in the app's settings, or
