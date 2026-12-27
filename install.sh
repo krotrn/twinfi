@@ -35,10 +35,13 @@ uninstall() {
     rm -rf "$LIB" \
            /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io \
            /usr/share/plasma/plasmoids/com.github.twinfi.plasma
-    rm -f "$BIN/twinfi" "$BIN/twinfi-gtk" "$BIN/apsta" \
+    rm -f "$BIN/twinfi" "$BIN/twinfi-everyday" "$BIN/twinfi-gtk" "$BIN/apsta" \
           /etc/systemd/system/twinfi.service \
           /usr/lib/systemd/system-sleep/twinfi-sleep \
           /usr/share/polkit-1/actions/com.github.twinfi.policy \
+          /etc/polkit-1/rules.d/49-twinfi.rules \
+          /etc/polkit-1/localauthority/50-local.d/twinfi.pkla \
+          /etc/twinfi/no-password.json \
           /usr/share/applications/com.github.twinfi.Gtk.desktop \
           /usr/share/metainfo/com.github.twinfi.Gtk.metainfo.xml \
           /usr/share/icons/hicolor/scalable/apps/com.github.twinfi.Gtk.svg \
@@ -86,7 +89,7 @@ install -m644 "$SRC/install.sh" "$LIB/install.sh"  # `twinfi uninstall` runs its
 find "$LIB" -name '__pycache__' -prune -exec rm -rf {} +
 say "✔" "Python packages → $LIB"
 
-launcher() {  # launcher <module>: a command that runs its main()
+launcher() {  # launcher <module> [<function>]: a command that runs it, main() if none is named
     # Not "python3 -m", which would load modules from the current directory, as root too.
     cat <<PY
 #!/usr/bin/env python3
@@ -97,15 +100,17 @@ if not getattr(sys.flags, "safe_path", False):
     del sys.path[0]
 sys.path.insert(0, "$LIB")
 
-from $1 import main
+from $1 import ${2:-main}
 
-sys.exit(main())
+sys.exit(${2:-main}())
 PY
 }
 launcher twinfi_cli.cli > "$BIN/twinfi"
+launcher twinfi_cli.cli run_everyday > "$BIN/twinfi-everyday"
 launcher twinfi_gui.app > "$BIN/twinfi-gtk"
-chmod 755 "$BIN/twinfi" "$BIN/twinfi-gtk"
+chmod 755 "$BIN/twinfi" "$BIN/twinfi-everyday" "$BIN/twinfi-gtk"
 say "✔" "$BIN/twinfi"
+say "✔" "$BIN/twinfi-everyday"
 say "✔" "$BIN/twinfi-gtk"
 # The old name keeps working for now, with a reminder.
 cat > "$BIN/apsta" <<SH

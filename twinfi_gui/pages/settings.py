@@ -104,7 +104,7 @@ PARTS = (
     Part("profiles", "Profiles", "Create and delete sets of settings", "view-list-symbolic"),
     Part("backup", "Backup", "Save every setting to a file, or put one back", "document-save-symbolic"),
     Part("schedule", "Schedule", "Start and stop at set times", "alarm-symbolic"),
-    Part("startup", "Startup and notifications", "Start at boot, the tray and device news", "system-run-symbolic"),
+    Part("startup", "Startup and notifications", "Start at boot, password, tray, device news", "system-run-symbolic"),
     Part("hardware", "Hardware", "What your Wi-Fi card can do", "computer-symbolic"),
 )
 SAVED = "Saved to the active profile. If a change needs a restart of the hotspot, the app offers it."
@@ -409,6 +409,12 @@ class SettingsPage:
         )
         self.autostart.connect("notify::active", self._on_autostart)
         startup.add(self.autostart_row)
+        self.no_password_row, self.no_password = switch_row(
+            "Everyday actions without a password",
+            "Start, stop, pause, block, limits, VPN on or off. Settings still ask",
+        )
+        self.no_password.connect("notify::active", self._on_no_password)
+        startup.add(self.no_password_row)
         self.login_row, self.login = switch_row(
             "Show in the tray at login", "Open this app in the system tray when you log in"
         )
@@ -558,6 +564,7 @@ class SettingsPage:
             self._autostart = autostart
             self.autostart_row.set_sensitive(bool(autostart and autostart.get("init") in AUTOSTART_INITS))
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
+            self.no_password.set_active(data["no_password"])
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False
@@ -741,6 +748,12 @@ class SettingsPage:
             return
         enabled = switch.get_active()
         self.window.run_privileged(self.autostart, lambda: self.window.backend.set_autostart(enabled))
+
+    def _on_no_password(self, switch: Toggle, _pspec: object) -> None:
+        if self._updating:
+            return
+        on = switch.get_active()
+        self.window.run_privileged(self.no_password, lambda: self.window.backend.set_no_password(on))
 
     def _on_login_start(self, switch: Toggle, _pspec: object) -> None:
         try:

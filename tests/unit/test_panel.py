@@ -206,6 +206,17 @@ class HotspotTests(unittest.TestCase):
         """)
         self.assertEqual(got, ["pkexec /usr/bin/twinfi start"])
 
+    def test_without_a_password_where_the_user_turned_that_on(self) -> None:
+        got = self.play(
+            """
+            hotspot.refresh();
+            ran[0].done(0, NO_PASSWORD, '');
+            hotspot.toggle();
+            out(commands().at(-1));
+        """.replace("NO_PASSWORD", repr(json.dumps(documents.status(no_password=True))))
+        )
+        self.assertEqual(got, "pkexec /usr/bin/twinfi-everyday start")
+
     def test_nothing_is_started_before_the_first_status(self) -> None:
         """A running hotspot would be started again."""
         self.assertEqual(self.play("hotspot.refresh(); hotspot.toggle(); out(commands().length);"), 1)

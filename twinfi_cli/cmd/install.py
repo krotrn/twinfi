@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 from .. import __version__
 from ..core import log, output, paths, shell
 from ..core.errors import TwinfiError, UsageError
-from ..services import guard, hotspot, installation, schedule, vpnfiles
+from ..services import guard, hotspot, installation, nopassword, schedule, vpnfiles
 from ..services.installation import Installation, Release
 from .args import Args
 from .service import boot_service_present, disable_boot_service, twinfi_binary
@@ -223,6 +223,7 @@ def cmd_uninstall(args: Args) -> int:
         return 1
     output.blank()
 
+    nopassword.remove()  # the rule would wait for the next install
     if schedule.remove():  # first, so its timer can't start the hotspot again
         output.ok("Removed the hotspot's schedule.")
     hotspot.request_stop()  # twinfi.service's watcher must not restart it meanwhile

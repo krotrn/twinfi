@@ -3,7 +3,8 @@
 Keeping the GUI a client of the CLI means one implementation of every
 operation and one privilege boundary: privileged calls run
 ``pkexec /path/to/twinfi <args>`` (covered by the com.github.twinfi.manage
-polkit action), never a root shell. Secrets travel over stdin, never argv.
+polkit action), never a root shell. Once `twinfi no-password on` lets this user do
+the everyday ones without a password, those run ``twinfi-everyday`` instead. Secrets travel over stdin, never argv.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import threading
 from dataclasses import dataclass
 from typing import IO, Callable, List, Mapping, Optional, Sequence, Tuple
 
+from twinfi_cli.config.everyday import is_everyday
 from twinfi_cli.schema import ConfigJson, Detect, Join, PersonJson, PhoneJson, SlowJson, Status, UsageDays, conforms
 
 TWINFI = shutil.which("twinfi") or "/usr/bin/twinfi"
@@ -196,6 +198,8 @@ class StatusReader:
 class TwinfiBackend:
     def __init__(self, twinfi: str = TWINFI):
         self.twinfi = twinfi
+        self._everyday = f"{twinfi}-everyday"
+        self._no_password = False  # from the last status
         self._reader = StatusReader(twinfi)
 
     def available(self) -> bool:
@@ -223,7 +227,10 @@ class TwinfiBackend:
         data = self._reader.read()
         if data is None:
             data = self._json("status", "--json")
-        return data if conforms(data, Status) else None
+        if not conforms(data, Status):
+            return None
+        self._no_password = data["no_password"] and os.access(self._everyday, os.X_OK)
+        return data
 
     def detect(self) -> Optional[Detect]:
         data = self._json("detect", "--json")
@@ -268,7 +275,8 @@ class TwinfiBackend:
         timeout: float = 120,
         heard: Optional[Heard] = None,
     ) -> Result:
-        argv = ["pkexec", self.twinfi, *args]
+        program = self._everyday if self._no_password and is_everyday(args) else self.twinfi
+        argv = ["pkexec", program, *args]
         try:
             proc = _run(argv, stdin, timeout) if heard is None else _run_heard(argv, stdin, timeout, heard)
         except FileNotFoundError:
@@ -666,6 +674,11 @@ class TwinfiBackend:
 
     def remove_schedule(self) -> Result:
         return self.privileged("schedule", "off", success="Schedule removed.", timeout=SCHEDULE_TIMEOUT)
+
+    def set_no_password(self, on: bool) -> Result:
+        """For this user: polkit tells twinfi whose password it was, or who asked."""
+        text = "Everyday actions don't ask for the password." if on else "Every action asks for the password again."
+        return self.privileged("no-password", "on" if on else "off", success=text)
 
     def set_autostart(self, enabled: bool) -> Result:
         if enabled:

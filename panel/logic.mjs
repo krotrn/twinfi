@@ -4,19 +4,21 @@
 
 // The one the polkit rule names, not the first in $PATH. install.sh puts its prefix here.
 const TWINFI = '/usr/bin/twinfi';
+const EVERYDAY = '/usr/bin/twinfi-everyday';  // after `twinfi no-password on`, polkit doesn't ask for it
 
 const APP = 'com.github.twinfi.Gtk';
 const UNAVAILABLE = 'Status unavailable';
 const WORKING = {start: 'Starting…', stop: 'Stopping…'};
 const FAILED = {start: "Couldn't start the hotspot", stop: "Couldn't stop the hotspot"};
 
-// What `twinfi status --json` said: {on, name, devices}, or null if it can't be read.
+// What `twinfi status --json` said: {on, name, devices, asks}, or null if it can't be read.
 export function readStatus(code, stdout) {
     try {
-        const {active, hotspot, clients} = JSON.parse(stdout);
+        const {active, hotspot, clients, no_password} = JSON.parse(stdout);
         if (code !== 0 || typeof active !== 'boolean')
             return null;
-        return active ? {on: true, name: hotspot.ssid, devices: clients.length} : {on: false};
+        const asks = no_password !== true;
+        return active ? {on: true, name: hotspot.ssid, devices: clients.length, asks} : {on: false, asks};
     } catch (e) {
         return null;
     }
@@ -128,7 +130,7 @@ export class Hotspot {
         this._busy = action;
         this._acting = true;
         this._draw();
-        this._run(['pkexec', TWINFI, action], (code, stdout, stderr) => {
+        this._run(['pkexec', this._status.asks ? TWINFI : EVERYDAY, action], (code, stdout, stderr) => {
             this._acting = false;
             const why = failure(code, stdout, stderr);
             if (why && !this._closed)

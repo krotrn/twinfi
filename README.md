@@ -816,7 +816,15 @@ stay off until you turn them on:
 </p>
 
 Starting, stopping and changing settings ask for your password through
-polkit. It's remembered for a few minutes, so you aren't asked on every click.
+polkit. It's remembered for a few minutes while the app stays open.
+
+**Without a password.** *Settings → Startup → Everyday actions without a password*, or
+`sudo twinfi no-password on`, stops asking you for starting and stopping, pausing,
+blocking and naming devices, their limits, groups, blocked sites, switching profiles, and the VPN
+on or off. It is off until you turn it on, and holds only for you, while you are logged in at
+this computer: not over SSH, and not for other users. Any program you run can then do these
+things too. Settings, passwords, new VPNs, forwarded ports, backups, updates and uninstalling
+always ask. `sudo twinfi no-password off` asks for everything again.
 
 **Requirements.** The packages above install everything. From source, install
 your distribution's GTK bindings:

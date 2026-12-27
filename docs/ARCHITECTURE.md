@@ -629,7 +629,16 @@ runs `pkexec /usr/bin/twinfi <args>` in a thread, shows the outcome as a toast
 and refreshes. Only one privileged action runs at a time. Secrets (new
 passwords, the password fetched for Share) travel over stdin and stdout,
 never argv. The polkit action `com.github.twinfi.manage` (`auth_admin_keep`)
-names twinfi in the prompt and remembers authentication for a few minutes.
+names twinfi in the prompt and remembers authentication for a few minutes, for as long as
+the app runs.
+
+**Without a password.** Whoever turns `twinfi no-password` on does the everyday actions without one.
+polkit decides by program, not by its arguments (0.105, on Ubuntu 22.04, can't even tell the first
+one), so these have a program of their own, `twinfi-everyday`, with an action of its own,
+`com.github.twinfi.everyday`. As root it runs only what `config/everyday.py` lists, word by word;
+the app reads the same list to choose the program. `services/nopassword.py` writes the rule that says yes
+to that action for one user in a local, active session, and `no_password` in the status tells the app.
+What shows a password, reads a file, opens a port or changes settings must not be added to the list.
 
 **System tray.** `libayatana-appindicator` is built on GTK 3 and can't load
 next to GTK 4, so `tray/` implements the two D-Bus interfaces itself, one

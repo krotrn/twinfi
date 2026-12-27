@@ -1764,6 +1764,29 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.b.text("detect"), "nope")
             self.assertIsNone(self.b.status())
 
+    def test_everyday_actions_without_a_password(self) -> None:
+        """Only once the user turned that on, only those, and only where the program for them is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            twinfi, everyday = Path(tmp) / "twinfi", Path(tmp) / "twinfi-everyday"
+            b = backend.TwinfiBackend(str(twinfi))
+
+            def program(act: Callable[[], object], no_password: bool) -> str:
+                status = json.dumps(documents.status(no_password=no_password))
+                with mock.patch.object(subprocess, "run", return_value=completed(out=status)) as run:
+                    b.status()
+                    act()
+                    return str(run.call_args[0][0][1])
+
+            self.assertEqual(program(b.stop, True), str(twinfi))  # an older install: no such program
+            everyday.touch(0o755)
+            self.assertEqual(program(b.stop, True), str(everyday))
+            self.assertEqual(program(lambda: b.pause("tv"), True), str(everyday))
+            self.assertEqual(program(lambda: b.rename("aa:bb:cc:dd:ee:ff", "-Mia"), True), str(everyday))
+            self.assertEqual(program(b.turn_off_vpn, True), str(everyday))
+            for asks in (b.secrets, b.generate_password, b.make_backup, lambda: b.start(ssid="New")):
+                self.assertEqual(program(asks, True), str(twinfi))
+            self.assertEqual(program(b.stop, False), str(twinfi))
+
     def test_command_shapes(self) -> None:
         with mock.patch.object(subprocess, "run", return_value=completed()) as run:
             commands: List[Tuple[Callable[[], backend.Result], List[str]]] = [
@@ -1784,6 +1807,8 @@ class BackendTests(unittest.TestCase):
                 (lambda: self.b.rename("aa", ""), ["clients", "name", "--", "aa"]),
                 (lambda: self.b.set_autostart(True), ["enable"]),
                 (lambda: self.b.set_autostart(False), ["disable"]),
+                (lambda: self.b.set_no_password(True), ["no-password", "on"]),
+                (lambda: self.b.set_no_password(False), ["no-password", "off"]),
                 (lambda: self.b.stop(), ["stop"]),
                 (lambda: self.b.restart(), ["restart"]),
                 (

@@ -24,6 +24,7 @@ class LauncherTests(unittest.TestCase):
         function = re.search(r"^launcher\(\) \{.*?^\}$", script, re.MULTILINE | re.DOTALL)
         assert function is not None, "install.sh has no launcher function"
         self.assertRegex(script, r'(?m)^launcher twinfi_cli\.cli > "\$BIN/twinfi"$')
+        self.assertRegex(script, r'(?m)^launcher twinfi_cli\.cli run_everyday > "\$BIN/twinfi-everyday"$')
         self.assertRegex(script, r'(?m)^launcher twinfi_gui\.app > "\$BIN/twinfi-gtk"$')
         with tempfile.TemporaryDirectory() as tmp:
             command, here = Path(tmp) / "twinfi", Path(tmp) / "downloads"
@@ -43,7 +44,23 @@ class LauncherTests(unittest.TestCase):
             command.write_text(wrote.stdout)
             command.chmod(0o755)
             result = subprocess.run([command, "--version"], cwd=here, capture_output=True, text=True, check=False)
+            wrote = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'LIB="$1"\n{function.group()}\nlauncher twinfi_cli.cli run_everyday',
+                    "bash",
+                    str(ROOT),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            command.write_text(wrote.stdout)
+            refused = subprocess.run([command, "--version"], cwd=here, capture_output=True, text=True, check=False)
         self.assertEqual((result.stdout.strip(), result.stderr), (f"twinfi {__version__}", ""))
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("needs the password", refused.stderr)
 
     def test_the_hardware_check_reads_json_with_the_real_module(self) -> None:
         """It runs as root too, and "python3 -c" looks in the current directory first."""

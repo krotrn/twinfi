@@ -177,6 +177,14 @@ def _phone_arguments(p: argparse.ArgumentParser) -> None:
     actions.add_parser("serve")  # what the watcher runs
 
 
+def _no_password_arguments(p: argparse.ArgumentParser) -> None:
+    actions = p.add_subparsers(dest="action")
+    actions.add_parser("show", help="Who isn't asked (default)")
+    for name, does in (("on", "Don't ask any more"), ("off", "Ask again")):
+        c = actions.add_parser(name, help=does)
+        c.add_argument("username", metavar="USER", nargs="?", help="whom (default: who runs this)")
+
+
 def _vpn_arguments(p: argparse.ArgumentParser) -> None:
     _json_option(p)
     actions = p.add_subparsers(dest="action")
@@ -438,6 +446,13 @@ COMMANDS: Tuple[Command, ...] = (
     ),
     # Its settings are files of their own: turning it off must work when the others are lost.
     Command("phone", "Control the hotspot from your phone", "phone:cmd_phone", _phone_arguments, changes=_never),
+    Command(
+        "no-password",
+        "Do everyday actions in the app without typing the password",
+        "nopassword:cmd_no_password",
+        _no_password_arguments,
+        changes=_never,
+    ),
     Command(
         "vpn",
         "Send devices through a VPN of this computer, or not at all",

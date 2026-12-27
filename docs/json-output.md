@@ -75,6 +75,7 @@ ends when its input does.
     {"name": "wlo1", "mac": "e4:…", "phy": "phy0", "type": "managed", "state": "UP", "connected_ssid": "Home"}
   ],
   "autostart": {"init": "systemd", "enabled": true, "running": true},
+  "no_password": false,
   "schedule": {"on": "08:00", "off": "23:00", "days": "mon-fri"},
   "config": {
     "active_profile": "default",
@@ -138,6 +139,7 @@ ends when its input does.
 | `idle_stop_at` | With `idle_stop` set and no device connected, when the watcher will stop the hotspot unless one connects (ISO 8601, UTC); else `null`. |
 | `interfaces`  | WiFi interfaces. `type` is the nl80211 interface type (`managed`, `AP`, …). |
 | `autostart`   | `init` is `systemd`, `openrc`, `runit` or `unknown`. `enabled`/`running` are `null` when unknown. |
+| `no_password` | Whether `twinfi no-password` is on for the user who asks: everyday actions then run with `pkexec twinfi-everyday`, without a password. |
 | `schedule`    | When the hotspot starts and stops by itself, as in [`schedule --json`](#twinfi-schedule---json), or `null`. |
 | `total_cap_bytes`, `total_cap_used_bytes` | The `total_cap`, and what all devices together used of it: since the start, or since midnight with `data_cap_period=daily`. `null` while the hotspot is off or without a cap; the second also when it isn't known. |
 | `ad_list` | How many names the ad list on this computer has and when it was downloaded, or `null` if it wasn't. Ads are blocked if `config.block_ads` is `true` too. |
