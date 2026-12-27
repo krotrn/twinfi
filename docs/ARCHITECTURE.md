@@ -781,10 +781,13 @@ actions, the tray's D-Bus methods) instead of if/elif chains.
   what devices may do (joining, blocking, limits, times, sites, ports, guests),
   a VPN with real servers, the page for phones, the boot service, watcher and
   schedule, sleep, firewalld, an update from the latest release, OpenRC and runit in
-  containers of Alpine and Void, and a hotspot next to a Wi-Fi connection by every method,
+  containers of Alpine and Void, the packages and programs of Debian, Fedora, openSUSE
+  and Arch in containers of those (`packages.yml`), and a hotspot next to a Wi-Fi connection by every method,
   and check that stop leaves the computer as it was. Skipped unless
   `TWINFI_RUNTIME=1`; the CI workflow `runtime.yml` runs them on every pull
   request, in jobs side by side, with twinfi installed by `install.sh`. `tests/runtime/README.md` says how to run them on your computer.
+  `weekly.yml` runs everything once a week, also on ARM, with a hotspot that runs for
+  hours (`test_soak_runtime.py`) and mutation tests of a few modules.
   A bug they find gets a unit test too, so `make check` keeps it covered.
 
 Run `make test`, `make coverage`, `make typecheck` or `make gui-smoke`

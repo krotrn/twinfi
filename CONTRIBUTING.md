@@ -71,7 +71,8 @@ make mutate MODULE=twinfi_cli/net/usage.py TESTS=tests.unit.test_usage
 make mutate MODULE=twinfi_cli/services/watch.py TESTS=tests.unit.test_watch ARGS="--limit 40"  # a sample: quicker
 ```
 
-It works on temporary copies, never your checkout, and isn't part of CI. Some
+It works on temporary copies, never your checkout. Pull requests don't run it: the
+Weekly workflow does, for five modules at a time, and lists them in its summary. Some
 of what it lists makes no difference to the program; add a test where it does.
 Use it with unit tests and without root. `python scripts/mutate.py --help` has
 the options.
@@ -235,3 +236,6 @@ the update.
 
 - **Dependabot** proposes updates to GitHub Actions and the dev tools weekly.
 - **CodeQL** scans the Python code and the workflows on every PR and weekly.
+- **Weekly** runs every check once more, on Sundays, since distributions and tools change without
+  a commit here. It adds what takes too long for a PR: the runtime tests on ARM, a hotspot that runs
+  for five hours, and mutation tests. *Actions → Weekly → Run workflow* starts it at any time.

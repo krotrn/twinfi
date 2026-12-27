@@ -133,6 +133,9 @@ jobs:
           test -f /usr/share/gnome-shell/extensions/twinfi@krotrn.github.io/extension.js
           test -f /usr/share/plasma/plasmoids/com.github.twinfi.plasma/metadata.json
           python3 -c "import twinfi_gui.backend, twinfi_gui.helpers"
+          apt-get purge -y twinfi
+          test ! -e /usr/bin/twinfi
+          test ! -e /usr/lib/python3/dist-packages/twinfi_cli
 
   rpm:
     name: Build Fedora/openSUSE package
@@ -258,6 +261,64 @@ jobs:
           PYTHONPATH=/usr/share/twinfi python3 -c "import twinfi_gui.app"
           twinfi uninstall --yes
           test ! -e /usr/share/twinfi
+
+  # Installing, updating (from the latest release too) and removing it while a hotspot runs, and that hotspot with
+  # the distribution's own hostapd, dnsmasq and nftables: in a container that systemd starts, on virtual radios.
+  package-runtime:
+    name: Hotspot on ${{ matrix.name }}
+    needs: [arch, deb, rpm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian 13
+            distribution: debian
+            package: deb-package
+          - name: Fedora (latest)
+            distribution: fedora
+            package: rpm-package
+          - name: openSUSE Tumbleweed
+            distribution: opensuse
+            package: rpm-package
+          - name: Arch Linux
+            distribution: arch
+            package: arch-package
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.package }}
+          path: built
+
+      - name: Get the latest release's packages
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --dir release
+          (cd release && sha256sum --check --ignore-missing SHA256SUMS)
+          mkdir -p packages/old
+          find built -type f -name 'twinfi[-_]*' -exec cp {} packages/ \;
+          cp release/* packages/old/
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Get the kernel's virtual radios
+        run: |
+          if ! modinfo mac80211_hwsim >/dev/null 2>&1; then  # as on Ubuntu 24.04
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)"
+          fi
+
+      - name: Test the package and a hotspot
+        run: |
+          sudo PACKAGES=packages tests/runtime/init/run.sh ${{ matrix.distribution }} \
+            tests.runtime.test_package_runtime \
+            tests.runtime.test_hotspot_runtime.HotspotTest \
+            tests.runtime.test_hotspot_runtime.GuestNetworkTest \
+            tests.runtime.test_hotspot_runtime.SpeedLimitTest
 
   nix:
     name: Build Nix package and test it on NixOS

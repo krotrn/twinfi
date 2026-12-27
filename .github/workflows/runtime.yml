@@ -14,18 +14,24 @@ on:
   pull_request:
     paths-ignore: ["**.md", "docs/**", "docs-theme/**"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      runner:
+        description: The computer to run on, such as ubuntu-24.04-arm
+        type: string
+        default: ubuntu-latest
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-${{ github.workflow }}-${{ github.ref }}
+  group: runtime-${{ github.workflow }}-${{ inputs.runner }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   hwsim:
     name: Runtime (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 20
     # Each on a computer of its own, all at once, and all about as long: fewer would take longer than the
     # packages' builds, more would only wait for a free runner. test_runtime_jobs.py checks that every
@@ -55,6 +61,9 @@ jobs:
           - name: Wi-Fi and firewalld
             tests: modes.WifiTest modes.ManagedWifiTest modes.FiveGhzTest modes.NetworkManagerTest system.FirewalldTest
             packages: network-manager firewalld
+          - name: iwd
+            tests: modes.IwdTest
+            packages: network-manager iwd
           - name: two channels
             tests: modes.OwnChannelTest
             channels: "2"
@@ -79,7 +88,7 @@ jobs:
             hostapd dnsmasq-base wpasupplicant iw nftables iptables iproute2 curl busybox bind9-dnsutils \
             wireless-regdb $PACKAGES
           # Off until a test starts them.
-          sudo systemctl stop firewalld NetworkManager 2>/dev/null || true
+          sudo systemctl stop firewalld NetworkManager iwd 2>/dev/null || true
         env:
           PACKAGES: ${{ matrix.packages }}
 
@@ -155,7 +164,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: runtime-logs-${{ strategy.job-index }}
+          name: runtime-logs-${{ inputs.runner || 'ubuntu-latest' }}-${{ strategy.job-index }}
           path: runtime-logs/
           if-no-files-found: ignore
 
@@ -167,7 +176,7 @@ jobs:
   # computer's virtual radios.
   init:
     name: Runtime (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
