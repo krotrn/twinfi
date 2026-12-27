@@ -464,9 +464,12 @@ class Watcher:
         patience = max(self.opts.wait_sta, rejoin.JOIN_SECONDS if self.rejoin.leaving else 0.0)
         self.rejoin.leaving = False
         if patience:
+            stop_before = hotspot.last_stop()
             self._wait_for_wifi(patience)
             if self.stop_event.is_set():
                 return False
+            if hotspot.last_stop() not in (None, stop_before):
+                self.opts = dataclasses.replace(self.opts, automatic=True)  # `twinfi stop` meanwhile: it holds
         wifi = self.rejoin.ssid
         if wifi is None and self.started is None and self.opts.wait_sta:
             wifi = ""  # it waited for one: should that come later, it is welcome
