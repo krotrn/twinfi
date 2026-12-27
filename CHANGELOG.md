@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
 ### Added
 
 - The page for phones shares the Wi-Fi: the hotspot's name, password and QR code, after the page's
