@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import time
 from dataclasses import dataclass
@@ -84,6 +85,17 @@ def _pid_matches(pid: int, name: str) -> bool:
     return any(os.path.basename(a.decode(errors="replace")) == name for a in argv[:2] if a)
 
 
+def _is_exiting(pid: int) -> bool:
+    """Its command line goes first, what it had open only later; a zombie has nothing left."""
+    try:
+        if Path(f"/proc/{pid}/cmdline").read_bytes():
+            return False
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return not re.search(r"^State:\s*[ZX]", status, re.MULTILINE)
+
+
 class PidfileSupervisor:
     kind = "pidfile"
 
@@ -104,11 +116,12 @@ class PidfileSupervisor:
             try:
                 os.kill(pid, signal.SIGTERM)
                 for _ in range(150):
-                    if not _pid_matches(pid, d.name):
+                    if not _pid_matches(pid, d.name) and not _is_exiting(pid):
                         break
                     time.sleep(0.02)
                 else:
-                    os.kill(pid, signal.SIGKILL)
+                    if _pid_matches(pid, d.name):
+                        os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass  # it exited on its own between the check and the signal
         fsutil.remove(d.pidfile)

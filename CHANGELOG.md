@@ -18,7 +18,6 @@ All notable changes to this project are documented here. The format follows
   stays where you put it meanwhile, and what you click next waits its turn instead of being refused.
 - Commands start faster, `twinfi status` by a sixth, and with firewalld a change asks it once whether
   it runs instead of up to three times.
-
 - The app reads the status from one `twinfi status --serve` that stays running while it is open,
   instead of starting a `twinfi` each time. It looks every two seconds instead of five.
 
@@ -29,6 +28,8 @@ All notable changes to this project are documented here. The format follows
   the running hotspot, which devices saw but couldn't join until it was started again.
 - Where systemd-networkd is set to configure every interface, or every Wi-Fi one, it could take the
   hotspot's address away right after a start: devices joined, but got no address.
+- Without systemd, stopping the hotspot didn't wait until hostapd and dnsmasq had let go of everything,
+  so that a start right after it could fail.
 - The app could show the old state for five more seconds after an action, if its regular refresh was
   under way when the action ended.
 - `--password-stdin` asks for the password it sets: the guest network's, a person's or the page for
