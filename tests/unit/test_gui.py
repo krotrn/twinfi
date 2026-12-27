@@ -1770,8 +1770,8 @@ class BackendTests(unittest.TestCase):
             twinfi, everyday = Path(tmp) / "twinfi", Path(tmp) / "twinfi-everyday"
             b = backend.TwinfiBackend(str(twinfi))
 
-            def program(act: Callable[[], object], no_password: bool) -> str:
-                status = json.dumps(documents.status(no_password=no_password))
+            def program(act: Callable[[], object], without_asking: bool) -> str:
+                status = json.dumps(documents.status(without_asking=without_asking))
                 with mock.patch.object(subprocess, "run", return_value=completed(out=status)) as run:
                     b.status()
                     act()

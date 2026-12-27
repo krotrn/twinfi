@@ -564,7 +564,7 @@ class SettingsPage:
             self._autostart = autostart
             self.autostart_row.set_sensitive(bool(autostart and autostart.get("init") in AUTOSTART_INITS))
             self.autostart.set_active(bool(autostart and autostart.get("enabled")))
-            self.no_password.set_active(data["no_password"])
+            self.no_password.set_active(data["without_asking"])
             self._sync_schedule(data.get("schedule"), bool(autostart and autostart.get("init") == "systemd"))
         finally:
             self._updating = False

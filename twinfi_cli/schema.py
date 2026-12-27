@@ -472,7 +472,7 @@ class Status(TypedDict):
     vpns: List[TunnelJson]  # the VPN connections of this computer
     interfaces: List[InterfaceJson]
     autostart: AutostartJson
-    no_password: bool  # the user who asks does everyday actions with twinfi-everyday, without a password
+    without_asking: bool  # the user who asks does everyday actions with twinfi-everyday, without a password
     schedule: ScheduleJson
     config: StatusConfig
 

@@ -269,7 +269,7 @@ def status(
     vpns: Sequence[TunnelJson] = (),
     interfaces: Sequence[InterfaceJson] = (),
     autostart: Optional[AutostartJson] = None,
-    no_password: bool = False,
+    without_asking: bool = False,
     schedule: ScheduleJson = None,
     config: Optional[StatusConfig] = None,
     stale: bool = False,
@@ -291,7 +291,7 @@ def status(
         "vpns": list(vpns),
         "interfaces": list(interfaces),
         "autostart": autostart if autostart is not None else _unknown_autostart(),
-        "no_password": no_password,
+        "without_asking": without_asking,
         "schedule": schedule,
         "config": config if config is not None else status_config(),
     }

@@ -1499,7 +1499,7 @@ def check_no_password(app: Adw.Application, out: Path) -> None:
     page.no_password.set_active(True)
     pump(0.5)
     assert backend.ran("no-password") == ("no-password", "on"), backend.commands
-    status["no_password"] = True
+    status["without_asking"] = True
     count = len(backend.commands)
     win.refresh()
     pump(0.5)
