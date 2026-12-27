@@ -42,6 +42,28 @@ class PidfileSupervisorTests(unittest.TestCase):
             self.assertFalse(sup.running(d))
             self.assertFalse(pidfile.exists())
 
+    def test_stop_waits_until_it_has_let_go_of_everything(self) -> None:
+        """An exiting process has no command line any more, but still its sockets."""
+        states = iter(["R (running)", "D (disk sleep)", "Z (zombie)"])
+        looked: List[str] = []
+
+        def read_text(path: Path, *_args: object, **_kwargs: object) -> str:
+            if path.name != "status":
+                return "4242"  # the pidfile
+            looked.append(next(states))
+            return f"Name:\thostapd\nState:\t{looked[-1]}\n"
+
+        command_lines = iter([b"hostapd\0", b"hostapd\0"])
+        with (
+            mock.patch.object(Path, "read_text", read_text),
+            mock.patch.object(Path, "read_bytes", lambda _path: next(command_lines, b"")),
+            mock.patch("time.sleep"),
+            mock.patch("os.kill") as sent,
+        ):
+            supervisor.PidfileSupervisor().stop(supervisor.Daemon("hostapd", [], [], Path("/nowhere/d.pid")))
+        self.assertEqual(looked, ["R (running)", "D (disk sleep)", "Z (zombie)"], "it didn't wait for the end")
+        sent.assert_called_once_with(4242, signal.SIGTERM)
+
     def test_pidfile_pointing_at_other_process_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             pidfile = Path(td) / "d.pid"
