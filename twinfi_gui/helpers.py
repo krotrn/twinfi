@@ -1685,6 +1685,13 @@ def desktop_exec_arg(arg: str) -> str:
 NIX_STORE = "/nix/store/"
 
 
+def restart_command(started_as: str, hidden: bool) -> Optional[List[str]]:
+    """What starts this app again after an update; None if it can't be found."""
+    app = shutil.which(started_as) if started_as.endswith("twinfi-gtk") else None  # not `python3 -m twinfi_gui`
+    app = app or shutil.which(_lasting_app())
+    return [app, *(["--background"] if hidden else [])] if app else None
+
+
 def _lasting_app() -> str:
     """Where the app is found at the next login too. In the Nix store, which comes first in the PATH of
     an app from there, is only this version: an update leaves it behind."""

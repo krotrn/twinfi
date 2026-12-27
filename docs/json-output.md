@@ -21,6 +21,7 @@ ends when its input does.
 
 ```json
 {
+  "version": "0.17.0",
   "active": true,
   "stale": false,
   "settings_lost": false,
@@ -130,6 +131,7 @@ ends when its input does.
 
 | Key           | Meaning |
 | ------------- | ------- |
+| `version`     | twinfi's own version. |
 | `active`      | A hotspot is running and healthy. |
 | `stale`       | A hotspot was recorded but is gone (crash, driver reset). The next `start` cleans it up. |
 | `settings_lost` | `config.json` is damaged, or gone after a hotspot that kept devices to a VPN: no hotspot starts by itself until the settings are restored or someone starts one. |

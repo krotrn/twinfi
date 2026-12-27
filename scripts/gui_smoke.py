@@ -1512,6 +1512,48 @@ def check_no_password(app: Adw.Application, out: Path) -> None:
     pump(0.2)
 
 
+def check_update(app: Adw.Application, out: Path) -> None:
+    """twinfi was updated: the open window offers a restart, a hidden one restarts, neither while something runs."""
+    restarts: List[bool] = []
+
+    def restart(hidden: bool) -> bool:
+        restarts.append(hidden)
+        return True
+
+    backend = FakeBackend(smoke_status(None), DETECT_OK)
+    win = TwinfiWindow(app, backend, restart)
+    win.present()
+    pump(0.8)
+    assert not win.update_notice.widget.get_reveal_child(), "an update offered without one"
+    backend.updated_to = "99.0"
+    win.refresh()
+    pump(0.8)
+    assert win.update_notice.widget.get_reveal_child() and not restarts, restarts
+    assert "99.0" in win.update_notice.text.get_text(), win.update_notice.text.get_text()
+    screenshot(win, out / "updated.png")
+
+    backend.goes_on.clear()
+    win.run_privileged(None, lambda: (backend.goes_on.wait(5), Result(True, ""))[1])
+    win.update_notice.button.emit("clicked")
+    pump(0.3)
+    assert not restarts and not win.update_notice.button.get_sensitive(), "restarted while something runs"
+    backend.goes_on.set()
+    pump(0.8)
+    assert restarts == [False], restarts
+    win.close()
+
+    win = TwinfiWindow(app, backend, restart)  # never shown: in the tray
+    pump(0.8)
+    assert restarts == [False, True], restarts
+    win.close()
+
+    win = TwinfiWindow(app, backend, lambda _hidden: False)  # nothing to start is found
+    pump(0.8)
+    assert not win.update_notice.button.get_visible() and "Quit" in win.update_notice.text.get_text()
+    win.close()
+    pump(0.2)
+
+
 def check_save_offered(page: SettingsPage) -> None:
     """Save lights up with a change on its own page only, and goes out when it's undone."""
     network, radio = page.save_buttons["network"], page.save_buttons["radio"]
@@ -2400,6 +2442,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("device data caps", lambda: check_device_caps(app, out)),
         ("schedule", lambda: check_schedule(app, out)),
         ("no-password", lambda: check_no_password(app, out)),
+        ("update", lambda: check_update(app, out)),
         ("setup guide", lambda: check_guide(app, out)),
         ("join notifications", lambda: check_joins(app)),
         ("keyboard shortcuts", lambda: check_shortcuts(app, out)),

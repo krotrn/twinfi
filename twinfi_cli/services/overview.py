@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
+from .. import __version__
 from .. import state as state_store
 from ..config import model, store
 from ..config.groups import with_groups
@@ -126,6 +127,7 @@ def status() -> Status:
     connected = [client.to_dict() for client in found]
     cap, cap_used = total_cap(config, live, counted, connected) if live else (None, None)
     return {
+        "version": __version__,
         "active": live is not None,
         "stale": st is not None and live is None,
         "settings_lost": store.needs_someone(),

@@ -222,6 +222,7 @@ omit = [
   "twinfi_gui/tray/bus.py",
   "twinfi_gui/tray/item.py",
   "twinfi_gui/tray/pixmaps.py",
+  "twinfi_gui/updated.py",
   "twinfi_gui/window.py",
   "twinfi_gui/pages/*",
 ]
