@@ -6,7 +6,8 @@ starts hostapd, dnsmasq and NAT on a virtual WiFi radio of the kernel's
 namespace of its own) join it with wpa_supplicant, get addresses and reach a
 fake internet behind a veth pair. CI runs them on every pull request
 (`.github/workflows/runtime.yml`), in jobs that run at the same time; a new test
-class goes into one of them (`tests/unit/test_runtime_jobs.py` checks that).
+class goes into one of them (`tests/unit/test_runtime_jobs.py` checks that). Once a week
+(`weekly.yml`) they run on an ARM computer as well.
 
 `test_hotspot_runtime.py`:
 
@@ -64,6 +65,17 @@ phone and lets it go on; another device, a guest and the network outside can't o
 A hotspot stays up through it, is still brought back when its interface goes, and stops whole; names,
 blocked devices, the password and the boot service are as before.
 
+`test_package_runtime.py`: `PackageTest`: the package of Debian, Fedora, openSUSE and Arch, in a container that
+systemd starts there. Installing it turns nothing on; an update, from the latest release too, brings back the
+hotspot that ran, and only that; removing it ends everything but keeps the settings. Together with some of
+the tests above it also tries the distribution's own hostapd, dnsmasq and nftables. With a directory that has
+the package, and the latest release's in `old/`:
+`sudo PACKAGES=DIRECTORY tests/runtime/init/run.sh debian tests.runtime.test_package_runtime`.
+
+`test_soak_runtime.py`: `SoakTest`: phones join, use the hotspot and leave, over and over, for `TWINFI_RT_SOAK`
+minutes (default 10; 300 once a week). twinfi, hostapd and dnsmasq may not grow, nor their open files,
+the firewall's rules and the files in `/run/twinfi`, and nothing may have started again.
+
 `test_init_runtime.py`: `InitServiceTest`: `twinfi enable` without systemd, with OpenRC on Alpine and
 runit on Void. The service starts the hotspot, brings it back, leaves a stopped one alone, and goes
 without ending it; pm-utils' sleep hook. `init/run.sh` runs it in a container of the distribution,
@@ -75,6 +87,7 @@ which its own init starts and which uses this computer's network and radios (nee
 | Test | What it checks |
 | ---- | -------------- |
 | `WifiTest` | One card, one channel: the hotspot shares the Wi-Fi's, phones reach the internet through it, and when the router changes its channel both follow. |
+| `IwdTest` | The Wi-Fi is joined by iwd, not wpa_supplicant, by itself and for NetworkManager: a hotspot next to it, which neither ends the other. |
 | `OwnChannelTest` | A card for two channels (`TWINFI_LAB_CHANNELS=2`): a hotspot on a channel of its own, with hostapd and with Wi-Fi Direct. |
 | `FiveGhzTest` | A hotspot on 5 GHz, 20 and 80 MHz wide. |
 | `NetworkManagerTest` | NetworkManager's own hotspot, on an interface of its own and on the card itself. |
