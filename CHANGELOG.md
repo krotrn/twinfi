@@ -6,8 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The app answers a click at once: what you clicked shows a spinner until its result does, a switch
+  stays where you put it meanwhile, and what you click next waits its turn instead of being refused.
+
 ### Fixed
 
+- The app could show the old state for five more seconds after an action, if its regular refresh was
+  under way when the action ended.
 - `--password-stdin` asks for the password it sets: the guest network's, a person's or the page for
   phones' was called the hotspot's.
 

@@ -1228,15 +1228,16 @@ class StatusCard(NamedTuple):
     badge: Badge
 
 
-def status_card(data: Optional[Status], busy: bool = False) -> StatusCard:
-    """The running network's name, or that there is none; ``data`` None: twinfi couldn't be run."""
+def status_card(data: Optional[Status], doing: str = "") -> StatusCard:
+    """The running network's name, or that there is none; ``data`` None: twinfi couldn't be run.
+    ``doing``: what is being done to the hotspot, such as "Starting…"."""
     title, subtitle, icon = hero_text(data)
     hotspot = data["hotspot"] if data else None
     badge = Badge("On", "success") if hotspot else Badge("Off") if data else Badge("Unavailable", "warning")
     if data and hotspot:
         stops = units.clock(data["idle_stop_at"])
         title, subtitle = hotspot["ssid"], f"Stops at {stops} unless a device connects" if stops else ""
-    return StatusCard(title, subtitle, icon, Badge("Working…") if busy else badge)
+    return StatusCard(title, subtitle, icon, Badge(doing) if doing else badge)
 
 
 class StatTile(NamedTuple):

@@ -41,11 +41,11 @@ class BackupPage:
         def keep() -> None:
             self.window.save_file(f"twinfi-backup-{date.today().isoformat()}.json", made[-1].stdout, private=True)
 
-        self.window.run_privileged(work, keep)
+        self.window.run_privileged(self.save, work, keep)
 
     def _restore(self) -> None:
         self.window.open_file(
             lambda text: self.window.run_privileged(
-                lambda: self.window.backend.restore_backup(text), undo=self.window.backend.undo_restore
+                self.restore, lambda: self.window.backend.restore_backup(text), undo=self.window.backend.undo_restore
             )
         )

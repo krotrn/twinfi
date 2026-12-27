@@ -27,11 +27,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Type, TypeVar, cast
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -729,6 +730,74 @@ def check_clipboard() -> None:
     while not read and time.monotonic() < deadline:
         pump(0.05)
     assert read == ["Smoke Test network"], read
+
+
+class SlowBackend(FakeBackend):
+    """Its privileged commands and its status take as long as they are told to."""
+
+    def __init__(self) -> None:
+        super().__init__(*SCENARIOS["on"])
+        self.ends = threading.Event()  # what runs waits for it
+        self.reads = 0
+
+    def status(self) -> Optional[Status]:
+        self.reads += 1
+        read = json.loads(json.dumps(super().status()))
+        time.sleep(0.2)
+        return cast(Status, read)
+
+    def privileged(
+        self, *args: str, stdin: Optional[str] = None, success: str = "Done.", timeout: float = 120
+    ) -> Result:
+        self.ends.wait(10)
+        status = super().status()
+        assert status is not None
+        if args == ("sites", "ads", "on") and not self.fail_vpn:
+            status["config"]["block_ads"] = True
+        return Result(False, self.fail_vpn) if self.fail_vpn else super().privileged(*args, stdin=stdin)
+
+
+def check_feedback(app: Adw.Application, out: Path) -> None:
+    """What is clicked shows so at once and until its result does; what is clicked meanwhile waits its turn."""
+    backend = SlowBackend()
+    backend._status = cast(Status, json.loads(json.dumps(backend._status)))
+    win = TwinfiWindow(app, backend)
+    win.present()
+    pump(0.8)
+    win.show_page("settings")
+    win.settings_page.open("sites")
+    ads, button = win.settings_page.sites.ads, win.settings_page.sites.update_list
+    ads.set_active(True)
+    assert ads.has_css_class("working") and win.busy, "nothing shows that it was clicked"
+    button.emit("clicked")
+    button.emit("clicked")
+    assert button.has_css_class("working"), "what waits for its turn doesn't show it"
+    win._on_poll()
+    pump(0.5)
+    assert ads.get_active(), "a status read meanwhile put the switch back"
+    assert win.hotspot_page.toggle.get_sensitive(), "another action takes the hotspot's button away"
+    screenshot(win, out / "working.png")
+    win.refresh()  # an answer from before the change is on its way when it ends
+    pump(0.05)
+    backend.ends.set()
+    until(lambda: not win.busy)
+    assert ads.get_active() and not ads.has_css_class("working"), "the switch went back for a moment"
+    assert not button.has_css_class("working") and button.get_can_target()
+    assert backend.commands.count(("sites", "ads", "update")) == 1, backend.commands
+
+    backend.fail_vpn = "Authentication cancelled."
+    ads.set_active(False)
+    until(lambda: not win.busy)
+    assert ads.get_active(), "an action that failed left the switch where it was put"
+    win.close()
+    pump(0.2)
+
+
+def until(done: Callable[[], bool], seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < deadline, "it never ended"
+        pump(0.02)
 
 
 def check_profile_delete(page: SettingsPage, backend: FakeBackend) -> None:
@@ -2144,7 +2213,7 @@ def check_settings(app: Adw.Application, out: Path) -> None:
     def crash() -> Result:
         raise ZeroDivisionError
 
-    win.run_privileged(crash)
+    win.run_privileged(None, crash)
     pump(0.5)
     assert not win.busy, "a crashed task left the window busy"
     win.close()
@@ -2169,6 +2238,7 @@ def run(app: Adw.Application, out: Path) -> None:
         ("why it runs this way", lambda: check_why(app, out)),  # below the fold of the Hotspot tab
         ("why it is slow", lambda: check_slow(app, out)),
         ("settings", lambda: check_settings(app, out)),
+        ("feedback", lambda: check_feedback(app, out)),
         ("usage", lambda: check_usage(app, out)),
         ("device page", lambda: check_device_page(app, out)),
         ("device data caps", lambda: check_device_caps(app, out)),

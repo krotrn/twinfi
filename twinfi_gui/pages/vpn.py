@@ -50,6 +50,10 @@ class FileRow:
         self.switch.set_label("Disconnect" if state.up else "Connect")
         describe(self.switch, f"{'Disconnect' if state.up else 'Connect'} {self.name}")
 
+    def button(self, on: bool) -> Gtk.Button:
+        """The one to connect (``on``) or disconnect it."""
+        return self.switch if on or self._up else self.stop
+
     def _ask(self, sure: bool) -> None:
         self._asked = sure
         if sure:
@@ -181,7 +185,7 @@ class VpnPage:
 
     def _add_row(self, mac: str) -> None:
         button = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER)
-        button.connect("clicked", lambda *_: self._run(lambda: self.window.backend.remove_from_vpn(mac)))
+        button.connect("clicked", lambda *_: self._run(button, lambda: self.window.backend.remove_from_vpn(mac)))
         row = Adw.ActionRow()
         row.add_suffix(button)
         self.rows[mac], self.removes[mac] = row, button
@@ -215,14 +219,16 @@ class VpnPage:
         if self._updating:
             return
         backend, name = self.window.backend, self._picked()
-        self._run((lambda: backend.turn_on_vpn(name, None)) if self.switch.get_active() else backend.turn_off_vpn)
+        self._run(
+            self.switch, (lambda: backend.turn_on_vpn(name, None)) if self.switch.get_active() else backend.turn_off_vpn
+        )
 
     def _chosen(self) -> None:
         data = self.window.data
         if self._updating or data is None or data["vpn"] is None:
             return  # used once it is turned on
         name, devices = self._picked(), data["vpn"]["devices"]
-        self._run(lambda: self.window.backend.turn_on_vpn(name, devices))
+        self._run(self.choice, lambda: self.window.backend.turn_on_vpn(name, devices))
 
     def _add(self) -> None:
         mac, data = self.newcomers.at(self.newcomer.get_selected()).value, self.window.data
@@ -230,20 +236,23 @@ class VpnPage:
             return
         backend = self.window.backend
         only = data["vpn"]["devices"] is None
-        self._run(lambda: backend.send_only_through_vpn(mac) if only else backend.add_to_vpn(mac))
+        self._run(self.add, lambda: backend.send_only_through_vpn(mac) if only else backend.add_to_vpn(mac))
 
     def _send_all(self) -> None:
-        self._run(self.window.backend.send_all_through_vpn)
+        self._run(self.all, self.window.backend.send_all_through_vpn)
 
     def _pick(self, name: str) -> None:
         self._wish = name
 
     def _switch_file(self, name: str, on: bool) -> None:
         backend = self.window.backend
-        self._run((lambda: backend.connect_vpn(name)) if on else (lambda: backend.disconnect_vpn(name)))
+        self._run(
+            self.file_rows[name].button(on),
+            (lambda: backend.connect_vpn(name)) if on else (lambda: backend.disconnect_vpn(name)),
+        )
 
     def _delete_file(self, name: str) -> None:
-        self._run(lambda: self.window.backend.delete_vpn(name))
+        self._run(self.file_rows[name].delete, lambda: self.window.backend.delete_vpn(name))
 
-    def _run(self, act: Callable[[], Result]) -> None:
-        self.window.run_privileged(act)
+    def _run(self, at: Gtk.Widget, act: Callable[[], Result]) -> None:
+        self.window.run_privileged(at, act)

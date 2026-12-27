@@ -186,7 +186,7 @@ class DevicePage:
 
     def _build_actions(self) -> None:
         self.disconnect = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER)
-        self.disconnect.connect("clicked", lambda *_: self._act(lambda b, mac: b.disconnect(mac)))
+        self.disconnect.connect("clicked", lambda *_: self._act(self.disconnect, lambda b, mac: b.disconnect(mac)))
         disconnect_row = Adw.ActionRow(title="Disconnect", subtitle="It can join again")
         disconnect_row.add_suffix(self.disconnect)
         self.block = Gtk.Button(label="Block", valign=Gtk.Align.CENTER)
@@ -322,28 +322,34 @@ class DevicePage:
     def _rename(self) -> None:
         name = self.name_setting.read()
         if self.name_setting.changed():
-            self._act(lambda b, mac: b.rename(mac, name))
+            self._act(self.save_name, lambda b, mac: b.rename(mac, name))
 
     def _limit(self) -> None:
         self.rate.update()  # what is typed counts without leaving the field
         kbps = self.limit_setting.read()
         if kbps != NO_LIMIT:
-            self._act(lambda b, mac: b.limit(mac, int(kbps)))
+            self._act(self.apply_limit, lambda b, mac: b.limit(mac, int(kbps)))
             return
         before = self._limit_before
         self._act(
-            lambda b, mac: b.unlimit(mac), undo=(lambda b, mac: b.limit(mac, before)) if before is not None else None
+            self.apply_limit,
+            lambda b, mac: b.unlimit(mac),
+            undo=(lambda b, mac: b.limit(mac, before)) if before is not None else None,
         )
 
     def _set_cap(self) -> None:
         value = self.cap.chosen()
         before = device_cap_value(self._cap_before)
         removes = value in ("", "off") and self._cap_before
-        self._act(lambda b, mac: b.cap(mac, value), undo=(lambda b, mac: b.cap(mac, before)) if removes else None)
+        self._act(
+            self.cap.button,
+            lambda b, mac: b.cap(mac, value),
+            undo=(lambda b, mac: b.cap(mac, before)) if removes else None,
+        )
 
     def _fix_address(self) -> None:
         fixed = self._fixed
-        self._act(lambda b, mac: b.fix_address(mac, not fixed))
+        self._act(self.fix_address, lambda b, mac: b.fix_address(mac, not fixed))
 
     def _forward(self) -> None:
         try:
@@ -353,17 +359,25 @@ class DevicePage:
             self.window.toast(str(exc))
             return
         udp = self.protocol.get_selected() == 1
-        self._act(lambda b, mac: b.forward(mac, port, to_port, udp), done=lambda: self.port_form.set_expanded(False))
+        self._act(
+            self.add_port,
+            lambda b, mac: b.forward(mac, port, to_port, udp),
+            done=lambda: self.port_form.set_expanded(False),
+        )
 
     def _unforward(self, outside: str) -> None:
-        self._act(lambda b, _mac: b.unforward(outside))
+        self._act(self.port_buttons[outside], lambda b, _mac: b.unforward(outside))
 
     def _set_group(self) -> None:
         name, before = self.group.chosen(), self.group.setting.saved
         if name:
-            self._act(lambda b, mac: b.add_to_group(name, mac))
+            self._act(self.group.button, lambda b, mac: b.add_to_group(name, mac))
         else:
-            self._act(lambda b, mac: b.remove_from_group(before, mac), undo=lambda b, mac: b.add_to_group(before, mac))
+            self._act(
+                self.group.button,
+                lambda b, mac: b.remove_from_group(before, mac),
+                undo=lambda b, mac: b.add_to_group(before, mac),
+            )
 
     def _show_pass(self, ends: Optional[str], running: bool) -> None:
         """Offer a guest pass, or to call off the one that ``ends`` then."""
@@ -376,7 +390,7 @@ class DevicePage:
 
     def _set_pass(self) -> None:
         length = "off" if self._has_pass else PASS_LENGTHS.at(self.length.get_selected()).value
-        self._act(lambda b, mac: b.guest(mac, length))
+        self._act(self.guest, lambda b, mac: b.guest(mac, length))
 
     def _block(self) -> None:
         mac = self.mac
@@ -386,14 +400,16 @@ class DevicePage:
             if self.mac == mac:
                 self.close()
 
-        self._act(lambda b, mac: b.disconnect(mac, block=True), done, undo=lambda b, mac: b.unblock(mac))
+        self._act(self.block, lambda b, mac: b.disconnect(mac, block=True), done, undo=lambda b, mac: b.unblock(mac))
 
     def _site_calls(self) -> SiteCalls:
         return device_sites(self.window.backend, self.mac)
 
-    def _act(self, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None) -> None:
-        """Run ``call``, and ``undo`` if asked to, for the device shown now, whichever is shown by then."""
+    def _act(
+        self, at: Gtk.Widget, call: Action, done: Optional[Callable[[], object]] = None, undo: Optional[Action] = None
+    ) -> None:
+        """Run ``call`` for the button ``at`` and the device shown now; ``undo`` is for that one too."""
         backend, mac = self.window.backend, self.mac
         self.window.run_privileged(
-            lambda: call(backend, mac), done, undo=(lambda: undo(backend, mac)) if undo is not None else None
+            at, lambda: call(backend, mac), done, undo=(lambda: undo(backend, mac)) if undo is not None else None
         )

@@ -87,16 +87,16 @@ class AppTray:
             window.present()
         elif key.startswith("profile:"):
             name = key.split(":", 1)[1]
-            window.run_privileged(lambda: window.backend.use_profile(name))
+            window.run_privileged(None, lambda: window.backend.use_profile(name))
         elif key.startswith("band:"):
             changes = band_change(window.data.get("config") if window.data else None, key.split(":", 1)[1])
             window.run_privileged(
-                lambda: window.backend.set_config(changes, success=f"Band set to {band_label(changes['band'])}.")
+                None, lambda: window.backend.set_config(changes, success=f"Band set to {band_label(changes['band'])}.")
             )
         elif key == "autostart":
             autostart = window.data.get("autostart") if window.data else None
             enabled = not (autostart and autostart.get("enabled"))
-            window.run_privileged(lambda: window.backend.set_autostart(enabled))
+            window.run_privileged(None, lambda: window.backend.set_autostart(enabled))
         elif key == "show":
             window.present()
         elif key == "quit":

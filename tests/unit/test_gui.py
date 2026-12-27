@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import dataclasses
+import functools
 import importlib
 import io
 import json
@@ -33,6 +34,7 @@ from twinfi_cli.net import adlist
 from twinfi_cli.schema import ClientJson, DeviceGroup, Finding, HotspotJson, Status, TunnelJson, VpnJson
 from twinfi_cli.services import schedule
 from twinfi_gui import backend, helpers
+from twinfi_gui.actions import ActionQueue, Refresher
 
 if TYPE_CHECKING:
     from twinfi_gui.tray.item import TrayIcon
@@ -1438,7 +1440,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(on.subtitle, "")
         stops = helpers.status_card(documents.status(hotspot=hotspot, idle_stop_at="2026-01-02T10:30:00+00:00"))
         self.assertRegex(stops.subtitle, r"^Stops at \d\d:\d\d unless a device connects$")
-        self.assertEqual(helpers.status_card(documents.status(), busy=True).badge.text, "Working…")
+        self.assertEqual(helpers.status_card(documents.status(), "Starting…").badge.text, "Starting…")
 
     def test_stat_tiles(self) -> None:
         self.assertEqual(helpers.stat_tiles(documents.status(), datetime.now(timezone.utc)), [])
@@ -2147,6 +2149,65 @@ class TrayIconsInstalledTests(unittest.TestCase):
         with mock.patch.object(Path, "is_file", autospec=True, side_effect=lambda p: str(p).startswith("/usr/share/")):
             self.assertTrue(helpers.tray_icons_installed({"XDG_DATA_HOME": str(self.root)}))
             self.assertFalse(helpers.tray_icons_installed({"XDG_DATA_DIRS": "relative/share"}))
+
+
+class ActionQueueTests(unittest.TestCase):
+    """What was clicked while another action runs waits for its turn, instead of being refused."""
+
+    def test_one_at_a_time_in_the_order_clicked(self) -> None:
+        queue = ActionQueue()
+        started: List[str] = []
+        for name in ("first", "second", "third"):
+            queue.add(functools.partial(started.append, name))
+        self.assertEqual(started, ["first"])
+        queue.next()
+        self.assertEqual(started, ["first", "second"])
+        queue.next()
+        self.assertEqual(started, ["first", "second", "third"])
+        self.assertTrue(queue.busy)
+        queue.next()
+        self.assertFalse(queue.busy)
+
+    def test_after_the_last_one_ended_the_next_starts_at_once(self) -> None:
+        queue = ActionQueue()
+        started: List[str] = []
+        queue.add(lambda: started.append("first"))
+        queue.next()
+        queue.add(lambda: started.append("second"))
+        self.assertEqual(started, ["first", "second"])
+
+
+class RefresherTests(unittest.TestCase):
+    """The status shown after an action was read after it."""
+
+    def setUp(self) -> None:
+        self.read = 0
+        self.refresher = Refresher(self._read)
+
+    def _read(self) -> None:
+        self.read += 1
+
+    def test_the_timer_doesnt_ask_while_an_answer_is_on_its_way(self) -> None:
+        self.refresher.refresh()
+        self.refresher.refresh()
+        self.assertEqual(self.read, 1)
+        self.assertTrue(self.refresher.arrived())
+        self.refresher.refresh()
+        self.assertEqual(self.read, 2)
+
+    def test_after_an_action_an_older_answer_isnt_shown_and_a_new_one_is_read(self) -> None:
+        self.refresher.refresh()  # the timer's: read before the action ended
+        self.refresher.refresh_now()
+        self.assertEqual(self.read, 1)
+        self.assertFalse(self.refresher.arrived(), "it shows how things were before the action")
+        self.assertEqual(self.read, 2)
+        self.assertTrue(self.refresher.arrived())
+        self.assertEqual(self.read, 2)
+
+    def test_after_an_action_with_nothing_on_its_way(self) -> None:
+        self.refresher.refresh_now()
+        self.assertEqual(self.read, 1)
+        self.assertTrue(self.refresher.arrived())
 
 
 if __name__ == "__main__":

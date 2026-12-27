@@ -33,7 +33,9 @@ class GuestPage:
         self.switch.connect("notify::active", lambda *_: self._switched())
         self.name = EntryField("Name")
         self.password = EntryField("New password (empty: keep it, or a random one)", password=True)
-        self.save_row, self.save = button_row("Save", self._turn_on, "suggested-action", "Change its name or password")
+        self.save_row, self.save = button_row(
+            "Save", lambda: self._turn_on(self.save), "suggested-action", "Change its name or password"
+        )
         self.code_row, self.code = button_row(
             "Show Password and QR Code", self._show, subtitle="What guests need to join"
         )
@@ -79,22 +81,22 @@ class GuestPage:
         if self._updating:
             return
         if self.switch.get_active():
-            self._turn_on()
+            self._turn_on(self.switch)
         else:
-            self.window.run_privileged(self.window.backend.turn_off_guest)
+            self.window.run_privileged(self.switch, self.window.backend.turn_off_guest)
 
-    def _turn_on(self) -> None:
+    def _turn_on(self, at: Gtk.Widget) -> None:
         name, password = self.name.get_text().strip(), self.password.get_text()
 
         def done() -> None:
             self.password.set_text("")
 
-        self._run(lambda: self.window.backend.turn_on_guest(name, password), done)
+        self._run(at, lambda: self.window.backend.turn_on_guest(name, password), done)
 
     def _show(self) -> None:
-        self._run(self.window.backend.show_guest, lambda: None)
+        self._run(self.code, self.window.backend.show_guest, lambda: None)
 
-    def _run(self, act: Callable[[], Result], done: Callable[[], None]) -> None:
+    def _run(self, at: Gtk.Widget, act: Callable[[], Result], done: Callable[[], None]) -> None:
         """Run ``act``, then show what guests join with."""
         shown: List[Result] = []
 
@@ -109,4 +111,4 @@ class GuestPage:
             if join is not None:
                 self.window.show_join(join, "For guests", shown[-1].problem)
 
-        self.window.run_privileged(work, present)
+        self.window.run_privileged(at, work, present)

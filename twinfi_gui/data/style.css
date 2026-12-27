@@ -65,6 +65,11 @@
   background-color: alpha(@warning_bg_color, 0.35);
 }
 
+/* What was clicked, until the change shows. */
+.working {
+  opacity: 0.6;
+}
+
 .app-sidebar row {
   padding: 4px 6px;
 }
