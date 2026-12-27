@@ -683,7 +683,7 @@ class LaunchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             told = Path(folder, "session")
             with mock.patch("twinfi_cli.services.guard.available", return_value=False):
-                phone._launch(["sh", "-c", f"ps -o sid= -p $$ > {told}.new; mv {told}.new {told}"])
+                phone._launch(["sh", "-c", f"cut -d' ' -f6 /proc/$$/stat > {told}.new; mv {told}.new {told}"])
             self.assertFalse(told.exists(), "it began before the phone had its answer")
             for _ in range(100):
                 if told.exists():
