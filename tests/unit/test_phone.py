@@ -23,7 +23,7 @@ from tests.support import as_root, isolate_paths
 from twinfi_cli.cmd.registry import build_parser
 from twinfi_cli.config import model, store
 from twinfi_cli.config.everyday import is_everyday
-from twinfi_cli.core import paths, shell
+from twinfi_cli.core import lock, paths, shell
 from twinfi_cli.core.errors import SetupError, TwinfiError, UsageError
 from twinfi_cli.net import phoneweb
 from twinfi_cli.services import phone, phoneacts
@@ -637,6 +637,21 @@ class ServeTests(unittest.TestCase):
                     mock.patch.object(phoneweb, "listen", side_effect=OSError(number, os.strerror(number))),
                 ):
                     self.assertIn(word, self.problem())
+
+    def test_a_page_another_watcher_keeps(self) -> None:
+        """A second watcher's page leaves the port, and what the first one said, alone."""
+        phone.note_running(self.st, None)
+        held = lock.try_hold(paths.PHONE_LOCK)
+        assert held is not None
+        self.addCleanup(held.close)
+        with (
+            mock.patch.object(phoneweb, "listen") as listen,
+            redirect_stderr(io.StringIO()) as said,
+        ):
+            self.assertEqual(phone.serve("twinfi"), 0)
+        listen.assert_not_called()
+        self.assertEqual(said.getvalue(), "")
+        self.assertIsNone(phone.problem())
 
 
 class ChildTests(unittest.TestCase):

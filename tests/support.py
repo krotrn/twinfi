@@ -86,6 +86,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "GUEST_LEASES": run / "guest-dnsmasq.leases",
         "PROC_NET": root / "proc-net",
         "HISTORY_LOCK": run / "history.lock",
+        "PHONE_LOCK": run / "phone.lock",
         "DATA_DIR": root / "lib",
         "HISTORY": root / "lib" / "history.json",
         "SCREEN_TIME": root / "lib" / "screen-time.json",

@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Mapping, NamedTuple, NoReturn, Optional, Protocol, Sequence, Tuple, Union
 
 from ..config import store, validate
-from ..core import fsutil, output, paths, shell
+from ..core import fsutil, lock, output, paths, shell
 from ..core.errors import SetupError, TwinfiError, UsageError
 from ..net import clients, phoneport, phoneweb
 from ..schema import Join, JoinStatus, PhoneJson, PhoneRunning, conforms
@@ -397,6 +397,10 @@ def serve(binary: str) -> int:
     st = hotspot.current()
     if st is None:
         raise TwinfiError("The hotspot is not running.")
+    paths.ensure_run_dir()
+    held = lock.try_hold(paths.PHONE_LOCK)
+    if held is None:
+        return 0  # another watcher's page has the port; its watcher's keeper retries, and takes over if it ends
     try:
         return _serve(st, binary)
     except (TwinfiError, OSError) as exc:
@@ -404,6 +408,8 @@ def serve(binary: str) -> int:
         note_running(st, why)
         output.err(f"No page for phones: {why}")
         return 1
+    finally:
+        held.close()
 
 
 def _why(exc: OSError) -> str:

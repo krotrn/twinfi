@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The app said "Another program uses port 8443" while the page for phones was up. Where two watchers
+  run, as with twinfi.service and twinfi-watch.service, each started a page; the one that found the
+  port taken wrote over what the other had said. Now only one starts it, and the other takes over if
+  that one ends.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

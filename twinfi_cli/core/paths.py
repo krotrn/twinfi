@@ -65,6 +65,7 @@ VPN_SHARED = RUN_DIR / "vpn-shared.json"  # the rules and routes of net/vpnwall.
 VPN_DNSMASQ_CONF = RUN_DIR / "dnsmasq-vpn.conf"
 VPN_DNSMASQ_PID = RUN_DIR / "dnsmasq-vpn.pid"
 HISTORY_LOCK = RUN_DIR / "history.lock"  # held by the one watcher that keeps the history
+PHONE_LOCK = RUN_DIR / "phone.lock"  # held by the one page for phones, of whichever watcher started it first
 CAP_DAY = RUN_DIR / "cap-day.json"  # the watcher: where today began in usage.json (data_cap_period=daily)
 SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")  # the schedule's timers
 HOSTAPD_CONF = RUN_DIR / "hostapd.conf"
