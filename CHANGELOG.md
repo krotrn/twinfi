@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-28
+
 ### Fixed
 
 - The app said "Another program uses port 8443" while the page for phones was up. Where two watchers
