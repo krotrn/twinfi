@@ -643,8 +643,8 @@ class ServeTests(unittest.TestCase):
         phone.note_running(self.st, None)
         held = lock.try_hold(paths.PHONE_LOCK)
         assert held is not None
-        self.addCleanup(held.close)
         with (
+            held,
             mock.patch.object(phoneweb, "listen") as listen,
             redirect_stderr(io.StringIO()) as said,
         ):
