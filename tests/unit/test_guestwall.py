@@ -111,7 +111,7 @@ class GuestWallTests(unittest.TestCase):
         self.assertTrue(sh.called("nft", "delete", "table", "ip6", guestwall.TABLE))
 
     def test_ipv6_that_cannot_be_kept_out(self) -> None:
-        sh = self.shell("iptables")
+        self.shell("iptables")
         with self.assertRaisesRegex(SetupError, "ip6tables is missing"):
             self.build()
         self.assertFalse(paths.GUEST_SHARED.exists())

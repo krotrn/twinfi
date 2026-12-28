@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import time
 import unittest
+import unittest.mock as mock
 import urllib.error
 from typing import List, Optional
-from unittest import mock
 
 from tests import documents
 from tests.support import isolate_paths

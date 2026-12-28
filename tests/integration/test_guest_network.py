@@ -1,5 +1,6 @@
 """End-to-end: the guest network next to the hotspot's own, against the simulated network stack."""
 
+import contextlib
 import json
 import unittest.mock as mock
 from typing import List
@@ -235,10 +236,8 @@ class GuestNetworkTests(FakeWorldTestCase):
     def test_a_killed_start_leaves_nothing(self) -> None:
         self.twinfi_ok("guest", "on")
         with mock.patch("twinfi_cli.services.live.offline_now", side_effect=KeyboardInterrupt):
-            try:
+            with contextlib.suppress(KeyboardInterrupt):  # the interrupt may or may not get out of start
                 self.twinfi("start")
-            except KeyboardInterrupt:
-                pass
         self.assertTrue(paths.GUEST_SHARED.exists())
         paths.STATE_PATH.unlink()  # or killed before that
         self.twinfi_ok("stop")

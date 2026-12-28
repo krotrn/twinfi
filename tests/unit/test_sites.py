@@ -3,9 +3,9 @@ from __future__ import annotations
 import http.client
 import os
 import unittest
+import unittest.mock as mock
 import urllib.error
 from datetime import datetime, timezone
-from unittest import mock
 
 from tests.support import FakeShell, isolate_paths, start_patch
 from twinfi_cli.config import model, sites, validate

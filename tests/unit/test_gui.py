@@ -1481,7 +1481,7 @@ class BackendTests(unittest.TestCase):
         def cap(systemd: bool, watched: bool) -> str:
             err = io.StringIO()
             guard = SimpleNamespace(available=lambda: systemd, active=lambda: watched, service_watches=lambda: False)
-            hotspot = SimpleNamespace(current=lambda: object())
+            hotspot = SimpleNamespace(current=object)
             with mock.patch.multiple(config_cmd, guard=guard, hotspot=hotspot), contextlib.redirect_stderr(err):
                 config_cmd.warn_unwatched(["client_caps"])
             with mock.patch("twinfi_gui.backend._run", return_value=completed(err=err.getvalue())):
