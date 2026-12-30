@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional
 
-from ..core import fsutil, paths, shell
+from ..core import fsutil, paths, selinux, shell
 from .channels import Channel
 from .radio import BASIC, RadioMode
 
@@ -161,7 +162,7 @@ def write_psks(ssid: str, password: str, people: Mapping[str, str]) -> None:
     lines = [f"keyid={_key_id(name)} 00:00:00:00:00:00 {_key(ssid, own)}" for name, own in people.items()]
     if len(password) == 64:  # hostapd forgets a raw key of its config when it reads this file again
         lines.append(f"00:00:00:00:00:00 {password.lower()}")
-    fsutil.atomic_write(paths.HOSTAPD_PSKS, "".join(f"{line}\n" for line in lines), mode=0o600)
+    fsutil.atomic_write(paths.HOSTAPD_PSKS, "".join(f"{line}\n" for line in lines), mode=0o600, label=selinux.HOSTAPD)
 
 
 def takes_people() -> bool:
@@ -190,9 +191,22 @@ def people_connected(ap_iface: str, names: Iterable[str]) -> Dict[str, str]:
     return found
 
 
+def _client_dir() -> Path:
+    """Where hostapd_cli makes its socket. A directory of its own, as what is made in one gets its SELinux
+    label: a confined hostapd can't answer on a socket with that of twinfi's other files."""
+    try:
+        paths.HOSTAPD_CLIENT_DIR.mkdir(mode=0o700)
+        selinux.label(paths.HOSTAPD_CLIENT_DIR, selinux.HOSTAPD)
+    except FileExistsError:
+        pass
+    except OSError:
+        return paths.RUN_DIR
+    return paths.HOSTAPD_CLIENT_DIR
+
+
 def _cli(ap_iface: str, *args: str) -> shell.Result:
     # -s: where hostapd answers. By default in /tmp, but twinfi.service has a /tmp of its own.
-    where = ["-s", str(paths.RUN_DIR), "-p", str(paths.HOSTAPD_CTRL_DIR)]
+    where = ["-s", str(_client_dir()), "-p", str(paths.HOSTAPD_CTRL_DIR)]
     return shell.run(["hostapd_cli", *where, "-i", ap_iface, *args])
 
 
@@ -269,9 +283,14 @@ def write_acl_files(allowed: List[str], blocked: List[str]) -> None:
     must be off the accept list too. Kept in step with every block and unblock
     made while the hotspot runs, which otherwise live only in the running hostapd.
     """
-    fsutil.atomic_write(paths.HOSTAPD_DENY, render_accept(blocked), mode=0o600)
+    fsutil.atomic_write(paths.HOSTAPD_DENY, render_accept(blocked), mode=0o600, label=selinux.HOSTAPD)
     if allowed:
-        fsutil.atomic_write(paths.HOSTAPD_ACCEPT, render_accept([m for m in allowed if m not in blocked]), mode=0o600)
+        fsutil.atomic_write(
+            paths.HOSTAPD_ACCEPT,
+            render_accept([m for m in allowed if m not in blocked]),
+            mode=0o600,
+            label=selinux.HOSTAPD,
+        )
 
 
 def render_accept(macs: List[str]) -> str:

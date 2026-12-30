@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from typing import Optional
 
-from . import paths
+from . import paths, selinux
 
 
 def ensure_data_dir() -> None:
@@ -15,12 +16,14 @@ def ensure_data_dir() -> None:
         paths.DATA_DIR.chmod(0o755)  # `twinfi usage` and `status` read it without root, whatever the umask
 
 
-def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
+def atomic_write(path: Path, text: str, mode: int = 0o644, label: Optional[str] = None) -> None:
     """Write ``text`` so readers see either the old or the new file, never a torn one.
 
     The temporary file is created next to the target (same filesystem, so the
     rename is atomic) with a random name and ``O_EXCL`` semantics, which also
     makes this safe in directories other users can write to.
+
+    ``label``: the SELinux type of a file that a confined program reads (core/selinux.py).
     """
     import tempfile  # slow to load, and only what changes something needs it
 
@@ -30,6 +33,8 @@ def atomic_write(path: Path, text: str, mode: int = 0o644) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:  # owns fd from here: closed on any error
             os.fchmod(f.fileno(), mode)
+            if label is not None:
+                selinux.label(f.fileno(), label)  # before the rename: no one finds it without
             f.write(text)
             f.flush()
             os.fsync(f.fileno())

@@ -7,7 +7,7 @@ import re
 from typing import List, Mapping, Tuple
 
 from ...config import sites
-from ...core import fsutil, paths, shell
+from ...core import fsutil, paths, selinux, shell
 from ...core.errors import SetupError
 from ...schema import ForwardJson, Ipv6Record
 from ...state import HotspotState
@@ -73,7 +73,7 @@ def share_connection(
     state.notes.extend(firewall.caveats(ap, fw, ipv6="prefix" in v6))
 
     state.metered = metered
-    fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, rules))
+    fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, rules), label=selinux.DNSMASQ)
     dnsmasq_d = dnsmasq_daemon()
     sup.start(dnsmasq_d)
     tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
@@ -209,7 +209,7 @@ def update_dnsmasq(state: HotspotState, rules: DeviceRules) -> bool:
             return False
     except OSError:
         pass  # gone: written again
-    fsutil.atomic_write(paths.DNSMASQ_CONF, conf)
+    fsutil.atomic_write(paths.DNSMASQ_CONF, conf, label=selinux.DNSMASQ)
     sup.stop(daemon)
     assert state.subnet is not None
     _free_leases(subnet.fixed(state.subnet, rules.addresses))

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
-from ...core import fsutil, paths
+from ...core import fsutil, paths, selinux
 from ...core.errors import SetupError
 from ...schema import GuestJson
 from ...state import HotspotState
@@ -94,7 +94,7 @@ def _start(state: HotspotState, wanted: GuestNetwork) -> None:
     iface.create_ap(state.base_interface, name)
     nm.set_managed(name, False)
     iface.disable_ipv6(name)  # guests get none (and the wall drops what they send by it)
-    fsutil.atomic_write(paths.GUEST_HOSTAPD_CONF, _hostapd_conf(state, name, wanted), mode=0o600)
+    fsutil.atomic_write(paths.GUEST_HOSTAPD_CONF, _hostapd_conf(state, name, wanted), mode=0o600, label=selinux.HOSTAPD)
     hostapd_d = hostapd_daemon()
     sup.start(hostapd_d)
     if not hostapd.wait_enabled(name, READY_SECONDS, alive=lambda: sup.running(hostapd_d)):
@@ -146,7 +146,7 @@ def _serve(state: HotspotState, guest: GuestJson, wanted: GuestNetwork) -> bool:
     sup, daemon = supervisor.get(state.supervisor), dnsmasq_daemon()
     changed = _read(paths.GUEST_DNSMASQ_CONF) != conf or not sup.running(daemon)
     if changed:
-        fsutil.atomic_write(paths.GUEST_DNSMASQ_CONF, conf)
+        fsutil.atomic_write(paths.GUEST_DNSMASQ_CONF, conf, label=selinux.DNSMASQ)
         sup.start(daemon)  # in place of the one that runs
     if by_vpn is not None:
         vpnwall.let_guests_ask()  # not before: the one that ran asked past the VPN
