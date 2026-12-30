@@ -41,7 +41,7 @@ Capability report for wlo1
 
 Methods
      hostapd  ready
-     nmcli    ready
+     nmcli    NetworkManager needs a second station interface for this, and the card allows only one
 
 Verdict
   ✔  Your card can run a hotspot while staying connected to WiFi.
@@ -871,15 +871,19 @@ does nothing, run `rm -f ~/.zcompdump*` and open another one.
 | Method         | When                                    | WiFi stays up | Client management |
 | -------------- | --------------------------------------- | ------------- | ----------------- |
 | `hostapd`      | card supports AP+STA, hostapd installed | yes           | yes               |
-| `nmcli`        | card supports AP+STA                    | yes           | list/kick         |
+| `nmcli`        | card supports AP+STA and two stations   | yes           | list/kick         |
 | `p2p`          | WiFi's channel can't host; card can run Wi-Fi Direct on a second channel | yes (speed shared) | list/kick |
 | `nmcli-single` | card supports AP only                   | **no**        | list/kick         |
+
+NetworkManager makes the hotspot's interface a second station before it makes it an access point.
+Many cards, Intel's among them, have one station at a time (`#{ managed } <= 1` in `twinfi detect`),
+so `nmcli` can't work on them.
 
 ```mermaid
 flowchart LR
     S(["sudo twinfi start"]) --> H{"AP+STA card and<br/>hostapd installed?"}
     H -- "yes" --> HA["hostapd ✔<br/>WiFi stays up"]
-    H -- "no / failed" --> N{"AP+STA card?"}
+    H -- "no / failed" --> N{"AP+STA card that can<br/>have two stations?"}
     N -- "yes" --> NM["nmcli ✔<br/>WiFi stays up"]
     N -- "no / failed" --> P{"Wi-Fi Direct on a<br/>second channel?"}
     P -- "yes" --> PG["p2p ✔<br/>WiFi stays up, own channel"]

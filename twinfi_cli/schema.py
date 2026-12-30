@@ -527,6 +527,7 @@ class CapabilityJson(TypedDict):
     supports_sta: bool
     ap_sta: bool
     guest_network: bool  # two hotspot networks at once, next to the Wi-Fi connection
+    two_stations: bool  # two Wi-Fi connections at once
     same_channel_required: bool
     max_channels: int
     supported_modes: List[str]

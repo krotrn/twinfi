@@ -119,6 +119,8 @@ class NmVirtualStrategy(_NmStrategy):
             return "the WiFi connection's channel can't host a hotspot on this card"
         if not shell.have("nmcli"):
             return "NetworkManager (nmcli) not installed"
+        if not ctx.capability.two_stations:
+            return nm.ONE_STATION
         return None
 
 

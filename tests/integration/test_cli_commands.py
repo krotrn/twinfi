@@ -72,7 +72,7 @@ class DetectTests(FakeWorldTestCase):
         self.assertEqual(data["verdict"]["mode"], "ap+sta")
         self.assertTrue(data["capability"]["same_channel_required"])
         self.assertEqual(data["methods"]["hostapd"], "ready")
-        self.assertEqual(data["methods"]["nmcli"], "ready")
+        self.assertIn("allows only one", data["methods"]["nmcli"])
         self.assertIn("wpa_supplicant", data["methods"]["p2p"])  # no control socket in this world
         status = self.status_json()
         self.assertEqual(set(data["interfaces"][0]), set(status["interfaces"][0]))  # same shape everywhere
@@ -105,6 +105,8 @@ class SubprocessSmokeTests(unittest.TestCase):
 
 
 class StatusOutputTests(FakeWorldTestCase):
+    phy = "iw/ath10k_multichannel.txt"  # NetworkManager's hotspot needs a card with two stations
+
     def test_a_status_for_each_line(self) -> None:
         def broken() -> Status:
             raise OSError("too many open files")

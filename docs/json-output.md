@@ -167,6 +167,7 @@ What the WiFi hardware can do and which method twinfi would use.
     "supports_sta": true,
     "ap_sta": true,
     "guest_network": false,
+    "two_stations": false,
     "same_channel_required": true,
     "max_channels": 1,
     "ap_frequencies": [2412, 2437, 2462, 5745, 5765],
@@ -180,7 +181,7 @@ What the WiFi hardware can do and which method twinfi would use.
       "a": {"ht40": true, "short_gi": [20, 40, 80], "vht": true, "he": true, "he80": true}
     }
   },
-  "methods": {"hostapd": "ready", "nmcli": "ready", "p2p": "ready"},
+  "methods": {"hostapd": "ready", "nmcli": "NetworkManager needs a second station interface for this, …", "p2p": "ready"},
   "verdict": {
     "level": "ok",
     "mode": "ap+sta",
@@ -194,10 +195,11 @@ What the WiFi hardware can do and which method twinfi would use.
 | -------------- | ------- |
 | `capability.ap_sta` | The radio can run an access point and a WiFi connection at the same time. |
 | `capability.guest_network` | It can run two access points next to that connection, so a guest network. |
+| `capability.two_stations` | It can have two WiFi connections at the same time, which the `nmcli` method needs. |
 | `capability.same_channel_required` | If so, the hotspot must use the WiFi connection's channel. |
 | `capability.p2p_go_own_channel` | A Wi-Fi Direct group may use a different channel than the WiFi connection (the `p2p` method's fallback). |
 | `capability.bands` | Per band (`bg`, `a`), what a hotspot can use: `ht40` (40 MHz), `short_gi` (widths in MHz with the short guard interval), `vht` (Wi-Fi 5, 80 MHz), `he` (Wi-Fi 6), `he80` (Wi-Fi 6 at 40 and 80 MHz). |
-| `methods`      | `"ready"`, or what's missing (e.g. `"needs hostapd, dnsmasq"`). `p2p` is listed only on cards that support it. |
+| `methods`      | `"ready"`, or what's missing (e.g. `"needs hostapd, dnsmasq"`) or why the card can't. `p2p` is listed only on cards that support it. |
 | `verdict.mode` | `ap+sta` (keeps WiFi), `single` (hotspot drops WiFi) or `unsupported`. `level` is `ok`, `warn` or `error`. `warnings` (optional) explains a `warn`, e.g. the WiFi is on a channel this card can't host on. |
 
 ## `twinfi config --json`

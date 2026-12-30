@@ -22,6 +22,10 @@ from ..hw import interfaces
 from .channels import Channel
 
 CONNECTION_ID = "twinfi-hotspot"
+# NetworkManager makes each Wi-Fi interface it adopts a station, whatever it was, and an access point only
+# when the hotspot starts. On a card that has one station at a time, next to the WiFi connection's the new
+# interface never comes up: it stays "unavailable", and no connection can be activated on it.
+ONE_STATION = "NetworkManager needs a second station interface for this, and the card allows only one"
 # connection.metered in a keyfile (0 would be "unknown": follow the computer's own state).
 METERED_YES, METERED_NO = 1, 2
 

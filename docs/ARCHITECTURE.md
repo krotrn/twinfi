@@ -88,6 +88,10 @@ flowchart TD
 `nmcli-single` drops the WiFi connection, so while connected it is only tried
 with `--allow-disconnect`.
 
+`nmcli` steps aside on a card that has one station at a time
+(`HardwareCapability.two_stations`): NetworkManager resets each interface it
+adopts to a station, which then can't come up next to the WiFi connection's.
+
 When the WiFi's channel can't host (DFS, no IR, 6 GHz), the plan picks a
 channel of the hotspot's own and marks `sta_channel_usable=False`: `hostapd`
 and `nmcli` step aside, leaving `p2p` (cards whose combinations allow a

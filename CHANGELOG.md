@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `nmcli` is no longer tried on cards that have one station interface at a time, such as Intel's:
+  NetworkManager can't bring its hotspot's interface up there. It took 10 seconds and ended in "No
+  suitable device found" about another device. The next method is tried at once, and `twinfi detect`
+  says why instead of "ready". `detect --json` adds `capability.two_stations`.
+
 ## [0.18.1] - 2026-12-28
 
 ### Fixed
