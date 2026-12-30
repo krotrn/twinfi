@@ -20,7 +20,7 @@ from twinfi_cli.state import HotspotState
 def ctx(
     ap_sta: bool = True, supports_ap: bool = True, sta_ssid: Optional[str] = "Home", allow: bool = False
 ) -> strategies.StartContext:
-    cap = HardwareCapability("wlo1", "phy0", supports_ap, True, ap_sta, True, 1)
+    cap = HardwareCapability("wlo1", "phy0", supports_ap, True, ap_sta, True, 1, two_stations=True)
     return strategies.StartContext(
         base=WifiInterface("wlo1", "aa", "phy0", "managed", "UP", sta_ssid),
         capability=cap,
@@ -128,6 +128,16 @@ class AvailabilityTests(unittest.TestCase):
         self.assertIn("can't host", strategies.HostapdStrategy().unavailable(c) or "")
         self.assertIn("can't host", strategies.NmVirtualStrategy().unavailable(c) or "")
         self.assertIsNone(strategies.NmSingleStrategy().unavailable(c))
+
+    def test_networkmanagers_virtual_hotspot_needs_a_card_with_two_stations(self) -> None:
+        """NetworkManager makes the interface it adopts a station, and only then an access point."""
+        FakeShell(["nmcli"]).install(self)
+        one = ctx()
+        one.capability.two_stations = False
+        self.assertIn("allows only one", strategies.NmVirtualStrategy().unavailable(one) or "")
+        self.assertIsNone(strategies.NmSingleStrategy().unavailable(ctx(allow=True)))  # the card's own station
+        one.capability.two_stations = True
+        self.assertIsNone(strategies.NmVirtualStrategy().unavailable(one))
 
     def test_wifi_direct_needs_the_card_dnsmasq_and_wpa_supplicant(self) -> None:
         isolate_paths(self)

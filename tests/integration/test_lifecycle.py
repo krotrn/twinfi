@@ -856,6 +856,8 @@ class Ipv6Tests(FakeWorldTestCase):
 class KilledStartTests(FakeWorldTestCase):
     """A start killed (kill -9) with its NAT rules in place, before it saved its state."""
 
+    phy = "iw/ath10k_multichannel.txt"  # NetworkManager's hotspot needs a card with two stations
+
     def killed_start(self) -> None:
         # Nothing is undone and nothing saved, as when the process dies there.
         with (
@@ -962,6 +964,7 @@ class IsolateOldNetworkManagerTests(FakeWorldTestCase):
 
 
 class FallbackTests(FakeWorldTestCase):
+    phy = "iw/ath10k_multichannel.txt"  # NetworkManager's hotspot needs a card with two stations
     world_extra = {"hostapd_fails": True}
 
     def test_hostapd_failure_falls_back_to_networkmanager(self) -> None:
@@ -1095,6 +1098,7 @@ class HostapdNeverEnablesTests(FakeWorldTestCase):
     """hostapd runs but can't bring the AP up (NetworkManager held the interface on a real
     Intel card). twinfi must not report success; it should fall back to NetworkManager."""
 
+    phy = "iw/ath10k_multichannel.txt"  # NetworkManager's hotspot needs a card with two stations
     world_extra = {"hostapd_never_enables": True}
 
     def test_not_reported_live_and_falls_back(self) -> None:
@@ -1143,6 +1147,8 @@ class SingleRadioTests(FakeWorldTestCase):
 
 class NetworkManagerForwardingTests(FakeWorldTestCase):
     """NetworkManager turns IPv4 forwarding on for its hotspot, and leaves it on: twinfi puts it back."""
+
+    phy = "iw/ath10k_multichannel.txt"  # NetworkManager's hotspot needs a card with two stations
 
     def test_off_again_after_the_stop(self) -> None:
         for method in (["nmcli"], ["nmcli-single", "--allow-disconnect"]):

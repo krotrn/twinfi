@@ -375,7 +375,7 @@ class DetectVerdictTests(unittest.TestCase):
     def test_wifi_direct_without_dnsmasq_names_what_it_needs(self) -> None:
         FakeShell(["hostapd", "nmcli"]).install(self)
         cap = self.cap(True, True)
-        cap.p2p_go_own_channel = True
+        cap.p2p_go_own_channel = cap.two_stations = True
         with mock.patch("twinfi_cli.net.wpa.connect") as connect:
             found = detect_service.methods(cap)
         self.assertEqual(found, {"hostapd": "needs dnsmasq", "nmcli": "ready", "p2p": "needs dnsmasq"})

@@ -13,7 +13,7 @@ from ..core.errors import HardwareError
 from ..hw import capability, interfaces, usb
 from ..hw.capability import HardwareCapability
 from ..hw.interfaces import WifiInterface
-from ..net import channels, wpa
+from ..net import channels, nm, wpa
 from ..schema import Detect, Verdict
 
 
@@ -82,6 +82,8 @@ def methods(cap: Optional[HardwareCapability] = None) -> Dict[str, str]:
         "hostapd": "ready" if not missing else f"needs {', '.join(missing)}",
         "nmcli": "ready" if shell.have("nmcli") else "needs NetworkManager",
     }
+    if cap is not None and cap.ap_sta and not cap.two_stations and found["nmcli"] == "ready":
+        found["nmcli"] = nm.ONE_STATION
     if cap is not None and cap.p2p_go_own_channel:
         if not shell.have("dnsmasq"):
             found["p2p"] = "needs dnsmasq"

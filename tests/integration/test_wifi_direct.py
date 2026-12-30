@@ -8,7 +8,7 @@ from typing import List, Optional, Set
 from tests.integration import fakeworld
 from tests.integration.base import HOME_24GHZ, PHONE, FakeWorldTestCase
 from tests.support import Body, BusReply, FakeBus, FakeWpaSupplicant, variant
-from twinfi_cli.core import paths
+from twinfi_cli.core import paths, shell
 from twinfi_cli.core.errors import SetupError
 from twinfi_cli.net import wpa
 from twinfi_cli.net.strategies import p2p_group
@@ -195,6 +195,55 @@ class WifiDirectTests(WifiDirectWorld):
         self.assertEqual(data["verdict"]["level"], "ok")
         self.assertEqual(data["methods"]["p2p"], "ready")
         self.assertTrue(data["capability"]["p2p_go_own_channel"])
+
+
+class OneStationCardTests(WifiDirectWorld):
+    """Real case (#80): an Intel card next to a 2.4 GHz network, where hostapd doesn't start. NetworkManager
+    can't have its virtual interface there, which took 10 seconds to find out."""
+
+    link = HOME_24GHZ
+    world_extra = {"hostapd_fails": True}
+
+    def test_falls_back_to_wifi_direct_without_trying_networkmanager(self) -> None:
+        code, out, err = self.twinfi("start")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.running().method, "p2p")
+        self.assertIn("nmcli was skipped (NetworkManager needs a second station interface", out)
+        self.assertNotIn("nmcli:", err)
+        self.assertEqual(self.world["nm"], {})
+        self.twinfi("stop")
+
+    def test_asking_for_it_says_why_not(self) -> None:
+        code, _, err = self.twinfi("start", "--method", "nmcli")
+        self.assertEqual(code, 1)
+        self.assertIn("the card allows only one", err)
+        self.assertIsNone(self.state())
+
+    def test_detect_says_so_too(self) -> None:
+        data = self.detect_json()
+        self.assertFalse(data["capability"]["two_stations"])
+        self.assertIn("allows only one", data["methods"]["nmcli"])
+
+
+class OneStationWithoutHostapdTests(FakeWorldTestCase):
+    phy = "iw/intel_no_p2p_channel.txt"
+
+    def test_the_error_names_what_to_install(self) -> None:
+        real = shell.have
+        with mock.patch.object(shell, "have", lambda name: name != "hostapd" and real(name)):
+            code, _, err = self.twinfi("start")
+        self.assertEqual(code, 1)
+        self.assertIn("hostapd not installed", err)
+        self.assertIn("nmcli: NetworkManager needs a second station interface", err)
+
+
+class TwoStationsCardTests(FakeWorldTestCase):
+    phy = "iw/ath10k_multichannel.txt"
+
+    def test_detect(self) -> None:
+        data = self.detect_json()
+        self.assertTrue(data["capability"]["two_stations"])
+        self.assertEqual(data["methods"]["nmcli"], "ready")
 
 
 class NoWifiDirectCardTests(FakeWorldTestCase):

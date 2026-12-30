@@ -30,6 +30,7 @@ class HardwareCapability:
     p2p_go_own_channel: bool = False  # a Wi-Fi Direct group can use another channel than the STA
     bands: Dict[str, band_info.BandCapability] = field(default_factory=dict)  # by band: "bg", "a"
     guest_network: bool = False  # a second AP next to those two
+    two_stations: bool = False  # two STAs at the same time (NetworkManager needs that; see net/nm.py)
 
     def to_dict(self) -> CapabilityJson:
         return {
@@ -39,6 +40,7 @@ class HardwareCapability:
             "supports_sta": self.supports_sta,
             "ap_sta": self.ap_sta,
             "guest_network": self.guest_network,
+            "two_stations": self.two_stations,
             "same_channel_required": self.same_channel_required,
             "max_channels": self.max_channels,
             "supported_modes": list(self.supported_modes),
@@ -70,6 +72,7 @@ def from_iw_text(iface: str, phy: Optional[str], iw_text: str) -> HardwareCapabi
         p2p_go_own_channel="P2P-GO" in modes and "managed" in modes and combos.go_own_channel(parsed),
         bands=band_info.parse(iw_text),
         guest_network="AP" in modes and any(c.allows({"managed": 1, "AP": 2}) for c in parsed),
+        two_stations=any(c.allows({"managed": 2}) for c in parsed),
     )
 
 

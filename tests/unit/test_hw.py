@@ -98,6 +98,12 @@ class CapabilityTests(unittest.TestCase):
         self.assertTrue(cap.ap_sta)
         self.assertFalse(cap.same_channel_required)
 
+    def test_two_stations(self) -> None:
+        self.assertTrue(self.cap("ath10k_multichannel").two_stations)
+        for one in ("intel_alderlake", "intel_no_p2p_channel", "either_or", "no_ap", "no_combinations"):
+            self.assertFalse(self.cap(one).two_stations, one)
+        self.assertIs(self.cap("intel_alderlake").to_dict()["two_stations"], False)
+
     def test_either_or_is_ap_only(self) -> None:
         cap = self.cap("either_or")
         self.assertTrue(cap.supports_ap)
