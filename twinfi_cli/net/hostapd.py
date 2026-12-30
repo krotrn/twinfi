@@ -198,7 +198,7 @@ def _client_dir() -> Path:
         paths.HOSTAPD_CLIENT_DIR.mkdir(mode=0o700)
         selinux.label(paths.HOSTAPD_CLIENT_DIR, selinux.HOSTAPD)
     except FileExistsError:
-        pass
+        pass  # made, and labelled, by an earlier call
     except OSError:
         return paths.RUN_DIR
     return paths.HOSTAPD_CLIENT_DIR
