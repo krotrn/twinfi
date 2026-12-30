@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import unittest
 from typing import List
 
@@ -115,6 +116,17 @@ class ForwardsTests(unittest.TestCase):
         self.assertFalse(ports.in_use(50000, "tcp"))  # a connection, not a server
         self.assertTrue(ports.in_use(5353, "udp"))
         self.assertFalse(ports.in_use(22, "udp"))
+
+    def test_what_answers_at_one_address(self) -> None:
+        self.assertFalse(ports.answers_at("192.168.42.1", 53))  # nothing to read
+        paths.PROC_NET.mkdir()
+        number = int.from_bytes(bytes([192, 168, 42, 1]), sys.byteorder)
+        rows = ["head", "0: 00000000:0035 0:0 07", "1: 017AA8C0:0035 0:0 07"]  # everywhere; libvirt's own
+        (paths.PROC_NET / "udp").write_text("\n".join(rows) + "\n")
+        self.assertFalse(ports.answers_at("192.168.42.1", 53))
+        (paths.PROC_NET / "udp").write_text("\n".join([*rows, f"2: {number:08X}:0035 0:0 07"]) + "\n")
+        self.assertTrue(ports.answers_at("192.168.42.1", 53))
+        self.assertFalse(ports.answers_at("192.168.42.1", 67))
 
 
 if __name__ == "__main__":

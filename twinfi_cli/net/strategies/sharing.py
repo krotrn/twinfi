@@ -75,8 +75,8 @@ def share_connection(
     state.metered = metered
     fsutil.atomic_write(paths.DNSMASQ_CONF, _dnsmasq_conf(state, rules), label=selinux.DNSMASQ)
     dnsmasq_d = dnsmasq_daemon()
-    sup.start(dnsmasq_d)
-    tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))
+    tx.on_rollback("stop dnsmasq", lambda: sup.stop(dnsmasq_d))  # before: systemd restarts one that fails
+    dnsmasq.start(sup, dnsmasq_d, gateway)
     state.supervisor = sup.kind
     tx.on_rollback("stop forwarding ports", forwards.clean_up)
     try:
@@ -211,9 +211,9 @@ def update_dnsmasq(state: HotspotState, rules: DeviceRules) -> bool:
         pass  # gone: written again
     fsutil.atomic_write(paths.DNSMASQ_CONF, conf, label=selinux.DNSMASQ)
     sup.stop(daemon)
-    assert state.subnet is not None
+    assert state.subnet is not None and state.gateway is not None
     _free_leases(subnet.fixed(state.subnet, rules.addresses))
-    sup.start(daemon)
+    dnsmasq.start(sup, daemon, state.gateway)
     return True
 
 

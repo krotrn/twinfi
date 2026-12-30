@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+import struct
 import time
 from pathlib import Path
 
@@ -25,6 +27,16 @@ def in_use(port: int, protocol: str) -> bool:
             if open_ and not loopback and int(local_port, 16) == port:
                 return True
     return False
+
+
+def answers_at(address: str, port: int) -> bool:
+    """Does a program answer UDP on this IPv4 ``address`` itself? One that answers on all of them doesn't count."""
+    (number,) = struct.unpack("=I", socket.inet_aton(address))  # the kernel shows it in its own byte order
+    try:
+        lines = Path(paths.PROC_NET, "udp").read_text(encoding="utf-8").splitlines()[1:]
+    except OSError:
+        return False
+    return any(f"{number:08X}:{port:04X}" in line.split()[1:2] for line in lines)
 
 
 def wait_until_used(port: int, protocol: str, timeout: float = 3.0) -> bool:
