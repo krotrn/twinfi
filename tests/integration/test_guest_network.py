@@ -38,6 +38,29 @@ class GuestNetworkTests(FakeWorldTestCase):
     def on_guest(self, tool: str) -> List[str]:
         return [" ".join(call) for call in self.world["calls"] if call[0] == tool and GUEST in " ".join(call)]
 
+    def assert_refused(self, why: str) -> None:
+        code, _, err = self.twinfi("guest", "on")
+        self.assertEqual(code, 1)
+        self.assertIn(why, err)
+        self.assertIsNone(self.hotspot_json()["guest"])
+        self.assertNotIn(GUEST, self.world["ifaces"])
+
+    def test_none_without_its_dnsmasq(self) -> None:
+        self.twinfi_ok("start")
+        with mock.patch("twinfi_cli.net.dnsmasq.start", side_effect=SetupError("dnsmasq didn't start.")):
+            self.assert_refused("dnsmasq didn't start")
+
+    def test_a_denied_hostapd_names_selinux(self) -> None:
+        self.twinfi_ok("start")
+        paths.SELINUX_DIR.mkdir()
+        (paths.SELINUX_DIR / "enforce").write_text("1")
+        denied = "Could not open configuration file '/run/twinfi/guest-hostapd.conf' for reading."
+        with (
+            mock.patch("twinfi_cli.net.hostapd.wait_enabled", return_value=False),
+            mock.patch("twinfi_cli.net.supervisor.PidfileSupervisor.logs", return_value=denied),
+        ):
+            self.assert_refused("second network. SELinux")
+
     def test_turned_on_and_off_while_the_hotspot_runs(self) -> None:
         self.assertIn("There is no guest network", self.twinfi_ok("guest"))
         self.twinfi_ok("start")

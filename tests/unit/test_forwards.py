@@ -122,9 +122,10 @@ class ForwardsTests(unittest.TestCase):
         paths.PROC_NET.mkdir()
         number = int.from_bytes(bytes([192, 168, 42, 1]), sys.byteorder)
         rows = ["head", "0: 00000000:0035 0:0 07", "1: 017AA8C0:0035 0:0 07"]  # everywhere; libvirt's own
+        rows.append(f"2: 00000000:C350 {number:08X}:0035 01")  # a program here that asks it
         (paths.PROC_NET / "udp").write_text("\n".join(rows) + "\n")
         self.assertFalse(ports.answers_at("192.168.42.1", 53))
-        (paths.PROC_NET / "udp").write_text("\n".join([*rows, f"2: {number:08X}:0035 0:0 07"]) + "\n")
+        (paths.PROC_NET / "udp").write_text("\n".join(["head", f"0: {number:08X}:0035 0:0 07", *rows[1:]]) + "\n")
         self.assertTrue(ports.answers_at("192.168.42.1", 53))
         self.assertFalse(ports.answers_at("192.168.42.1", 67))
 
