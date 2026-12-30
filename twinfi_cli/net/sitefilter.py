@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from ..config import sites
-from ..core import fsutil, paths, shell
+from ..core import fsutil, paths, selinux, shell
 from ..core.errors import SetupError
 from ..schema import SiteResolver, SitesRecord, VpnDns, conforms
 from . import firewall, ports, supervisor
@@ -188,7 +188,7 @@ def _set_up(record: SitesRecord, kind: Optional[str]) -> None:
         for index, resolver in enumerate(record["resolvers"]):
             started, port = daemon(index), resolver["port"]
             assert started.conf is not None
-            fsutil.atomic_write(started.conf, _conf(record, resolver))
+            fsutil.atomic_write(started.conf, _conf(record, resolver), label=selinux.DNSMASQ)
             supervisor.get(kind).start(started)
             if not _answers(port):  # systemd-run doesn't say; its devices would have no DNS at all
                 raise SetupError("The dnsmasq for a device's sites didn't start.")

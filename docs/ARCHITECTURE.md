@@ -15,7 +15,7 @@ flowchart TD
     CFG["<b>config/</b><br/>model, store, validate<br/>state.py"]
     NET["<b>net/</b><br/>strategies/ (one module per method), transaction<br/>hostapd, dnsmasq, nm<br/>firewall, supervisor<br/>iface, subnet, channels, clients<br/>wpa (wpa_supplicant: socket or D-Bus)"]
     HW["<b>hw/</b><br/>combinations, capability<br/>interfaces, usb"]
-    CORE["<b>core/</b><br/>shell (argv only), paths, fsutil (atomic)<br/>lock, output, log, errors"]
+    CORE["<b>core/</b><br/>shell (argv only), paths, fsutil (atomic)<br/>selinux (labels), lock, output, log, errors"]
 
     CLI --> CMD
     GUI & PANEL -. "runs twinfi" .-> CMD
@@ -535,6 +535,16 @@ travel through files: hostapd.conf (0600), NetworkManager keyfiles in
 `/run/NetworkManager/system-connections` (0600), and stdin
 (`--password-stdin`), never command-line arguments that other users can read
 in `ps`.
+
+### hostapd's and dnsmasq's files have their SELinux labels
+
+Fedora and openSUSE confine both programs, which can't open a file with
+`/run/twinfi`'s own label (`var_run_t`). So `fsutil.atomic_write(..., label=...)`
+gives what they read the type the policy already has for their files
+(`hostapd_var_run_t`, `dnsmasq_var_run_t`), before the file has its name.
+twinfi needs no policy module, and nothing gets a permission it didn't
+have. `core/selinux.py` does nothing where SELinux is off, and
+`tests/unit/test_selinux.py` checks that no such file is written without a label.
 
 ### Secrets leave through one function
 

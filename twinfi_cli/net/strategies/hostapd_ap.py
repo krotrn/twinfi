@@ -7,7 +7,7 @@ import re
 from dataclasses import replace
 from typing import Optional
 
-from ...core import fsutil, output, paths, shell
+from ...core import fsutil, output, paths, selinux, shell
 from ...core.errors import SetupError
 from ...state import HotspotState
 from .. import hostapd, iface, networkd, nm, radio, supervisor
@@ -55,11 +55,11 @@ def reload(state: HotspotState, conf: str) -> bool:
     """Have the running hostapd take ``conf``, with the same radio options, and the lists and keys in
     their files; False if it didn't. The devices are disconnected, and join again if they still may."""
     sup, daemon = supervisor.get(state.supervisor), hostapd_daemon()
-    fsutil.atomic_write(paths.HOSTAPD_CONF, conf, mode=0o600)
+    fsutil.atomic_write(paths.HOSTAPD_CONF, conf, mode=0o600, label=selinux.HOSTAPD)
     # hostapd keeps its old settings without a word if it can't take the new ones. So its deny list
     # gets a random address too, which it knows only once it has read the files.
     denied, marker = paths.HOSTAPD_DENY.read_text(encoding="utf-8"), "02:" + os.urandom(5).hex(":")
-    fsutil.atomic_write(paths.HOSTAPD_DENY, f"{denied}{marker}\n", mode=0o600)
+    fsutil.atomic_write(paths.HOSTAPD_DENY, f"{denied}{marker}\n", mode=0o600, label=selinux.HOSTAPD)
     try:
         return (
             sup.reload(daemon)
@@ -67,7 +67,7 @@ def reload(state: HotspotState, conf: str) -> bool:
             and hostapd.wait_enabled(state.ap_interface, timeout=5, alive=lambda: sup.running(daemon))
         )
     finally:
-        fsutil.atomic_write(paths.HOSTAPD_DENY, denied, mode=0o600)
+        fsutil.atomic_write(paths.HOSTAPD_DENY, denied, mode=0o600, label=selinux.HOSTAPD)
 
 
 def _keep_others_away(ap: str, tx: Transaction) -> None:
@@ -160,7 +160,9 @@ class HostapdStrategy(Strategy):
         tx.on_rollback("stop hostapd", lambda: sup.stop(hostapd_d))
 
         def run_hostapd(mode: RadioMode) -> None:
-            fsutil.atomic_write(paths.HOSTAPD_CONF, hostapd.render(replace(cfg, mode=mode)), mode=0o600)
+            fsutil.atomic_write(
+                paths.HOSTAPD_CONF, hostapd.render(replace(cfg, mode=mode)), mode=0o600, label=selinux.HOSTAPD
+            )
             sup.start(hostapd_d)  # replaces the one from a previous attempt
             if mode == radio.BASIC and cfg.network.wpa3 and sup.kind == "systemd":
                 # A hostapd that can't do WPA3 exits at once, but systemd-run returned

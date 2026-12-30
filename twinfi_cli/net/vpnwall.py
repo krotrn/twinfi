@@ -42,7 +42,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..core import fsutil, paths, shell
+from ..core import fsutil, paths, selinux, shell
 from ..core.errors import SetupError
 from ..schema import VpnDns, VpnRecord, conforms
 from . import firewall, iface, ports, supervisor, vpnlink
@@ -864,7 +864,7 @@ def _answer(record: VpnRecord, blocked: Sequence[str], kind: Optional[str]) -> N
         if taken:
             record["port"] = _free_port()
             _remember(record)  # where the devices' questions are sent
-        fsutil.atomic_write(paths.VPN_DNSMASQ_CONF, render(record, blocked))
+        fsutil.atomic_write(paths.VPN_DNSMASQ_CONF, render(record, blocked), label=selinux.DNSMASQ)
         sup.start(daemon())  # in place of the one that runs
         # systemd-run doesn't say whether it could take the port: another program may have been faster.
         if ports.wait_until_used(record["port"], "udp") and sup.running(daemon()):

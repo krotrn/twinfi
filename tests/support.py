@@ -104,6 +104,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "HOSTAPD_PSKS": run / "hostapd.psks",
         "PEOPLE_SEEN": run / "people-seen.json",
         "HOSTAPD_CTRL_DIR": run / "hostapd",
+        "HOSTAPD_CLIENT_DIR": run / "hostapd-cli",
         "HOSTAPD_PID": run / "hostapd.pid",
         "DNSMASQ_CONF": run / "dnsmasq.conf",
         "DNSMASQ_PID": run / "dnsmasq.pid",
@@ -120,6 +121,7 @@ def isolate_paths(testcase: unittest.TestCase, root: Optional[Path] = None) -> P
         "IP_FORWARD": root / "ip_forward",
         "IPV4_CONF": root / "ipv4-conf",
         "IPV6_CONF": root / "ipv6-conf",
+        "SELINUX_DIR": root / "selinux",
         "MACHINE_ID": etc / "machine-id",
         "RESOLV_CONF": etc / "resolv.conf",
     }
