@@ -98,8 +98,11 @@ def _start(state: HotspotState, wanted: GuestNetwork) -> None:
     hostapd_d = hostapd_daemon()
     sup.start(hostapd_d)
     if not hostapd.wait_enabled(name, READY_SECONDS, alive=lambda: sup.running(hostapd_d)):
-        logs = sup.logs(hostapd_d).splitlines()
-        raise SetupError("The card or its driver didn't start a second network.", hints=logs[-3:])
+        logs = sup.logs(hostapd_d)
+        raise SetupError(
+            f"The card or its driver didn't start a second network.{selinux.explain(logs)}",
+            hints=logs.splitlines()[-3:],
+        )
     iface.assign_address(name, f"{gateway}/{net.prefixlen}")
     guest: GuestJson = {"interface": name, "ssid": wanted.ssid, "subnet": str(net), "gateway": gateway}
     _serve(state, guest, wanted)

@@ -924,6 +924,8 @@ language, with the common problems and fixes. For the design, see
 - The service's own log: `journalctl -u twinfi`.
 - In hostapd mode, `journalctl -u twinfi-hostapd -u twinfi-dnsmasq` shows the
   daemons' own logs.
+- If SELinux (Fedora, openSUSE) keeps them from a file, `sudo ausearch -m AVC -ts recent`
+  shows which one.
 - Still stuck, or a wrong verdict from `twinfi detect`? Make a report soon after it
   happens, and attach it to a
   [new issue](https://github.com/krotrn/twinfi/issues/new?template=bug_report.yml):

@@ -8,10 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- No hotspot where SELinux is enforcing, as on Fedora: hostapd and dnsmasq weren't allowed to read
+  their settings in `/run/twinfi`. Their files now have the labels the system's policy has for them.
+  (#80)
+- A hotspot counted as live when dnsmasq had ended at once, so devices got no address; with Wi-Fi
+  Direct it was restarted every few seconds. Now that start fails, and the next method is tried.
 - `nmcli` is no longer tried on cards that have one station interface at a time, such as Intel's:
   NetworkManager can't bring its hotspot's interface up there. It took 10 seconds and ended in "No
   suitable device found" about another device. The next method is tried at once, and `twinfi detect`
   says why instead of "ready". `detect --json` adds `capability.two_stations`.
+
+### Changed
+
+- When hostapd or dnsmasq doesn't start and SELinux may be why, the message says so, and how to see
+  what was denied.
 
 ## [0.18.1] - 2026-12-28
 

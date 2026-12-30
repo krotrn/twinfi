@@ -7,7 +7,9 @@ from typing import Dict, List, Union
 
 from tests.support import FakeShell, isolate_paths, start_patch
 from twinfi_cli.core import fsutil, paths, selinux
-from twinfi_cli.net import hostapd
+from twinfi_cli.core.errors import SetupError
+from twinfi_cli.net import dnsmasq, hostapd
+from twinfi_cli.net.strategies import sharing
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -85,6 +87,32 @@ class LabelTests(SelinuxTestCase):
         self.assertTrue(selinux.enabled())
         (paths.SELINUX_DIR / "enforce").unlink()
         self.assertFalse(selinux.enforcing())
+
+
+class ExplainTests(SelinuxTestCase):
+    DENIED = (
+        "dnsmasq: cannot read /run/twinfi/dnsmasq.conf: Permission denied",
+        "Could not open configuration file '/run/twinfi/hostapd.conf' for reading.",
+    )
+
+    def test_a_denial_names_selinux(self) -> None:
+        for logs in self.DENIED:
+            self.assertIn("ausearch", selinux.explain(f"Started.\n{logs}\n"))
+
+    def test_other_failures_dont(self) -> None:
+        self.assertEqual(selinux.explain("nl80211: Could not configure driver mode"), "")
+        self.assertEqual(selinux.explain(""), "")
+
+    def test_nor_does_a_denial_where_selinux_only_warns(self) -> None:
+        self.turn("0")
+        self.assertEqual(selinux.explain(self.DENIED[0]), "")
+
+    def test_the_message_of_a_failed_start_has_it(self) -> None:
+        """Not only its hints, which nobody sees when the next method works."""
+        sup = mock.Mock(kind="systemd", **{"running.return_value": False, "logs.return_value": self.DENIED[0]})
+        with self.assertRaises(SetupError) as failed:
+            dnsmasq.start(sup, sharing.dnsmasq_daemon(), "192.168.42.1")
+        self.assertIn("SELinux", failed.exception.message)
 
 
 class EveryFileTests(unittest.TestCase):

@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from ..core import paths
+from ..core import paths, selinux
 from ..core.errors import SetupError
 from . import ports, supervisor
 
@@ -117,8 +117,10 @@ def start(sup: supervisor.Supervisor, daemon: supervisor.Daemon, gateway: str) -
         if ports.answers_at(gateway, 53) or time.monotonic() >= deadline:
             return
         time.sleep(0.05)
+    logs = sup.logs(daemon)
     raise SetupError(
-        "dnsmasq, which gives devices their addresses, did not start.", hints=sup.logs(daemon).splitlines()[-4:]
+        f"dnsmasq, which gives devices their addresses, didn't start.{selinux.explain(logs)}",
+        hints=logs.splitlines()[-4:],
     )
 
 
