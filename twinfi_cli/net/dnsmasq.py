@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from ..core import paths
+from ..core.errors import SetupError
+from . import ports, supervisor
 
 _DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$"
 )
 MAX_DOMAINS = 6
+READY_SECONDS = 10.0  # a long ad list takes a slow computer a while
 
 
 @dataclass
@@ -95,6 +99,26 @@ def render(cfg: DnsmasqConfig) -> str:
             + cfg.blocked
         )
         + "\n"
+    )
+
+
+def start(sup: supervisor.Supervisor, daemon: supervisor.Daemon, gateway: str) -> None:
+    """Start ``daemon``, which serves the devices from ``gateway``; SetupError if it doesn't stay up.
+
+    Started by itself, dnsmasq says so when it can't run. systemd-run returns before it has even
+    read its configuration, and a hotspot without it gives devices no address.
+    """
+    sup.start(daemon)
+    if sup.kind != "systemd":
+        return
+    deadline = time.monotonic() + READY_SECONDS
+    while sup.running(daemon):
+        # One that runs but isn't seen to answer may be all right: the watcher notices if it ends.
+        if ports.answers_at(gateway, 53) or time.monotonic() >= deadline:
+            return
+        time.sleep(0.05)
+    raise SetupError(
+        "dnsmasq, which gives devices their addresses, did not start.", hints=sup.logs(daemon).splitlines()[-4:]
     )
 
 

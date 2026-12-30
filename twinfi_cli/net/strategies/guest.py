@@ -147,7 +147,7 @@ def _serve(state: HotspotState, guest: GuestJson, wanted: GuestNetwork) -> bool:
     changed = _read(paths.GUEST_DNSMASQ_CONF) != conf or not sup.running(daemon)
     if changed:
         fsutil.atomic_write(paths.GUEST_DNSMASQ_CONF, conf, label=selinux.DNSMASQ)
-        sup.start(daemon)  # in place of the one that runs
+        dnsmasq.start(sup, daemon, guest["gateway"])  # in place of the one that runs
     if by_vpn is not None:
         vpnwall.let_guests_ask()  # not before: the one that ran asked past the VPN
     return changed

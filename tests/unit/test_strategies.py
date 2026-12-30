@@ -1,6 +1,6 @@
 import unittest
 import unittest.mock as mock
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple, cast
 
 from tests.support import FakeBus, FakeShell, FakeWpaSupplicant, isolate_paths
 from twinfi_cli.config import validate
@@ -9,7 +9,7 @@ from twinfi_cli.core.errors import SetupError, UsageError
 from twinfi_cli.hw.bands import BandCapability
 from twinfi_cli.hw.capability import HardwareCapability
 from twinfi_cli.hw.interfaces import WifiInterface
-from twinfi_cli.net import hostapd, ipv6, networkd, nm, strategies, wpa
+from twinfi_cli.net import dnsmasq, hostapd, ipv6, networkd, nm, strategies, supervisor, wpa
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.strategies import hostapd_ap, p2p_group, sharing
 from twinfi_cli.net.supervisor import Daemon
@@ -301,6 +301,36 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertTrue(sh.matching("ip6tables", "-w", "-t", "nat", "-D", "POSTROUTING"))
         self.assertEqual(paths.IPV6_CONF.joinpath("all", "forwarding").read_text().strip(), "0")
 
+    def test_dnsmasq_that_ends_at_once_is_no_hotspot(self) -> None:
+        """systemd-run says nothing of it, and systemd would go on restarting it."""
+        ap_mode_shell(self)
+        self.sup.kind = "systemd"
+        self.sup.alive = lambda: self.sup.started[-1] != "dnsmasq"
+        with self.assertRaises(SetupError) as failed, Transaction() as tx:
+            strategies.HostapdStrategy().start(ctx(), tx)
+        self.assertIn("dnsmasq", failed.exception.message)
+        self.assertEqual(failed.exception.hints, ["hostapd: nl80211 driver init failed", "more"])
+        self.assertEqual(self.sup.stopped, ["dnsmasq", "hostapd"])
+
+    def test_dnsmasq_is_waited_for_until_it_answers(self) -> None:
+        ap_mode_shell(self)
+        self.sup.kind = "systemd"
+        with (
+            mock.patch("twinfi_cli.net.ports.answers_at", side_effect=[False, True]) as asked,
+            mock.patch("twinfi_cli.net.dnsmasq.time.sleep"),
+            Transaction() as tx,
+        ):
+            state = strategies.HostapdStrategy().start(ctx(), tx)
+            tx.commit()
+        self.assertEqual(asked.call_args_list, [mock.call(state.gateway, 53)] * 2)
+
+    def test_dnsmasq_that_runs_unseen_is_believed(self) -> None:
+        daemon = sharing.dnsmasq_daemon()
+        self.sup.kind = "systemd"
+        with mock.patch("twinfi_cli.net.dnsmasq.time.monotonic", side_effect=[0, 100]):
+            dnsmasq.start(cast(supervisor.Supervisor, self.sup), daemon, "192.168.42.1")
+        self.assertEqual(self.sup.started, ["dnsmasq"])
+
     def test_allowlist_and_hidden(self) -> None:
         ap_mode_shell(self)
         c = ctx()
@@ -469,7 +499,11 @@ class HostapdStrategyTests(unittest.TestCase):
         )
         self.sup.kind = "systemd"
         self.sup.alive = no_sae
-        with mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep, Transaction() as tx:
+        with (
+            mock.patch("twinfi_cli.net.hostapd.time.sleep") as sleep,
+            mock.patch("twinfi_cli.net.ports.answers_at", return_value=True),
+            Transaction() as tx,
+        ):
             state = strategies.HostapdStrategy().start(ctx(), tx)
             tx.commit()
         sleep.assert_not_called()
