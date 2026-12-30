@@ -12,6 +12,7 @@ from twinfi_cli.hw.interfaces import WifiInterface
 from twinfi_cli.net import dnsmasq, hostapd, ipv6, networkd, nm, strategies, supervisor, wpa
 from twinfi_cli.net.channels import Channel
 from twinfi_cli.net.strategies import hostapd_ap, p2p_group, sharing
+from twinfi_cli.net.strategies.base import DeviceRules
 from twinfi_cli.net.supervisor import Daemon
 from twinfi_cli.net.transaction import Transaction
 from twinfi_cli.state import HotspotState
@@ -311,6 +312,32 @@ class HostapdStrategyTests(unittest.TestCase):
         self.assertIn("dnsmasq", failed.exception.message)
         self.assertEqual(failed.exception.hints, ["hostapd: nl80211 driver init failed", "more"])
         self.assertEqual(self.sup.stopped, ["dnsmasq", "hostapd"])
+
+    def test_a_denied_hostapd_names_selinux(self) -> None:
+        ap_mode_shell(self, ap_up=False)
+        paths.SELINUX_DIR.mkdir()
+        (paths.SELINUX_DIR / "enforce").write_text("1")
+        self.sup.kind = "systemd"
+        self.sup.alive = lambda: False
+        denied = "Could not open configuration file '/run/twinfi/hostapd.conf' for reading."
+        with (
+            mock.patch.object(self.sup, "logs", return_value=denied),
+            self.assertRaises(SetupError) as failed,
+            Transaction() as tx,
+        ):
+            strategies.HostapdStrategy().start(ctx(), tx)
+        self.assertIn("did not start broadcasting on wlo1_ap. SELinux", failed.exception.message)
+
+    def test_new_settings_that_dnsmasq_cant_run_with(self) -> None:
+        """It is started again for them; a hotspot left without it must not count as changed."""
+        ap_mode_shell(self)
+        with Transaction() as tx:
+            state = strategies.HostapdStrategy().start(ctx(), tx)
+            tx.commit()
+        self.sup.kind = "systemd"
+        self.sup.alive = lambda: False
+        with self.assertRaises(SetupError):
+            sharing.update_dnsmasq(state, DeviceRules())
 
     def test_dnsmasq_is_waited_for_until_it_answers(self) -> None:
         ap_mode_shell(self)
