@@ -175,7 +175,7 @@ class HostapdStrategy(Strategy):
             if not enabled:
                 logs = sup.logs(hostapd_d)
                 raise SetupError(
-                    f"hostapd did not start broadcasting on {ap}.",
+                    f"hostapd did not start broadcasting on {ap}.{selinux.explain(logs)}",
                     hints=logs.splitlines()[-4:] if logs else ["Run with TWINFI_DEBUG=1 for details."],
                 )
             # On a 40 MHz or wider channel hostapd may swap its halves to match a
