@@ -184,8 +184,14 @@ class UsageCommandTests(unittest.TestCase):
         self.assertEqual(paths.RUN_DIR.stat().st_mode & 0o777, 0o755)  # and the directory it's in
 
     def test_uninstall_removes_it_unless_settings_are_kept(self) -> None:
+        # A stand-in for the sleep hook: the real one is there where twinfi is installed.
+        paths.RUN_DIR.parent.mkdir(parents=True, exist_ok=True)
+        hook = paths.RUN_DIR.parent / "twinfi-sleep"
+        hook.touch()
+        mock.patch.object(installation, "EXTRA_FILES", (hook,)).start()
         state_store.save_history({"saves": 1, "days": {"2026-01-20": {PHONE: 1}}})
         installation.remove_leftovers(keep_config=True)
+        self.assertFalse(hook.exists())
         self.assertTrue(paths.HISTORY.exists())
         installation.remove_leftovers(keep_config=False)
         self.assertFalse(paths.DATA_DIR.exists())
