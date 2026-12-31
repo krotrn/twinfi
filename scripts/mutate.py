@@ -141,7 +141,8 @@ def _places(parent: ast.AST, in_text: Optional[int] = None) -> Iterator[Tuple[as
             found = [(item, partial(value.__setitem__, i)) for i, item in enumerate(value)]
         for node, put in found:
             if isinstance(node, ast.AST) and not _never_tested(node):
-                yield node, in_text or getattr(node, "lineno", 0), put
+                line: int = getattr(node, "lineno", 0)
+                yield node, in_text or line, put
                 yield from _places(node, in_text)
 
 
