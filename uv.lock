@@ -603,7 +603,7 @@ wheels = [
 
 [[package]]
 name = "twinfi"
-version = "0.18.1"
+version = "0.18.2"
 source = { editable = "." }
 default-groups = ["dev", "typing"]
 

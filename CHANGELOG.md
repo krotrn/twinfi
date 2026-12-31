@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-31
+
 ### Fixed
 
 - No hotspot where SELinux is enforcing, as on Fedora: hostapd and dnsmasq weren't allowed to read
